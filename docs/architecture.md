@@ -378,6 +378,18 @@ A **user** is a person who signed in through a configured identity
 provider. The first sign-in creates the user and a personal organization.
 A user has a role (`user` or `admin`) and a status (`active` or `blocked`).
 
+A user can also be an **agent**: a user of the kind `agent` that a person
+created and manages, for a reviewer that needs an identity of its own. An
+agent has no sign-in, no API key, no org and no membership, only tokens
+its manager mints, and those hold nothing but read scopes and
+`changes:approve`; the rule sits where every token is minted
+(`identity.MintPAT`), which reads the kind of the token's user from the
+store. Authentication reads an agent's manager with the agent, so an agent
+is refused while its manager is blocked. An agent's row lives in the same
+table as a person's and satisfies its uniqueness rules with placeholders
+no read shows
+([ADR 14](adr/14-keep-an-agents-row-inside-the-uniqueness-rules-of-the-users-table.md)).
+
 An **org** groups users. Every workspace is recorded in one org and has one
 owner. Membership of the org is what gives other users access to the
 workspace. An org can be blocked, which suspends its members' access
@@ -453,6 +465,8 @@ can already see the workspace.
 
 Deleting a user removes the user's API keys, tokens and memberships, and
 whatever other features keep for that user, such as the user's secrets.
+The agents the user manages are deleted first, in the same transaction,
+each as a user is.
 Orgs the user owned are kept, without an owner. Deleting an org removes its
 memberships and what features keep for the org; its users are untouched.
 Workspace records outlive both: a workspace whose owner is gone matches no

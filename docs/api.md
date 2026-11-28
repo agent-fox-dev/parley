@@ -59,7 +59,7 @@ curl -H "Authorization: Bearer $PARLEY_KEY" \
 ```
 
 ```json
-{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"alice@example.com","full_name":"","role":"user","status":"active","provider":"github","provider_id":"alice","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"alice@example.com","full_name":"","role":"user","status":"active","provider":"github","provider_id":"alice","kind":"person","managed_by":null,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
 ```
 
 Every answer is one JSON object, sent as
@@ -828,8 +828,11 @@ implies what are in [Using the API](#using-the-api).
   mints or widens another token is held to its own scopes and paths. An API
   key is not.
 - **These routes need a user.** The admin token has none and is answered
-  `403` `forbidden` on every route under `/api/v1/user`. A PAT bound to a
-  workspace cannot use them either (see [Using the API](#using-the-api)).
+  `403` `forbidden` on every route under `/api/v1/user`, except the routes
+  of one agent under `/api/v1/user/agents` (see
+  [Agents: users that only review](#agents-users-that-only-review)). A PAT
+  bound to a workspace cannot use them either (see
+  [Using the API](#using-the-api)).
 
 ### Signing in, step by step
 
@@ -863,7 +866,7 @@ implements the same five steps.
    ```
 
    ```json
-   {"user":{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"a@x","full_name":"Alice A","role":"user","status":"active","provider":"github","provider_id":"123","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"},"api_key":{"key":"parley_Ab3dE5gH_0123456789abcdefghijABCDEFGHIJKL","key_id":"Ab3dE5gH","expires_at":"2026-04-01T00:00:00Z"}}
+   {"user":{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"a@x","full_name":"Alice A","role":"user","status":"active","provider":"github","provider_id":"123","kind":"person","managed_by":null,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"},"api_key":{"key":"parley_Ab3dE5gH_0123456789abcdefghijABCDEFGHIJKL","key_id":"Ab3dE5gH","expires_at":"2026-04-01T00:00:00Z"}}
    ```
 
 Store `api_key.key` and send it as the bearer credential from now on.
@@ -898,6 +901,59 @@ to confine a token to one workspace or one task, mint it there instead (see
 | rotate a PAT | mint a new one, switch the agent over, then revoke the old one |
 | cut off a key or token now | [`DELETE /api/v1/user/keys/{key_id}`](#delete-apiv1userkeyskey_id) or [`DELETE /api/v1/user/tokens/{token_id}`](#delete-apiv1usertokenstoken_id) |
 
+### Agents: users that only review
+
+A reviewer that approves changes needs an identity of its own: a second
+token of a workspace's owner approves as the owner. An **agent** is a user
+of the kind `agent` that you create and manage yourself, without the hub's
+operator. Its User object has `kind` `agent` and your id as `managed_by`;
+every other user is a `person`.
+
+```sh
+H=https://hub.example.com/api/v1; A="Authorization: Bearer $PARLEY_API_KEY"
+
+curl -X POST $H/user/agents -H "$A" -H 'Content-Type: application/json' \
+  -d '{"username":"sec-review","full_name":"Security review"}'
+curl -X POST $H/user/agents/sec-review/tokens -H "$A" -H 'Content-Type: application/json' \
+  -d '{"name":"ci","permissions":["workspaces:read","git:read","changes:read","changes:approve"],"expires":30}'
+```
+
+- **An agent has no sign-in.** It has no e-mail, no provider identity, no
+  API key, no personal org and no membership; its `email`, `provider` and
+  `provider_id` are empty strings. No sign-in resolves to it: an identity
+  whose username at the provider is an agent's gets the next free username.
+- **Its tokens only read and give verdicts.** A token of an agent may hold
+  `workspaces:read`, `git:read`, `changes:read`, `audit:read`,
+  `sessions:read` and `changes:approve`, and nothing else, whoever mints
+  it. An agent can therefore never push what it approves, and its token
+  cannot mint, list, change or revoke a token: the routes under
+  `/api/v1/user/tokens` answer it `403` `insufficient_scope`.
+- **Only an API key or the admin token manages agents.** Every route under
+  `/api/v1/user/agents` answers a PAT `403` `forbidden`, whoever's it is
+  and whatever it holds, before the body is decoded and before any agent
+  is looked up. A token can then never produce a reviewer or widen one.
+  With an API key you act on the agents you manage. The admin token reads
+  and deletes any agent and mints, lists and revokes its tokens, and
+  creates an agent for a person it names; it cannot list, because the list
+  is the caller's own.
+- **Somebody else's agent does not exist for you.** A username that names
+  no user, a person, or an agent of another manager gets the same `404`
+  `not_found` with the message `agent not found`.
+- **Limits.** You manage at most 5 agents, blocked ones counted. An agent
+  has at most 10 live tokens, a live token being one that is neither
+  revoked nor expired.
+- **An agent lives and dies with its manager.** While you are blocked, the
+  tokens of your agents are answered `403` `forbidden` like your own, and
+  work again when you are unblocked. Deleting you deletes your agents with
+  their tokens. An admin can block, unblock and delete an agent and set
+  its full name through the [administration routes](#administration) like
+  any user's; an agent cannot be given the role `admin` or made a member of
+  an org.
+
+An agent is a member of no org and owns no workspace, so its token
+authenticates and reads no workspace: `GET /api/v1/workspaces` answers a
+token that holds `workspaces:read` an empty list.
+
 ### Account routes
 
 The Scope column is what a PAT needs; an API key needs none.
@@ -917,6 +973,13 @@ The Scope column is what a PAT needs; an API key needs none.
 | [`GET /api/v1/user/tokens/{token_id}`](#get-apiv1usertokens-and-get-apiv1usertokenstoken_id) | `tokens:read` | reads one PAT |
 | [`DELETE /api/v1/user/tokens/{token_id}`](#delete-apiv1usertokenstoken_id) | `tokens:manage` | revokes a PAT |
 | [`PUT`, `PATCH`, `DELETE /api/v1/user/tokens/{token_id}/permissions`](#apiv1usertokenstoken_idpermissions) | `tokens:write` | replaces, adds or removes a PAT's scopes |
+| [`POST /api/v1/user/agents`](#post-apiv1useragents) | API key or admin token | creates an agent that you manage |
+| [`GET /api/v1/user/agents`](#get-apiv1useragents-and-get-apiv1useragentsusername) | API key only | lists the agents you manage |
+| [`GET /api/v1/user/agents/{username}`](#get-apiv1useragents-and-get-apiv1useragentsusername) | API key or admin token | reads one agent |
+| [`DELETE /api/v1/user/agents/{username}`](#delete-apiv1useragentsusername) | API key or admin token | deletes an agent with its tokens |
+| [`POST /api/v1/user/agents/{username}/tokens`](#post-apiv1useragentsusernametokens) | API key or admin token | mints a PAT of the agent |
+| [`GET /api/v1/user/agents/{username}/tokens`](#get-and-delete-on-an-agents-tokens) | API key or admin token | lists the agent's PATs |
+| [`DELETE /api/v1/user/agents/{username}/tokens/{token_id}`](#get-and-delete-on-an-agents-tokens) | API key or admin token | revokes a PAT of the agent |
 
 A `key_id` or `token_id` that does not exist and one that belongs to
 another user get the same `404` `not_found`, so these routes tell you
@@ -993,17 +1056,19 @@ Answers your own user: the quickest way to check that a credential works
 and whom it acts for.
 
 ```json
-{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"alice@example.com","full_name":"","role":"user","status":"active","provider":"github","provider_id":"alice","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+{"id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","username":"alice","email":"alice@example.com","full_name":"","role":"user","status":"active","provider":"github","provider_id":"alice","kind":"person","managed_by":null,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
 ```
 
 | Field | Meaning |
 |---|---|
 | `id` | the user's UUID; it never changes |
-| `username`, `email` | taken from the provider, refreshed at every sign-in |
+| `username`, `email` | taken from the provider, refreshed at every sign-in; an agent's `username` is the one it was created with and its `email` is `""` |
 | `full_name` | a display name; may be empty |
 | `role` | `user` or `admin`; `admin` opens the [administration routes](#administration) to the user's API key |
 | `status` | `active` or `blocked` |
-| `provider`, `provider_id` | the identity the user signs in with |
+| `provider`, `provider_id` | the identity the user signs in with; `""` for an agent, which has none |
+| `kind` | `person`, or `agent` for a user that a person manages (see [Agents: users that only review](#agents-users-that-only-review)) |
+| `managed_by` | the `id` of the person who manages an agent; `null` for a person |
 | `created_at`, `updated_at` | timestamps |
 
 ### `PATCH /api/v1/user`
@@ -1167,6 +1232,97 @@ restricted.
 | `404` `not_found` | you have no token with this id |
 | `409` `conflict` | the token is revoked or expired |
 
+### `POST /api/v1/user/agents`
+
+Creates an agent that the caller manages and answers `201` with its User
+object. A create route: it accepts an `Idempotency-Key`.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `username` | yes | the agent's username; no user, person or agent, and no org name may have it already |
+| `full_name` | no | a display name, a string; `""` when absent |
+| `managed_by` | admin token only | a user selector (id, e-mail or username) of the person who will manage the agent |
+
+```json
+{"id":"2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f","username":"sec-review","email":"","full_name":"Security review","role":"user","status":"active","provider":"","provider_id":"","kind":"agent","managed_by":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+```
+
+With an API key the agent is managed by the key's user, and the body must
+not have `managed_by`. The admin token must give it. The limit of 5 agents
+holds for the manager the admin token names as for a caller.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | the body is not a JSON object; `username` is missing, empty or not a string; `full_name` is not a string; an API key sent `managed_by`; the admin token sent none, or one that is not a string or names no person |
+| `403` `forbidden` | the caller is a PAT |
+| `409` `conflict` | a user has the username, an org has it as its name, or the manager manages 5 agents already |
+
+### `GET /api/v1/user/agents` and `GET /api/v1/user/agents/{username}`
+
+The first lists the agents you manage, blocked ones included, as User
+objects in the [list envelope](#lists-and-paging), newest first; an empty
+list when you manage none. The admin token is answered `403` `forbidden`
+here: it manages no agents, and an operator lists users with
+[`GET /api/v1/users`](#get-apiv1users).
+
+The second answers one agent's User object. `{username}` is compared
+exactly as stored. The admin token reads the agent of any manager.
+
+| Error | When |
+|---|---|
+| `403` `forbidden` | the caller is a PAT; for the list, also the admin token |
+| `404` `not_found` | `agent not found`: no such user, a person, or an agent you do not manage |
+
+### `DELETE /api/v1/user/agents/{username}`
+
+Deletes an agent as a user is deleted (see
+[How administration works](#how-administration-works)): the agent, its
+tokens and what features keep for the user, in one transaction. The answer
+is `204` with no body, and the agent's tokens are answered `401`
+`unauthenticated` from the next request on. You and your other agents are
+untouched. The admin token deletes the agent of any manager. The errors are
+those of the read.
+
+### `POST /api/v1/user/agents/{username}/tokens`
+
+Mints a PAT that acts as the agent. The body and the answer are those of
+[`POST /api/v1/user/tokens`](#post-apiv1usertokens): `name`, `permissions`,
+`paths` and `expires`, validated the same way, and the Token object with
+the member `token`, the value, which no other answer shows. `user_id` is
+the agent's id and `workspace` is `null`. A create route: it accepts an
+`Idempotency-Key`, and a replay answers the Token object without `token`.
+
+`permissions` may hold only `workspaces:read`, `git:read`, `changes:read`,
+`audit:read`, `sessions:read` and `changes:approve`.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | `permissions` holds a registered scope an agent's token cannot hold, and the message names the first one; or the body is one `POST /api/v1/user/tokens` refuses |
+| `403` `forbidden` | the caller is a PAT |
+| `404` `not_found` | `agent not found`: no such user, a person, or an agent you do not manage |
+| `409` `conflict` | the agent has 10 live tokens already |
+
+The agent and the limit are checked before the name, the scopes, the paths
+and the lifetime, so a request for an agent at its limit is `409` whatever
+its body asks for.
+
+### `GET` and `DELETE` on an agent's tokens
+
+`GET /api/v1/user/agents/{username}/tokens` lists every PAT of the agent,
+revoked and expired ones included, newest first in the
+[list envelope](#lists-and-paging), as
+[`GET /api/v1/user/tokens`](#get-apiv1usertokens-and-get-apiv1usertokenstoken_id)
+lists yours. Your own PATs are not in it, and the agent's are not in yours.
+
+`DELETE /api/v1/user/agents/{username}/tokens/{token_id}` revokes one now,
+an expired one included, and answers `200` with the Token object,
+`revoked_at` set. A token that is revoked already is answered unchanged.
+
+| Error | When |
+|---|---|
+| `403` `forbidden` | the caller is a PAT |
+| `404` `not_found` | `agent not found` for the username, as above; `token not found` when the agent has no token with this id, also when the id is a token of another user |
+
 ## Administration
 
 An operator needs to manage accounts without depending on any of them:
@@ -1178,7 +1334,8 @@ administration routes do this, and they are open to two callers only.
   at its first start (see [cli.md](cli.md#running-the-hub-parleyd)). It
   belongs to no user, so it works when no user exists yet and cannot be
   locked out by blocking or deleting one. For the same reason it cannot do
-  what needs a user, such as the routes under `/api/v1/user`.
+  what needs a user, such as the routes under `/api/v1/user`; the routes of
+  one agent under `/api/v1/user/agents` are the exception.
 - **An API key of a user with the role `admin`.** The role is read on every
   request: promote a user and their key passes from the next request,
   demote them and it is refused.
@@ -1198,20 +1355,29 @@ or `blocked`. Users normally appear by signing in (see
 [Signing in and your account](#signing-in-and-your-account)); you can also
 create one ahead of time. The first admin is the person who signs in with
 the e-mail the hub was bootstrapped with; after that, admins promote
-others.
+others. A user is a `person` or an `agent`, a reviewer that a person
+created and manages (see
+[Agents: users that only review](#agents-users-that-only-review)). The
+routes here list, read, block, unblock and delete an agent and set its full
+name like any user's, and list and revoke its tokens; an agent cannot be
+promoted or added to an org.
 
 **Suspending.** Blocking a user revokes nothing. While the user is blocked,
 every API key and PAT of theirs is answered `403` `forbidden`, and they
 cannot sign in. Unblocking makes the same credentials work again, unless
 they were revoked or have expired meanwhile. Use blocking for "stop now,
-decide later", and revocation or deletion for "never again".
+decide later", and revocation or deletion for "never again". Blocking a
+person also stops the agents the person manages: their tokens are answered
+`403` `forbidden` until the person is unblocked, while the agents' own
+status stays as it is.
 
 **Deleting a user** is all or nothing and cannot be undone. It removes the
 user, every API key and PAT of theirs (workspace-bound ones included),
 every membership, and the user's own secrets and variables. The orgs the
 user owned, the personal org among them, are kept with their other members;
 their `owner_id` becomes `null`. Delete those orgs yourself if you want
-them gone.
+them gone. The agents the user manages are deleted with the user, in the
+same transaction, each with its tokens and what features keep for it.
 
 **The last admin.** The hub refuses to demote or delete the only user who
 is both `admin` and `active` (`409` `conflict`), also under concurrent
@@ -1354,12 +1520,13 @@ cannot be demoted, is under [How it works](#how-administration-works).
 | Error | When |
 |---|---|
 | `404` `not_found` | no such user |
-| `409` `conflict` | `demote` only: the user is the only active admin; promote someone else first |
+| `409` `conflict` | `demote`: the user is the only active admin; promote someone else first. `promote`: the user is an agent, which cannot have the role `admin` |
 
 ### `DELETE /api/v1/users/{id}`
 
 Deletes a user, active or blocked, whatever their role, with everything
-listed under [How it works](#how-administration-works). The answer is `204` with no
+listed under [How it works](#how-administration-works), the agents the user
+manages included. The answer is `204` with no
 body. Afterwards the user's former keys and tokens are answered `401`
 `unauthenticated`, like credentials that never existed. The delete is
 atomic: if any part of it fails, nothing was removed and you can retry.
@@ -1478,6 +1645,7 @@ users and blocked orgs are accepted. `DELETE` keeps the user and the org and lea
 | Error | When |
 |---|---|
 | `404` `not_found` | no such org or no such user; for `DELETE` also when the user is not a member |
+| `409` `conflict` | `PUT` only: the user is an agent, which cannot be a member of an org |
 
 ### Status of an org
 
