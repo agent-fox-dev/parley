@@ -492,6 +492,23 @@ func TestAgentRoutes_RefuseAPAT(t *testing.T) {
 	}
 }
 
+func TestAgentRoutes_RefuseAnAPIKeyOfAnAgent(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	_, token := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+	// No route issues an agent an API key. Should one ever exist, it must
+	// not make the agent a manager.
+	key, _ := h.seedKey(rev.ID, 30)
+	for _, route := range agentFamily {
+		path := agentTokenPath(route.path, "rev", token.TokenID)
+		t.Run(route.method+" "+path, func(t *testing.T) {
+			r := h.callUnchanged(t, route.method, path, "Bearer "+key, route.body)
+			checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", "this route needs an API key or the admin token")
+		})
+	}
+}
+
 func TestAgentRoutes_TheAdminTokenReadsAndDeletesAnyAgent(t *testing.T) {
 	t.Parallel()
 	h := newTeamHub(t)

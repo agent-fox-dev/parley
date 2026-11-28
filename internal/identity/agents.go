@@ -116,7 +116,9 @@ func agentCaller(r *http.Request) (manager *User, err error) {
 	switch {
 	case ok && p.Type == TypeAdmin:
 		return nil, nil
-	case ok && p.Type == TypeAPIKey && p.User != nil:
+	case ok && p.Type == TypeAPIKey && p.User != nil && p.User.Kind != KindAgent:
+		// No route issues an agent an API key; one that existed all the same
+		// would not make the agent a manager.
 		return p.User, nil
 	}
 	return nil, server.Forbidden("this route needs an API key or the admin token")
@@ -320,9 +322,11 @@ func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 // the Token object and the token's value. The token is not bound to a
 // workspace and holds only the scopes an agent may hold, which MintPAT
 // refuses to go beyond for an agent, with the name, the paths and the
-// lifetime it validates for every token. The agent is looked up first, so
-// that a body tells nothing of a username that is no agent of the caller,
-// and an agent with maxAgentTokens live tokens is 409 conflict, in the
+// lifetime it validates for every token. Only the JSON types of the body's
+// members are judged before the agent is looked up, and alike for every
+// username; what the members hold is validated after, so that a body tells
+// nothing of a username that is no agent of the caller. An agent with
+// maxAgentTokens live tokens is 409 conflict, in the
 // transaction of the mint, so that two requests cannot both take the last
 // place.
 func (s *Service) createAgentToken(w http.ResponseWriter, r *http.Request) error {
