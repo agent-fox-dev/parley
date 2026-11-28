@@ -1239,7 +1239,7 @@ object. A create route: it accepts an `Idempotency-Key`.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `username` | yes | the agent's username; no user, person or agent, and no org name may have it already |
+| `username` | yes | the agent's username: 1 to 39 of the characters `a-z`, `A-Z`, `0-9`, `.`, `_` and `-`, starting with a letter or a digit, and not in the form of a UUID; no user, person or agent, and no org name may have it already |
 | `full_name` | no | a display name, a string; `""` when absent |
 | `managed_by` | admin token only | a user selector (id, e-mail or username) of the person who will manage the agent |
 
@@ -1253,7 +1253,7 @@ holds for the manager the admin token names as for a caller.
 
 | Error | When |
 |---|---|
-| `400` `invalid_request` | the body is not a JSON object; `username` is missing, empty or not a string; `full_name` is not a string; an API key sent `managed_by`; the admin token sent none, or one that is not a string or names no person |
+| `400` `invalid_request` | the body is not a JSON object; `username` is missing, empty, not a string or outside the rule for an agent's username; `full_name` is not a string; an API key sent `managed_by`; the admin token sent none, or one that is not a string or names no person |
 | `403` `forbidden` | the caller is a PAT |
 | `409` `conflict` | a user has the username, an org has it as its name, or the manager manages 5 agents already |
 

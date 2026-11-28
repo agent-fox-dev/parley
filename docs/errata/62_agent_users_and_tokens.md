@@ -96,3 +96,21 @@ id that is no user's, and an agent that owned an org would be more than a
 reviewer. No other route sets an org's owner. Code: `createOrg` in
 `internal/identity/handlers_orgs.go`; test:
 `TestCreateOrg_RefusesAnAgentAsOwner`.
+
+## An agent's username has a rule of its own
+
+The package gives the username of `POST /user/agents` the rules of
+`POST /users`: present, a string, not empty. `POST /users` is an admin
+route, and this one is open to every user with an API key, so a blank
+username, one with control characters or of any length could be stored and
+listed, and one in the form of a UUID or with an `@` could not be named
+where a user selector is read, which takes the first as an id and the
+second as an e-mail. An agent's username is therefore 1 to 39 of the
+characters `a-z`, `A-Z`, `0-9`, `.`, `_` and `-`, starts with a letter or a
+digit, and does not have the form of a UUID; any other is refused
+`400 invalid_request` and nothing is created, for an API key and for the
+admin token alike. The usernames of persons, which the provider or an
+administrator gives, are as they were, and so is an agent created before
+the rule. Code: `validAgentUsername` in `internal/identity/agents.go`;
+tests: `TestCreateAgent_RefusesABadBodyOrManager`,
+`TestCreateAgent_AcceptsEveryUsernameInsideTheRule`.

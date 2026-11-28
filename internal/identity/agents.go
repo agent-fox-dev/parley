@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 	"uuid"
 
@@ -21,11 +22,32 @@ const maxAgents = 5
 // agent has at most.
 const maxAgentTokens = 10
 
+// agentUsernamePattern is what the username of an agent holds. The route
+// that creates one is open to every user, where a person's username comes
+// from the provider or from an administrator, so it is held to what a
+// provider's usernames are made of: nothing blank, nothing that does not
+// print, nothing with an @, and at most 39 characters.
+var agentUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$`)
+
+// agentUsernameRule is the refusal of a username that validAgentUsername
+// does not accept.
+const agentUsernameRule = "username must be 1 to 39 of the characters a-z, A-Z, 0-9, '.', '_' and '-', " +
+	"start with a letter or a digit, and not have the form of a UUID"
+
+// validAgentUsername reports whether an agent may have the username. One in
+// the form of a UUID is refused although its characters are allowed: a user
+// selector reads that form as an id (see UserBySelector), so the agent
+// could not be named by its username.
+func validAgentUsername(username string) bool {
+	return agentUsernamePattern.MatchString(username) && !server.IsUUID(username)
+}
+
 // CreateAgent creates, in tx, an active agent with the role user that the
 // user managerID manages, and returns it as a read gives it: with no e-mail
 // and no provider identity. Beside CreateUserAndPersonalOrg, which creates
 // a person, it is the one way a user is created. An agent gets no org, no
-// membership and no key. It returns an error that is ErrConflict, and writes
+// membership and no key. The caller has checked the username (see
+// validAgentUsername). It returns an error that is ErrConflict, and writes
 // nothing, when a user has the username, an org has it as its name, or the
 // manager manages maxAgents agents already. The caller has checked that
 // managerID is a person. Names compare as stored, letter case included.
@@ -275,6 +297,9 @@ func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 	}
 	if username == "" {
 		return server.InvalidRequest("username is required")
+	}
+	if !validAgentUsername(username) {
+		return server.InvalidRequest(agentUsernameRule)
 	}
 	fullName, _, err := stringMember(body, "full_name")
 	if err != nil {
