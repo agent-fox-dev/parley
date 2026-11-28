@@ -162,6 +162,18 @@ reach that host. The page the scenarios ask for from inside a sandbox is
 served on that host too, a private address: an approved rule opens it
 because the client lists the address a rule names as allowed (erratum 44).
 
+A tenth scenario runs the tool routes of a sandbox with the real tool
+server (issue #300): the listing and a call over REST, the tools of a
+caller who may only read, and an MCP client that searches twice, edits and
+runs a command, with the request file owned by the workload user, the
+index built once and outside the working directory, and a checkpoint that
+holds the edit alone. It runs when `PARLEY_ACCEPTANCE_SANDBOX_TOOL_SERVER`
+gives the absolute path of `agentkit-tools` in the image, beside the
+gateway's variables, and is skipped without it. It passed against the
+local gateway with `agentkit-tools` built for Linux from agentkit-go at
+`e075393` (`cmd/agentkit-tools`, `CGO_ENABLED=0`) and copied into the
+image; the command lines the hub runs needed no change.
+
 A sandbox applies an approved rule when it next polls the gateway for its
 policy, about ten seconds later, and the gateway reports the proposals of
 a denial about ten seconds after it; the scenarios wait for both.

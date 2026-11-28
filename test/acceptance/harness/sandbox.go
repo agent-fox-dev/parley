@@ -46,13 +46,15 @@ var sandboxProfiles = map[string]string{
 	// needs requires a secret nobody stores.
 	"needs": "ttl = \"1h\"\nexpose_secrets = [\"ABSENT_KEY\"]\n",
 	"quick": "ttl = \"3m\"\nidle_timeout = \"1m\"\n",
+	// tools names the tool server ToolServer's variable gives.
+	"tools": "ttl = \"1h\"\n",
 }
 
 // SandboxOptions are the Options of a hub connected to the gateway the
 // gateway variables describe: a [sandbox] section with settings, extra
 // keys of the section such as "max_per_workspace = 1", and the profiles
-// named, among default, cred, exposing, needs and quick, each running the
-// image ImageVar names. tb is skipped unless Gateway's variable is set.
+// named, among default, cred, exposing, needs, quick and tools, each running
+// the image ImageVar names. tb is skipped unless Gateway's variable is set.
 // The gateway variable alone gates, so that a gateway set up halfway fails
 // the scenario rather than skipping it: without ImageVar the scenario
 // fails at once, and without TokenFileVar or TLSDirVar the hub sends a
@@ -82,6 +84,9 @@ func SandboxOptions(tb testing.TB, settings string, profiles ...string) Options 
 		keys, ok := sandboxProfiles[name]
 		if !ok {
 			tb.Fatalf("the harness has no sandbox profile %q", name)
+		}
+		if name == "tools" {
+			keys += fmt.Sprintf("tool_server = %q\n", Require(tb, ToolServer))
 		}
 		fmt.Fprintf(&b, "[[sandbox.profiles]]\nname = %q\nimage = %q\n%s\n", name, image, keys)
 		if name == "cred" {
