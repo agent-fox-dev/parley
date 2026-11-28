@@ -1,7 +1,9 @@
 package acceptance
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/test/acceptance/harness"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Every scenario here runs against a real OpenShell gateway, named by
@@ -622,5 +625,175 @@ func TestSandbox_ListsPageAndTheCreateHonoursIdempotencyKey(t *testing.T) {
 		if state := obj["state"]; state == "provisioning" || state == "ready" {
 			hub.AdoptSandbox(key, fork, obj)
 		}
+	}
+}
+
+// bearer adds a bearer credential to every request.
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// servedTools are the tools agentkit-tools serves, in its order, and
+// changingTools those it leaves out under --read-only.
+var (
+	servedTools = []string{
+		"read_file", "write_file", "edit_file", "list_files", "find_files", "search_files", "file_outline",
+		"find_symbol", "find_references", "execute", "run_command", "code_search", "code_mode",
+	}
+	changingTools = []string{"write_file", "edit_file", "execute", "run_command"}
+)
+
+// toolNames are the names of the tools a listing over REST answered.
+func toolNames(r harness.Response) []string {
+	var names []string
+	for _, d := range objectsOf(r.Body, "tools") {
+		names = append(names, harness.Str(d["name"]))
+	}
+	return names
+}
+
+// indexFiles are the files of the tool server's index in s with their
+// inodes and the times they were last written, sorted.
+func indexFiles(t *testing.T, s *harness.Sandbox) []string {
+	t.Helper()
+	e := s.Exec("sh", "-c", "find /tmp/parley-tools/index -type f -exec stat -c '%n %i %y' {} + | sort")
+	if e.ExitCode != 0 {
+		t.Fatalf("listing the index in sandbox %s exited %d:\n%s%s", s.ID, e.ExitCode, e.Stdout, e.Stderr)
+	}
+	return e.Lines()
+}
+
+func TestSandbox_AHarnessWorksInASandboxThroughItsToolServer(t *testing.T) {
+	harness.Require(t, harness.Gateway)
+	harness.Require(t, harness.ToolServer)
+	harness.Parallel(t)
+	hub, cast := gatewayHub(t, "max_concurrent_execs = 4", "tools")
+	key := cast.OwnerKey
+	// The fork's token may change the sandbox and holds every scope of the
+	// sandbox's hub credential, so it gets every tool.
+	fork := hub.Fork(key, "demo", []string{
+		"sandboxes:write", "audit:write", "changes:read", "changes:write", "git:read", "git:write", "sessions:write",
+	}, nil)
+	s := hub.Sandbox(key, fork.Slug, map[string]any{"profile": "tools"})
+	const before, after = "package notes // TODO\n", "package notes // done\n"
+
+	// Over REST: the listing, and a call of a tool that changes the sandbox.
+	list := hub.Get(key, s.Path("/tools"))
+	if names := toolNames(list); list.Body["set"] != "full" || !slices.Equal(names, servedTools) {
+		t.Fatalf("the owner's listing answered the set %v with %v, want full with %v", list.Body["set"], names, servedTools)
+	}
+	w := hub.Call(http.MethodPost, s.Path("/tools/write_file"), key,
+		map[string]any{"input": map[string]any{"path": "notes.go", "content": before}}).Want(t, http.StatusOK)
+	if w.Body["ok"] != true {
+		t.Fatalf("write_file over REST answered %s, want ok", w.Raw)
+	}
+
+	// A caller who may only read gets the tools that change nothing.
+	reader := hub.PAT(cast.Alice, []string{"sandboxes:read"})
+	var unchanging []string
+	for _, name := range servedTools {
+		if !slices.Contains(changingTools, name) {
+			unchanging = append(unchanging, name)
+		}
+	}
+	list = hub.Get(reader, s.Path("/tools"))
+	if names := toolNames(list); list.Body["set"] != "read_only" || !slices.Equal(names, unchanging) {
+		t.Errorf("the reader's listing answered the set %v with %v, want read_only with %v", list.Body["set"], names, unchanging)
+	}
+	r := hub.Call(http.MethodPost, s.Path("/tools/read_file"), reader, map[string]any{"input": map[string]any{"path": "notes.go"}})
+	if content := harness.Field(r.Body, "data.content"); r.Status != http.StatusOK || r.Body["ok"] != true || content != strings.TrimSuffix(before, "\n") {
+		t.Errorf("read_file as the reader answered %d %s, want 200, ok and the content of notes.go", r.Status, r.Raw)
+	}
+	if x := hub.Call(http.MethodPost, s.Path("/tools/execute"), reader, map[string]any{"input": map[string]any{"command": "id"}}); x.Status != http.StatusForbidden || x.ErrorType() != "insufficient_scope" {
+		t.Errorf("execute as the reader answered %d %s, want 403 insufficient_scope", x.Status, x.Raw)
+	}
+
+	// Over MCP: the harness is given the URL and the fork's token alone.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: hub.URL(s.Path("/mcp")), HTTPClient: &http.Client{Transport: bearer{fork.Token}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect to the sandbox's MCP route: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+	listed, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list the tools over MCP: %v", err)
+	}
+	var names []string
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Equal(names, servedTools) {
+		t.Fatalf("the harness listed %v, want %v", names, servedTools)
+	}
+	call := func(name string, arguments map[string]any) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+		if err != nil || res.IsError {
+			raw, _ := json.Marshal(res)
+			t.Fatalf("call %s over MCP: %v, %s", name, err, raw)
+		}
+		data, _ := res.StructuredContent.(map[string]any)
+		return data
+	}
+	if found := call("code_search", map[string]any{"query": "TODO"}); !strings.Contains(fmt.Sprint(found["files"]), "notes.go") {
+		t.Errorf("code_search for TODO answered %v, want a match in notes.go", found)
+	}
+	built := indexFiles(t, s)
+	if len(built) == 0 {
+		t.Errorf("/tmp/parley-tools/index holds no file after a search: the index was not kept")
+	}
+	call("code_search", map[string]any{"query": "notes"})
+	if kept := indexFiles(t, s); !slices.Equal(kept, built) {
+		t.Errorf("the second search wrote the index again:\n%s\nbefore it:\n%s", strings.Join(kept, "\n"), strings.Join(built, "\n"))
+	}
+	call("edit_file", map[string]any{"path": "notes.go", "edits": []map[string]any{{"old_string": "// TODO", "new_string": "// done"}}})
+	// While a call runs, its request file is there to be looked at.
+	x := call("execute", map[string]any{"command": "stat -c %u /tmp/parley-tools/requests/*.json && id -u"})
+	if owners := strings.Fields(harness.Str(x["output"])); len(owners) != 2 || owners[0] != owners[1] {
+		t.Errorf("the request file's owner and the workload user are %q, want one request file owned by the user the tool runs as", x["output"])
+	}
+
+	var called []string
+	for _, e := range eventsOf(eventLog(t, hub, key, "workspace="+fork.Slug+"&types=parley.sandbox.tool_call", 0), s.ID) {
+		if harness.Field(e, "metadata.via") != "mcp" {
+			continue
+		}
+		called = append(called, harness.Str(harness.Field(e, "metadata.tool")))
+		if harness.Field(e, "metadata.set") != "full" || harness.Field(e, "metadata.ok") != true {
+			t.Errorf("the event %v, want a successful call with the full set", e["metadata"])
+		}
+	}
+	if want := []string{"code_search", "code_search", "edit_file", "execute"}; !slices.Equal(called, want) {
+		t.Errorf("the event log holds the calls over MCP %v, want %v", called, want)
+	}
+	if left := s.Exec("sh", "-c", "ls -A /tmp/parley-tools/requests; find . -path ./.git -prune -o -name '*parley-tools*' -print"); strings.TrimSpace(left.Stdout) != "" {
+		t.Errorf("the sandbox holds request files, or files of the tools in its working directory:\n%s", left.Stdout)
+	}
+
+	// The checkpoint saves the working directory, where only the edit is.
+	saved := hub.Call(http.MethodPost, s.Path("/checkpoint"), key, map[string]any{}).Want(t, http.StatusOK)
+	refs, _ := harness.Field(saved.Body, "checkpoint.refs").([]any)
+	if len(refs) != 1 {
+		t.Fatalf("the checkpoint stored the refs %v, want one: %s", refs, saved.Raw)
+	}
+	ref, _ := refs[0].(map[string]any)
+	repo := t.TempDir()
+	hub.Git(repo, "", "init", "-q").Must(t)
+	hub.Git(repo, "", "fetch", "-q", harness.AuthURL(fork.Remote, key), "refs/parley/sandboxes/"+s.ID+"/"+harness.Str(ref["branch"])).Must(t)
+	if got := hub.Git(repo, "", "show", "FETCH_HEAD:notes.go").Must(t).Stdout; got != after {
+		t.Errorf("notes.go in the checkpoint holds %q, want the edit %q", got, after)
+	}
+	head := hub.Git(repo, "", "diff", "--name-only", "FETCH_HEAD~1", "FETCH_HEAD").Must(t).Lines()
+	if !slices.Equal(head, []string{"notes.go"}) {
+		t.Errorf("the checkpoint's commit of the uncommitted changes holds %v, want notes.go alone", head)
 	}
 }

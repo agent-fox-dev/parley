@@ -16,6 +16,7 @@ type Gate struct {
 // The gates of the suite.
 var (
 	Gateway       = Gate{Need: "an OpenShell gateway", Var: "PARLEY_ACCEPTANCE_OPENSHELL_GATEWAY_URL"}
+	ToolServer    = Gate{Need: "agentkit-tools in the sandbox image, at the absolute path the variable gives", Var: "PARLEY_ACCEPTANCE_SANDBOX_TOOL_SERVER"}
 	Long          = Gate{Need: "a wait of more than two minutes", Var: "PARLEY_ACCEPTANCE_LONG"}
 	LargeRepo     = Gate{Need: "a repository of 1 GiB", Var: "PARLEY_ACCEPTANCE_LARGE_REPO"}
 	ReferenceHost = Gate{Need: "the reference host (8 cores, 32 GB, local SSD)", Var: "PARLEY_ACCEPTANCE_REFERENCE_HOST"}
