@@ -24,8 +24,17 @@ built with `CGO_ENABLED=1` and links the tree-sitter grammar modules,
 other parts show that this `parleyd` starts and serves on the runtime
 stage. That a cgo build outlines the fifteen languages is shown outside
 the image, by `TestOutline_OutlinesEveryLanguageOfTheList` in
-`internal/scm/outline_cgo_test.go`. No test asks a hub running in the image
-for the outline of a file in a language other than Go.
+`internal/scm/outline_cgo_test.go`.
+
+A hub running in the image is asked for the outline of a Python file by
+`TestHubImage_OutlinesAFileOfAWorkspaceClonedFromAnOrigin` in
+`test/image/hub_test.go`, with a set-up the hub accepts: the test serves an origin over TLS and
+an identity provider on every address of its machine, which the container
+reaches under a host name the engine adds (`--add-host
+origin.example.com:host-gateway`); the hub's configuration and the origin's
+certificate, which `GIT_SSL_CAINFO` names, are on the volume before the hub
+starts; a user signs in, creates the workspace from the origin with its
+API key and reads `GET …/scm/outline?path=a.py`.
 
 ## A NUL byte between byte 8,000 and byte 8,192
 
