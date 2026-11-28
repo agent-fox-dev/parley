@@ -341,9 +341,13 @@ func TestPruneDeliveries_DeletesEndedRecordsLastAttemptedOrCreatedBeforeTheTime(
 	w := newWorld(t, options{})
 	id := w.subscribe(t, demo, map[string]any{"url": "https://ci.example/x", "types": []string{"parley.none"}})
 	w.switchOff(t, id)
-	now := w.clock.Now()
-	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	const day = 24 * time.Hour
+	// The records are dated from a time ahead of the hub's clock, so that
+	// the hub's own retention step, which prunes with the clock's time in
+	// its first maintenance pass, whenever that runs, finds none of them
+	// old enough and the call below is the only one that deletes any.
+	now := w.clock.Now().Add(30 * day)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	var kept []string
 	for _, tc := range []struct {
 		typ, status   string
