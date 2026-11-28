@@ -119,6 +119,20 @@ func TestCreateAgent_ReplaysTheFirstAnswerAndCreatesNoSecondAgent(t *testing.T) 
 	}
 }
 
+// agentUsernameRule is the message of the refusal of an agent's username
+// that is outside the rule.
+const agentUsernameRule = "username must be 1 to 39 of the characters a-z, A-Z, 0-9, '.', '_' and '-', " +
+	"start with a letter or a digit, and not have the form of a UUID"
+
+func TestCreateAgent_AcceptsEveryUsernameInsideTheRule(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	for _, username := range []string{"a", "7", "Sec-Review_2.bot", strings.Repeat("a", 39), "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6"} {
+		wantStatus(t, "POST /user/agents "+username, h.createAgent(h.ku, map[string]any{"username": username}),
+			http.StatusCreated)
+	}
+}
+
 func TestCreateAgent_RefusesABadBodyOrManager(t *testing.T) {
 	t.Parallel()
 	h := newTeamHub(t)
@@ -133,6 +147,19 @@ func TestCreateAgent_RefusesABadBodyOrManager(t *testing.T) {
 		{"no username", h.ku, map[string]any{}, "username is required"},
 		{"an empty username", h.ku, map[string]any{"username": ""}, "username is required"},
 		{"a username that is not a string", h.ku, map[string]any{"username": 7}, "username must be a string"},
+		{"a blank username", h.ku, map[string]any{"username": " "}, agentUsernameRule},
+		{"a username with a space", h.ku, map[string]any{"username": "sec review"}, agentUsernameRule},
+		{"a username with a control character", h.ku, map[string]any{"username": "sec\nreview"}, agentUsernameRule},
+		{"a username with a letter outside ASCII", h.ku, map[string]any{"username": "prüfer"}, agentUsernameRule},
+		{"a username in the form of an e-mail", h.ku, map[string]any{"username": "rev@example.com"}, agentUsernameRule},
+		{"a username with a slash", h.ku, map[string]any{"username": "sec/review"}, agentUsernameRule},
+		{"a username that starts with a hyphen", h.ku, map[string]any{"username": "-rev"}, agentUsernameRule},
+		{"a username that starts with a dot", h.ku, map[string]any{"username": ".rev"}, agentUsernameRule},
+		{"a username of 40 characters", h.ku, map[string]any{"username": strings.Repeat("a", 40)}, agentUsernameRule},
+		{"a username in the form of a UUID", h.ku, map[string]any{"username": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"},
+			agentUsernameRule},
+		{"the admin token giving a username outside the rule", h.admin,
+			map[string]any{"username": "sec review", "managed_by": "alice"}, agentUsernameRule},
 		{"a full name that is not a string", h.ku, map[string]any{"username": "a", "full_name": 7}, "full_name must be a string"},
 		{"a null full name", h.ku, map[string]any{"username": "a", "full_name": nil}, "full_name must be a string"},
 		{"an API key naming a manager", h.ku, map[string]any{"username": "a", "managed_by": "alice"},
