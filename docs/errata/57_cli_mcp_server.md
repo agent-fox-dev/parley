@@ -104,6 +104,27 @@ served whole. Test:
 (`sandbox_download`, `output` of `scm_cat`), and several tools read local
 files, as their commands do; `docs/cli.md` lists them.
 
+## The second flow with the real tool server, and the bound of its calls
+
+The package's second flow was first run with the stand-in tool server
+alone. Run with `agentkit-tools` in a sandbox of an OpenShell gateway
+(issue #306,
+`TestSandbox_OneScriptOfParleyMCPWorksInASandboxAndOnTheHub` in
+`test/acceptance`), the session takes the thirteen definitions, serves
+twelve of them beside the commands and its own `code_mode`, and one script
+searches and edits in the sandbox, commits and pushes with `execute`, which
+opens the change, and reads the change with `change_show`. The push needed
+a change of the checkout's credential helper
+([erratum 56](56_sandbox_tool_routes.md#a-command-a-tool-runs-still-reaches-the-hub-over-git)).
+
+`parley mcp` sends no `timeout` with a sandbox tool's call, as the package
+says, so the hub bounds each at its default of 60 seconds, whatever the
+tool's own parameters ask for: `execute` with `timeout_s: 120` and a
+command of 100 seconds is the failed result `timeout` after a minute, and
+the session goes on. A command that needs longer is run with the command
+tool `sandbox_exec`, whose `timeout` the hub takes up to
+`[sandbox].max_exec_timeout`.
+
 ## Smaller choices
 
 - A boolean parameter given as `false` is left out of the command's line:

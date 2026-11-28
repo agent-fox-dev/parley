@@ -41,9 +41,26 @@ var errNoRestorer = errors.New("no restorer is registered")
 // credentialHelper is the git credential helper of a checkout: asked for a
 // credential, it answers the user name x-token-auth and, as the password,
 // what PARLEY_API_KEY holds in the sandbox, the hub credential's
-// placeholder the runtime replaces; it stores and erases nothing. It names
-// the variable, so that no command carries the credential.
-const credentialHelper = `!f() { test "$1" = get || exit 0; echo username=x-token-auth; echo "password=$` + HubCredentialVariable + `"; }; f`
+// placeholder the runtime replaces. It names the variable, so that no
+// command carries the credential.
+//
+// A tool server runs a command without the variables it takes for
+// credentials, this one among them, and git must still reach the hub from
+// there. So the helper keeps the placeholder in hubCredentialFile whenever a
+// command has it, as the checkout's own clone does, and answers from the
+// file when a command lacks it. The placeholder is the sandbox's for as long
+// as it lives, and the file holds nothing a command in the sandbox could not
+// print.
+const credentialHelper = `!f() { test "$1" = get || exit 0; k="` + hubCredentialFile + `"; ` +
+	`if test -n "$` + HubCredentialVariable + `"; then (umask 077; printf %s "$` + HubCredentialVariable + `" >"$k") 2>/dev/null; ` +
+	`else ` + HubCredentialVariable + `=$(cat "$k" 2>/dev/null); fi; ` +
+	`echo username=x-token-auth; echo "password=$` + HubCredentialVariable + `"; }; f`
+
+// hubCredentialFile is where the credential helper keeps the hub
+// credential's placeholder, as a shell word: in the workload user's home,
+// beside the git configuration that names the helper, outside the working
+// directory and so outside every checkpoint and commit.
+const hubCredentialFile = `$HOME/.parley-hub-credential`
 
 // commitID is what git rev-parse HEAD prints: a SHA-1 or SHA-256 object id.
 var commitID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)

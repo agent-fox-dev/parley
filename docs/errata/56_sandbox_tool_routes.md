@@ -91,6 +91,36 @@ whose `data` is present and not an object, or whose `error`, `detail` or
 REST answer promises `data` as an object. An absent or `null` `data` is
 `{}`.
 
+## A command a tool runs still reaches the hub over git
+
+The package runs the tool server with the sandbox's environment, as an exec
+does, and its first flow pushes with `execute`. The hub does give the tool
+server that environment, but the real tool server (`agentkit-tools`) runs
+the commands of `execute` and `run_command` without the variables it takes
+for credentials, by name (`*_KEY`, `*_TOKEN` and the like), and
+`PARLEY_API_KEY`, the hub credential's placeholder, is one of them. The
+checkout's git credential helper answered with that variable alone, so a
+`git push` through `execute` was refused `401` (issue #306); the stand-in
+tool server does not reduce the environment and never showed it.
+
+The helper now keeps the placeholder in `$HOME/.parley-hub-credential`,
+readable by the workload user only, whenever a command has the variable,
+which the checkout's own clone does, and answers from the file when a
+command lacks it. The file holds only what any command of the sandbox
+could print, and lies outside the working directory. Code:
+`credentialHelper` in `internal/sandbox/checkout.go`; tests:
+`TestCheckout_ItsCredentialHelperAnswersACommandThatLacksTheVariable`, and
+against a gateway
+`TestSandbox_OneScriptOfParleyMCPWorksInASandboxAndOnTheHub`.
+
+What stays as the tool server has it: a command a tool runs does not see
+`PARLEY_API_KEY`, so `parley` or `curl` run through `execute` have no hub
+credential of their own; `sandbox exec` gives a command the whole
+environment. The placeholder was seen to stay the same for a sandbox across
+a restart of the hub (OpenShell 0.1.9). Should a runtime give a started
+sandbox another one, the file follows at the first git command that has the
+variable and asks the hub for a credential.
+
 ## Smaller choices
 
 - A tool's error code is kept in the call's event up to 64 characters, and

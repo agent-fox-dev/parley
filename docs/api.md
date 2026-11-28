@@ -7088,7 +7088,13 @@ connects to [one URL](#post-apiv1workspacesslugsandboxesidmcp) with a
 Parley credential and nothing else; a script uses
 [two REST routes](#get-apiv1workspacesslugsandboxesidtools). The tools run
 inside the sandbox, so what they can read, write and reach is what the
-sandbox allows. The sandbox object's `tools` says whether it has them; a
+sandbox allows. A tool server may run a tool's commands without the
+variables it takes for credentials, `PARLEY_API_KEY` among them (the
+reference one, `agentkit-tools`, does): git in the working directory still
+reaches the hub, since the checkout's credential helper keeps the hub
+credential's placeholder in `$HOME/.parley-hub-credential`, but another
+program run by a tool finds no hub credential in its environment. The
+sandbox object's `tools` says whether it has them; a
 sandbox without them answers `404 tools_unavailable` on all three routes,
 and only a `ready` sandbox is served (`409 sandbox_not_ready`).
 

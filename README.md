@@ -189,7 +189,7 @@ The longer acceptance scenarios run only when asked for:
 | `PARLEY_ACCEPTANCE_LARGE_REPO=1` | a 1 GiB repository |
 | `PARLEY_ACCEPTANCE_REFERENCE_HOST=1` | the latency targets |
 | `PARLEY_ACCEPTANCE_OPENSHELL_GATEWAY_URL`, with `PARLEY_ACCEPTANCE_OPENSHELL_TOKEN_FILE` or `PARLEY_ACCEPTANCE_OPENSHELL_TLS_DIR` (mutual TLS), and `PARLEY_ACCEPTANCE_SANDBOX_IMAGE` | the sandbox scenarios, against a real OpenShell gateway (see [errata 55](docs/errata/55_acceptance_suite.md#gaps-tracked-as-issues) for the image and a local gateway) |
-| `PARLEY_ACCEPTANCE_SANDBOX_TOOL_SERVER`, with the gateway's variables | the tool routes of a sandbox with the real `agentkit-tools`: the absolute path of the program in the sandbox image |
+| `PARLEY_ACCEPTANCE_SANDBOX_TOOL_SERVER`, with the gateway's variables | the tool routes of a sandbox, and `parley mcp --sandbox`, with the real `agentkit-tools`: the absolute path of the program in the sandbox image |
 
 ## Documentation
 
