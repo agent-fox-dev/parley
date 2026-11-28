@@ -1430,7 +1430,10 @@ event, so racing requests and the hub's timers produce one transition.
   secrets again, mints a new hub credential, and rebuilds the working
   directory from the last checkpoint when the runtime no longer has it.
 - **Delete.** A deletion takes a checkpoint and removes the sandbox and its
-  credentials at the runtime. Deleting a workspace or expiring a fork
+  credentials at the runtime. The sandbox's providers are detached from it
+  first: the gateway refuses to delete a provider a sandbox holds, and
+  holds a sandbox for some seconds after it was asked to delete it.
+  Deleting a workspace or expiring a fork
   deletes its sandboxes first, without a checkpoint; archiving stops them.
 
 **A checkpoint** saves the git state of the working directory into the
