@@ -1572,7 +1572,7 @@ owner. A create route: it accepts an `Idempotency-Key`.
 | `name` | yes | the display name; must not be blank, stored trimmed, unique |
 | `slug` | yes | the org's handle in paths: 1 to 128 characters of `a`-`z`, `0`-`9`, `_` and `-`, starting and ending with a letter or digit; unique, and fixed for the org's life |
 | `url` | no | a link for the org; empty when absent |
-| `owner_id` | no | the `id` (UUID, not a username or e-mail) of an existing user; no owner when absent |
+| `owner_id` | no | the `id` (UUID, not a username or e-mail) of an existing user that is not an agent; no owner when absent |
 
 The answer is `201` with the Org object:
 
@@ -1586,7 +1586,7 @@ Names and slugs are compared exactly, so `acme inc` is free beside
 | Error | When |
 |---|---|
 | `400` `invalid_request` | `name` or `slug` is missing or malformed, or `owner_id` is not the id of a user |
-| `409` `conflict` | another org has the name or the slug |
+| `409` `conflict` | another org has the name or the slug, or `owner_id` is the id of an agent, which cannot own an org |
 
 ### `GET /api/v1/orgs`
 

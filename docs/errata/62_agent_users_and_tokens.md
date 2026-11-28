@@ -85,3 +85,14 @@ The PRD's first flow mints the reviewer's token with `changes:read`,
 workspaces with it. Listing workspaces needs `workspaces:read`; the
 package's first execution path mints with it, and so does the end-to-end
 test (`TestIdentity_ADeveloperGivesAReviewerAnIdentityAndEndsIt`).
+
+## An agent cannot be the owner of an org
+
+The package refuses an agent as a member of an org and says nothing of
+`owner_id`. `POST /orgs` with an `owner_id` that names an agent is refused
+too, `409 conflict` with "an agent cannot be the owner of an org", as the
+member route refuses it: the id is a user's, so it is not the `400` of an
+id that is no user's, and an agent that owned an org would be more than a
+reviewer. No other route sets an org's owner. Code: `createOrg` in
+`internal/identity/handlers_orgs.go`; test:
+`TestCreateOrg_RefusesAnAgentAsOwner`.
