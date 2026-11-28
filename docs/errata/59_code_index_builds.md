@@ -47,9 +47,13 @@ reads `partial` from its result.
 
 The package's check holds a build past `build_timeout` through the
 component's seam. Only `codesearch` enforces the wall time (as
-`MaxBuildTime`), and a build slow enough to meet it cannot be made on
-purpose in a test; the test hands the section's value to the index and
-makes the index report a bound, as the library does when its time is over.
+`MaxBuildTime`), and its clock starts inside the library, after anything
+the seam can hold. Two tests cover it instead. One hands the section's
+value to the index and makes the index report a bound. The other gives the
+real index a bound of a nanosecond, which the section itself cannot say:
+its time is over before it has read a file, it stops its own build, and
+the index is kept, recorded and counted as partial, with fewer files than
+the tree holds.
 
 ## A rebuild moves the integration branch
 
