@@ -107,28 +107,44 @@ var ErrUnsupported = codesearch.ErrUnsupported
 // nothing and touches no disk.
 type Opener func(tree, store, scratch string, b Bounds) (Index, error)
 
+// SearchTime is how long the hub's index may take for one search.
+const SearchTime = 10 * time.Second
+
 // OpenSearchIndex is the Opener of the hub: agentkit-go's codesearch index,
-// which reads the tree's own ignore files and no other.
+// which reads the tree's own ignore files and no other, with SearchTime for
+// a search.
 func OpenSearchIndex(tree, store, scratch string, b Bounds) (Index, error) {
-	ws, err := akworkspace.Open(tree, akworkspace.Options{Ignore: akworkspace.NoGlobalExcludes()})
-	if err != nil {
-		return nil, err
+	return SearchIndexWithin(SearchTime)(tree, store, scratch, b)
+}
+
+// SearchIndexWithin is the Opener of OpenSearchIndex with limit as the time
+// one search may take.
+func SearchIndexWithin(limit time.Duration) Opener {
+	return func(tree, store, scratch string, b Bounds) (Index, error) {
+		ws, err := akworkspace.Open(tree, akworkspace.Options{Ignore: akworkspace.NoGlobalExcludes()})
+		if err != nil {
+			return nil, err
+		}
+		idx, err := codesearch.New(ws, codesearch.Options{MaxFiles: b.MaxFiles, MaxBytes: b.MaxBytes, MaxBuildTime: b.MaxBuildTime,
+			TempDir: scratch, IndexDir: store})
+		if err != nil {
+			return nil, err
+		}
+		built, ok := idx.(*codesearch.Index)
+		if !ok {
+			_ = idx.Close()
+			return nil, fmt.Errorf("the code index is a %T, which has no build", idx)
+		}
+		return searchIndex{idx: built, limit: limit}, nil
 	}
-	idx, err := codesearch.New(ws, codesearch.Options{MaxFiles: b.MaxFiles, MaxBytes: b.MaxBytes, MaxBuildTime: b.MaxBuildTime,
-		TempDir: scratch, IndexDir: store})
-	if err != nil {
-		return nil, err
-	}
-	built, ok := idx.(*codesearch.Index)
-	if !ok {
-		_ = idx.Close()
-		return nil, fmt.Errorf("the code index is a %T, which has no build", idx)
-	}
-	return searchIndex{built}, nil
 }
 
 // searchIndex is a codesearch index as the component uses it.
-type searchIndex struct{ idx *codesearch.Index }
+type searchIndex struct {
+	idx *codesearch.Index
+	// limit is the time one search may take.
+	limit time.Duration
+}
 
 func (s searchIndex) Build(ctx context.Context) error { return s.idx.Build(ctx) }
 
@@ -146,9 +162,23 @@ func (s searchIndex) State(ctx context.Context) (int, bool, error) {
 }
 
 func (s searchIndex) Search(ctx context.Context, query string, maxFiles int) (SearchResult, error) {
+	// The time of a search is kept here: the index stops reading at the end
+	// of its own time and answers the files it found until then, and
+	// nothing in its answer tells that from a search it finished. Whatever
+	// it says once the time is over is a timeout.
+	deadline := time.Now().Add(s.limit)
+	within, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	// No context lines: the answer is the lines that match.
-	data, err := s.search(ctx, map[string]any{"query": query, "max_files": maxFiles, "context_lines": 0})
-	if err != nil {
+	data, err := s.search(within, map[string]any{"query": query, "max_files": maxFiles, "context_lines": 0})
+	switch {
+	case ctx.Err() != nil:
+		// The caller's time ended first, or it went away.
+		return SearchResult{}, context.Cause(ctx)
+	case !time.Now().Before(deadline):
+		// Judged by the clock: the context's own end may lag behind it.
+		return SearchResult{}, ErrSearchTimeout
+	case err != nil:
 		return SearchResult{}, err
 	}
 	// The tool's result is its own types; its JSON form is its contract.

@@ -329,6 +329,9 @@ type seam struct {
 	// searches counts the searches that reached an index.
 	searchErr error
 	searches  int
+	// outlast makes every search and symbol lookup of an index begin only
+	// once its caller's time is over.
+	outlast bool
 }
 
 func newSeam() *seam {
@@ -474,7 +477,25 @@ func (i seamIndex) Search(ctx context.Context, query string, maxFiles int) (code
 	if err != nil {
 		return codeindex.SearchResult{}, err
 	}
+	i.outlast(ctx)
 	return i.Index.Search(ctx, query, maxFiles)
+}
+
+func (i seamIndex) Symbols(ctx context.Context, q codeindex.SymbolQuery) ([]codeindex.Symbol, bool, error) {
+	i.outlast(ctx)
+	return i.Index.Symbols(ctx, q)
+}
+
+// outlast returns once ctx has ended when the seam makes the indexes
+// outlast their callers, and at once otherwise. The index is asked after
+// it, so what it answers to a caller whose time is over is its own.
+func (i seamIndex) outlast(ctx context.Context) {
+	i.seam.mu.Lock()
+	outlast := i.seam.outlast
+	i.seam.mu.Unlock()
+	if outlast {
+		<-ctx.Done()
+	}
 }
 
 func (i seamIndex) State(ctx context.Context) (int, bool, error) {
