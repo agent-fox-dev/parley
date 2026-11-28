@@ -60,7 +60,7 @@ func activityWithBoth(t *testing.T, hub *harness.Hub, credential string, x, y in
 func sorted2(x, y int) []int { return []int{min(x, y), max(x, y)} }
 
 func TestAwareness_OverlapIsAnnouncedOncePerChange(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	x := openChange(t, hub, key, "x", map[string]string{"src/a.txt": "from x\n"})
@@ -106,7 +106,7 @@ func TestAwareness_OverlapIsAnnouncedOncePerChange(t *testing.T) {
 }
 
 func TestAwareness_ActivityReturnsChangesAndLiveClaim(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	x := openChange(t, hub, key, "x", map[string]string{"src/a.txt": "from x\n"})
@@ -133,7 +133,7 @@ func TestAwareness_ActivityReturnsChangesAndLiveClaim(t *testing.T) {
 }
 
 func TestAwareness_ExpiredClaimLeavesActivity(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	x := openChange(t, hub, key, "x", map[string]string{"src/a.txt": "from x\n"})
@@ -184,7 +184,7 @@ func TestAwareness_ExpiredClaimLeavesActivity(t *testing.T) {
 }
 
 func TestAwareness_NeverRefusesAPushOrALand(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	cast := hub.Cast()
 	key := cast.OwnerKey

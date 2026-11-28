@@ -86,7 +86,7 @@ func (w *writers) stop() []string {
 }
 
 func TestOperations_BackupWhileRunningRestoresToACleanStart(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	// Four writers of claims pass the default limit of 1000 active claims
 	// of a workspace within seconds, and the limit refuses the rest.
 	hub := harness.Start(t, harness.Options{TOML: "[awareness]\nmax_claims_per_workspace = 1000000\n"})

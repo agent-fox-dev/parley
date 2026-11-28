@@ -103,7 +103,7 @@ func blameLines(m map[string]any) []string {
 }
 
 func TestSCM_ReadsMatchTheRepository(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, seeded := scmHub(t)
 	key := demo.Owner.Key
 	c1, c3 := seeded[0], seeded[2]
@@ -174,7 +174,7 @@ func put(path, content string) map[string]any {
 }
 
 func TestSCM_CommitOfSeveralFiles(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, _ := scmHub(t)
 	key := demo.Owner.Key
 	main := mainHead(t, hub, key)
@@ -201,7 +201,7 @@ func TestSCM_CommitOfSeveralFiles(t *testing.T) {
 }
 
 func TestSCM_StaleExpectedHeadIsRefMoved(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, _ := scmHub(t)
 	key := demo.Owner.Key
 	commit := func(body map[string]any) string {
@@ -257,7 +257,7 @@ func landWithoutAClone(t *testing.T, hub *harness.Hub, demo *harness.Workspace) 
 }
 
 func TestSCM_OpenAndLandAChangeWithoutAClone(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, _ := scmHub(t)
 	landWithoutAClone(t, hub, demo)
 	for path, want := range map[string]string{"n/1.txt": "one", "n/2.txt": "two"} {
@@ -268,7 +268,7 @@ func TestSCM_OpenAndLandAChangeWithoutAClone(t *testing.T) {
 }
 
 func TestSCM_ResultEqualsEquivalentGitOperations(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, _ := scmHub(t)
 	landWithoutAClone(t, hub, demo)
 

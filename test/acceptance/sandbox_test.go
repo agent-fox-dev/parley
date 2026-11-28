@@ -96,7 +96,7 @@ func denied(t *testing.T, hub *harness.Hub, s *harness.Sandbox, host string) boo
 
 func TestSandbox_ForkWithSandboxChecksOutAndPushOpensAChange(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default")
 
 	r := hub.Call(http.MethodPost, "/api/v1/workspaces/demo/forks", cast.OwnerKey,
@@ -132,7 +132,7 @@ func TestSandbox_ForkWithSandboxChecksOutAndPushOpensAChange(t *testing.T) {
 
 func TestSandbox_WorkloadSeesPlaceholdersOnly(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "cred", "exposing")
 	values := map[string]string{"MODEL_KEY": "mk-real-value", "DEPLOY_KEY": "dk-real-value"}
 	storeSecrets(t, hub, cast, values)
@@ -171,7 +171,7 @@ func TestSandbox_WorkloadSeesPlaceholdersOnly(t *testing.T) {
 
 func TestSandbox_ExposedSecretIsReadableInsideAndNamedNotShownOutside(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "exposing")
 	const value = "dk-real-value"
 	storeSecrets(t, hub, cast, map[string]string{"DEPLOY_KEY": value})
@@ -230,7 +230,7 @@ func eventsOf(all []map[string]any, id string) []map[string]any {
 
 func TestSandbox_RefusalsCredentialMissingTokenBoundInsufficientScope(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default", "needs")
 	forks := func() int { return len(hub.Get(cast.OwnerKey, "/api/v1/workspaces/demo/forks").Items()) }
 
@@ -277,7 +277,7 @@ func TestSandbox_RefusalsCredentialMissingTokenBoundInsufficientScope(t *testing
 
 func TestSandbox_DeniedHostIsReportedAndOpensAfterApproval(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default")
 	target, host := harness.Page(t)
 	fork := hub.Fork(cast.OwnerKey, "demo", nil, nil)
@@ -299,7 +299,7 @@ func TestSandbox_DeniedHostIsReportedAndOpensAfterApproval(t *testing.T) {
 
 func TestSandbox_WorkspaceRuleAppliesToNewSandboxesOnly(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default")
 	key := cast.OwnerKey
 	target, host := harness.Page(t)
@@ -356,7 +356,7 @@ func TestSandbox_CapacityRefusalNamesTheLimitHit(t *testing.T) {
 	limits := []string{"max_per_workspace", "max_sandboxes", "max_per_org", "max_per_user"}
 	for _, limit := range limits {
 		t.Run(limit, func(t *testing.T) {
-			t.Parallel()
+			harness.Parallel(t)
 			hub, cast := gatewayHub(t, limit+" = 1", "default")
 			key := cast.OwnerKey
 			// The second request goes where only this limit is reached:
@@ -414,7 +414,7 @@ func TestSandbox_CheckpointsRestoreAndHubRestart(t *testing.T) {
 	}
 	for _, e := range endings {
 		t.Run(e.name, func(t *testing.T) {
-			t.Parallel()
+			harness.Parallel(t)
 			hub, cast := gatewayHub(t, "", "default", "quick")
 			key := cast.OwnerKey
 			fork := hub.Fork(key, "demo", nil, nil)
@@ -472,7 +472,7 @@ func keepBusy(t *testing.T, hub *harness.Hub, key string, s *harness.Sandbox) {
 // sandboxOutlivesHubRestart stops and starts the hub of a sandbox whose
 // main process writes a tick a second, which goes on throughout.
 func sandboxOutlivesHubRestart(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default")
 	fork := hub.Fork(cast.OwnerKey, "demo", nil, nil)
 	r := hub.Sandbox(cast.OwnerKey, fork.Slug, map[string]any{
@@ -517,7 +517,7 @@ func sandboxOutlivesHubRestart(t *testing.T) {
 
 func TestSandbox_ListsPageAndTheCreateHonoursIdempotencyKey(t *testing.T) {
 	harness.Require(t, harness.Gateway)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, cast := gatewayHub(t, "", "default")
 	key, admin := cast.OwnerKey, hub.AdminToken
 	fork := hub.Fork(key, "demo", nil, nil).Slug

@@ -49,7 +49,7 @@ func newSessionThread(t *testing.T) *sessionThread {
 }
 
 func TestSession_ReachesForkChangesVersionsAndLands(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	s := newSessionThread(t)
 	hub, key := s.hub, s.key
 	want := sorted2(s.c1, s.c2)
@@ -86,7 +86,7 @@ func TestSession_ReachesForkChangesVersionsAndLands(t *testing.T) {
 }
 
 func TestSession_IsReachableFromALandedCommit(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	s := newSessionThread(t)
 	hub, key := s.hub, s.key
 

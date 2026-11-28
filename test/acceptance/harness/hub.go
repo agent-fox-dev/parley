@@ -57,12 +57,12 @@ var built struct {
 	err                                   error
 }
 
-// Main runs the suite's tests at most four at a time unless the command
-// line says otherwise, since every scenario's hub and git compete for the
-// cores with the rest of the repository's tests, and removes the build
-// afterwards. TestMain returns its result to os.Exit.
+// Main runs the suite's tests and removes the build afterwards. It lets
+// every parallel test start, unless the command line gives -test.parallel:
+// Parallel is what bounds how many scenarios work at once. TestMain returns
+// its result to os.Exit.
 func Main(m *testing.M) int {
-	limitParallel(4)
+	unboundParallel()
 	code := m.Run()
 	if built.owned {
 		os.RemoveAll(built.dir)
@@ -70,20 +70,32 @@ func Main(m *testing.M) int {
 	return code
 }
 
-// limitParallel sets -test.parallel to n unless the command line gave it.
-func limitParallel(n int) {
+// unboundParallel sets -test.parallel above the number of the suite's
+// tests unless the command line gave it.
+func unboundParallel() {
 	if !flag.Parsed() {
 		flag.Parse()
 	}
 	given := false
 	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
-	parallel := flag.Lookup("test.parallel")
-	if given || parallel == nil {
-		return
+	if parallel := flag.Lookup("test.parallel"); parallel != nil && !given {
+		_ = parallel.Value.Set("1024")
 	}
-	if current, err := strconv.Atoi(parallel.Value.String()); err == nil && current > n {
-		_ = parallel.Value.Set(strconv.Itoa(n))
-	}
+}
+
+// places bounds how many scenarios work at once: every scenario's hub and
+// git compete for the cores with the rest of the repository's tests.
+var places = make(chan struct{}, 4)
+
+// Parallel runs t in parallel with the suite's other parallel tests, at
+// most four of those that call it at a time, cleanups included. A test
+// that mostly waits, or only runs subtests that call Parallel themselves,
+// calls t.Parallel instead: it would hold a place without using it.
+func Parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	places <- struct{}{}
+	t.Cleanup(func() { <-places })
 }
 
 // build makes what built holds the first time a scenario needs it, so that

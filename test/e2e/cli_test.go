@@ -51,7 +51,7 @@ func serveHub(t *testing.T) string {
 // parallelSlots bounds how many tests of the package run at once. Each runs
 // a hub and git processes; unbounded, the package takes every core from the
 // packages go test runs beside it, whose timing tests then fail.
-var parallelSlots = make(chan struct{}, 3)
+var parallelSlots = make(chan struct{}, 5)
 
 // parallel runs t in parallel with the package's other parallel tests, at
 // most cap(parallelSlots) at a time, its cleanups included.

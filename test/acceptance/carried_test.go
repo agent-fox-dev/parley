@@ -26,7 +26,7 @@ func TestCarried_OneJourneyPerFeature(t *testing.T) {
 // synced after its origin moved, archived, reactivated, archived again and
 // deleted.
 func carriedWorkspace(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	key := hub.User("alice").Key
 	origin := hub.Origin()
@@ -73,7 +73,7 @@ func syncedBranch(synced map[string]any, name string) map[string]any {
 // carriedCarryPatch rebuilds a carry-patch workspace after its upstream
 // moved: the integration branch becomes upstream's head plus the patch.
 func carriedCarryPatch(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	key := hub.User("alice").Key
 	upstream := hub.Origin()
@@ -106,7 +106,7 @@ func carriedCarryPatch(t *testing.T) {
 // variable: no output ever shows the secret's value, and the variable
 // resolves with its origin.
 func carriedSecretsAndVariables(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	const value = "s3cr3t-value"
 	var printed []string
@@ -144,7 +144,7 @@ func carriedSecretsAndVariables(t *testing.T) {
 // carriedForge points a workspace at the fake forge and lists the issues
 // it holds.
 func carriedForge(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	forge := harness.NewForge(t)
 	forge.SetIssues("acme", "widgets",
 		harness.Issue{Number: 7, Title: "Widgets wobble"},
@@ -166,7 +166,7 @@ func carriedForge(t *testing.T) {
 // made under it, the audit trail that finds the claim by the session, the
 // metric of active sessions, and its completion.
 func carriedSessionAuditAndMetrics(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 

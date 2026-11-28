@@ -54,7 +54,7 @@ func pushFiveVersions(t *testing.T, hub *harness.Hub, demo *harness.Workspace, a
 }
 
 func TestChange_FivePushesGiveFiveVersions(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	number, heads := pushFiveVersions(t, hub, demo, func(number int) {
@@ -86,7 +86,7 @@ func TestChange_FivePushesGiveFiveVersions(t *testing.T) {
 }
 
 func TestChange_EveryVersionHeadIsFetchable(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	number, heads := pushFiveVersions(t, hub, demo, func(int) {})
@@ -123,7 +123,7 @@ func changedFiles(diff map[string]any) []string {
 }
 
 func TestChange_PureRebaseHasEmptyInterdiff(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	clone := hub.Clone(demo.Remote, hub.PAT(demo.Owner, harness.AgentScopes))
@@ -169,7 +169,7 @@ func TestChange_PureRebaseHasEmptyInterdiff(t *testing.T) {
 }
 
 func TestChange_LandedCommitResolvesToChangeVersionAndSession(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	session := harness.Str(hub.CLI(key, "session", "start", demo.Slug).Must(t).JSON()["id"])
@@ -211,7 +211,7 @@ func TestChange_LandedCommitResolvesToChangeVersionAndSession(t *testing.T) {
 }
 
 func TestChange_DirectOwnerPushResolvesToNoChange(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	clone := hub.Clone(demo.Remote, key)

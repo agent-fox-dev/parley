@@ -171,7 +171,7 @@ func pushesTo(events []map[string]any, sha string) []map[string]any {
 }
 
 func TestProtected_MovesByLandingAndBySync(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	// The origin takes pushes, so that it can be brought to the landed
 	// commit before a commit of its own is added on top of it.
@@ -208,7 +208,7 @@ func TestProtected_MovesByLandingAndBySync(t *testing.T) {
 }
 
 func TestProtected_OwnerAndAdminDirectPushSucceedAndAreRecorded(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	cast := hub.Cast()
 	u := newMainUpdates(t, hub, cast)
@@ -241,7 +241,7 @@ func TestProtected_OwnerAndAdminDirectPushSucceedAndAreRecorded(t *testing.T) {
 }
 
 func TestProtected_BoundTokenPathTokenAndMemberAreRefused(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	cast := hub.Cast()
 	u := newMainUpdates(t, hub, cast)
@@ -274,7 +274,7 @@ func TestProtected_BoundTokenPathTokenAndMemberAreRefused(t *testing.T) {
 }
 
 func TestProtected_ForceAndDeleteRefusedForEveryCredential(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	cast := hub.Cast()
 	u := newMainUpdates(t, hub, cast)
@@ -302,7 +302,7 @@ func TestProtected_ForceAndDeleteRefusedForEveryCredential(t *testing.T) {
 }
 
 func TestProtected_OwnerPushOffRefusesEveryDirectUpdate(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	cast := hub.Cast()
 	hub.CLI(cast.OwnerKey, "workspace", "update", cast.Demo.Slug, "--setting", "protect.owner_push=false").Must(t)

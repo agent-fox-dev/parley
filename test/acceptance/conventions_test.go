@@ -237,7 +237,7 @@ func wrongMethod(path string) string {
 }
 
 func TestConventions_EveryErrorIsTheEnvelopeAndWrongMethodIs405(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	s := seedIdentifiers(t)
 	hub := s.hub
 	wrong := 0
@@ -587,7 +587,7 @@ func (s *seeded) seedThreeFromOutside() {
 }
 
 func TestConventions_EveryListPagesTheSameWay(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	s := pageParents(t)
 	hub := s.hub
 	rows := sweep(t, func(r route) bool { return r.list })
@@ -834,7 +834,7 @@ func without(m map[string]any, paths []string) map[string]any {
 }
 
 func TestConventions_EveryCreatingPostHonoursIdempotencyKey(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	s := createParents(t)
 	hub := s.hub
 	cs := s.creations()

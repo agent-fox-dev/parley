@@ -29,7 +29,7 @@ func changeOfPush(t *testing.T, push harness.Result) int {
 }
 
 func TestJourney_AgentForksPushesAndLands(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	alice := hub.User("alice")
 	// A token minted with a fork holds no permission its minter lacks.
@@ -96,7 +96,7 @@ func TestJourney_AgentForksPushesAndLands(t *testing.T) {
 }
 
 func TestJourney_TwoAgentsRaceAndTheLoserResolves(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	seedFiveLines(t, hub, key)
@@ -179,7 +179,7 @@ func TestJourney_TwoAgentsRaceAndTheLoserResolves(t *testing.T) {
 }
 
 func TestJourney_ConsumerResumesTheEventStream(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	// A runner reporting checks holds a token of the owner: write access

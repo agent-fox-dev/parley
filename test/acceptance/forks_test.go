@@ -35,7 +35,7 @@ func lsRemoteHead(out, ref string) string {
 }
 
 func TestFork_OneCallGivesForkRemoteAndToken(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	// A token minted with the fork holds only permissions its maker holds.
 	pat := hub.PAT(demo.Owner, append([]string{"workspaces:write", "tokens:manage"}, forkPermissions...))
@@ -75,7 +75,7 @@ func TestFork_OneCallGivesForkRemoteAndToken(t *testing.T) {
 }
 
 func TestFork_TokenIsRefusedOutsideTheFork(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	other := hub.Workspace(demo.Owner, "other")
@@ -132,7 +132,7 @@ func TestFork_TokenIsRefusedOutsideTheFork(t *testing.T) {
 }
 
 func TestFork_TokenReachesOwnChangeAndParentReads(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	// openFromFork pushes branch from a new fork of demo, which opens a
@@ -165,7 +165,7 @@ func TestFork_TokenReachesOwnChangeAndParentReads(t *testing.T) {
 }
 
 func TestFork_PushToTrackingBranchIsRefused(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	fork := hub.Fork(key, demo.Slug, forkPermissions, nil)
@@ -199,7 +199,7 @@ func TestFork_PushToTrackingBranchIsRefused(t *testing.T) {
 }
 
 func TestFork_DefaultLifetimeIsSevenDays(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	fork := hub.Fork(key, demo.Slug, nil, nil)
@@ -220,7 +220,7 @@ func TestFork_DefaultLifetimeIsSevenDays(t *testing.T) {
 
 func TestLong_ForkDisappearsAtItsTTL(t *testing.T) {
 	harness.Require(t, harness.Long)
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	created := time.Now()
@@ -263,7 +263,7 @@ func TestLong_ForkDisappearsAtItsTTL(t *testing.T) {
 
 func TestLargeRepo_ForkCreationDoesNotGrowWithSize(t *testing.T) {
 	harness.Require(t, harness.LargeRepo)
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t)
 	alice := hub.User("alice")
 	small := hub.Register(alice, "small", hub.SizedOrigin(1<<20), nil)

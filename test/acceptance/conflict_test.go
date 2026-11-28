@@ -39,7 +39,7 @@ func landWithCLI(t *testing.T, hub *harness.Hub, credential string, number int) 
 // Every step goes through the REST API or the parley binary: resolving a
 // conflict needs no clone.
 func TestConflict_ResolveWithoutACloneThenLand(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	seedFiveLines(t, hub, key)
