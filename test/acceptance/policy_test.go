@@ -84,7 +84,7 @@ func pushedBy(t *testing.T, hub *harness.Hub, demo *harness.Workspace, credentia
 }
 
 func TestPolicy_DocsOnlyChangeLandsWithoutApproval(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	n := openChange(t, hub, key, "guide", map[string]string{"docs/guide.md": "# Guide\n"})
@@ -104,7 +104,7 @@ func TestPolicy_DocsOnlyChangeLandsWithoutApproval(t *testing.T) {
 // ci is a second credential of the owner that can only report checks:
 // only the owner or the admin token may report one.
 func TestPolicy_CheckRequiredIsPendingUntilPassed(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	ci := hub.PAT(demo.Owner, []string{"checks:write"})
@@ -139,7 +139,7 @@ func TestPolicy_CheckRequiredIsPendingUntilPassed(t *testing.T) {
 // Approvals count by credential: the token that pushed a version cannot
 // approve it, while its owner's API key can.
 func TestPolicy_ApprovalByPushingCredentialDoesNotCount(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	p := hub.PAT(demo.Owner, []string{"git:write", "changes:write", "changes:approve"})
@@ -163,7 +163,7 @@ func TestPolicy_ApprovalByPushingCredentialDoesNotCount(t *testing.T) {
 }
 
 func TestPolicy_BlockedPathCannotLandEvenWithOverride(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	n := openChange(t, hub, key, "secret", map[string]string{"deploy/secrets/key.txt": "key\n"})
@@ -200,7 +200,7 @@ func TestPolicy_BlockedPathCannotLandEvenWithOverride(t *testing.T) {
 // Every version is pushed with the agent's token, so that the owner's API
 // key approval counts.
 func TestPolicy_ApprovalSurvivesPureRebaseNotContentChange(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	p := hub.PAT(demo.Owner, []string{"git:write", "changes:write"})
@@ -236,7 +236,7 @@ func TestPolicy_ApprovalSurvivesPureRebaseNotContentChange(t *testing.T) {
 }
 
 func TestPolicy_EvaluatePredictsEachOutcome(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := policyHub(t)
 	key := demo.Owner.Key
 	cases := []struct{ path, status, rule string }{

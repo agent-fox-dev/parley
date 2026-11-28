@@ -29,7 +29,7 @@ func pathTokenChange(t *testing.T) (hub *harness.Hub, demo *harness.Workspace, t
 }
 
 func TestPathToken_WritesUnderItsPathsAreAccepted(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, _, token, _, number := pathTokenChange(t)
 	open := hub.Get(token, changes+"?state=open").Items()
 	if len(open) != 1 || harness.Field(open[0], "source.branch") != "pa" ||
@@ -39,7 +39,7 @@ func TestPathToken_WritesUnderItsPathsAreAccepted(t *testing.T) {
 }
 
 func TestPathToken_WriteOutsideItsPathsIsRefusedNamingThePath(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, token, clone, number := pathTokenChange(t)
 	key := demo.Owner.Key
 	state := func() (string, int) {

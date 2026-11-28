@@ -81,7 +81,7 @@ func ascending(seqs []int64) bool {
 }
 
 func TestEvents_ResumeDeliversExactlyTheMissedFiftyThenLive(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	reader := hub.Events(key, claimEvents)
@@ -131,7 +131,7 @@ func TestEvents_ResumeDeliversExactlyTheMissedFiftyThenLive(t *testing.T) {
 
 func TestLong_CursorOlderThanRetentionIsExpired(t *testing.T) {
 	harness.Require(t, harness.Long)
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t, harness.Options{TOML: "[events]\nretention = \"1h\"\n"})
 	key := hub.Workspace(hub.User("alice"), "demo").Owner.Key
 	newClaim(t, hub, key)
@@ -171,7 +171,7 @@ func TestLong_CursorOlderThanRetentionIsExpired(t *testing.T) {
 }
 
 func TestEvents_CarryTheSessionOfTheOperation(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	seedFiveLines(t, hub, key)
@@ -210,7 +210,7 @@ func TestEvents_CarryTheSessionOfTheOperation(t *testing.T) {
 }
 
 func TestEvents_NoneMissingAfterKillUnderLoad(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	// Eight writers reach the default limit of 1000 active claims of a
 	// workspace within the two seconds, and every claim after it is
 	// refused; the scenario is about the writes, not the limit.

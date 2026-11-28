@@ -100,7 +100,7 @@ func raceToLand(t *testing.T, hub *harness.Hub, p int, credP string, q int, cred
 const spacedMergeability = "[changes]\nmergeable_debounce = \"5s\"\n"
 
 func TestLand_TwentyDisjointChangesLandConcurrently(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	// Twenty lands racing for one ref need more compare-and-swap tries
 	// than the default allows.
 	hub := harness.Start(t, harness.Options{TOML: "[land]\nmax_attempts = 20\n\n" + spacedMergeability})
@@ -142,7 +142,7 @@ func TestLand_TwentyDisjointChangesLandConcurrently(t *testing.T) {
 }
 
 func TestLand_SameLinesExactlyOneLands(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	seedFiveLines(t, hub, key)
@@ -206,7 +206,7 @@ func branchOf(number, p int) string {
 }
 
 func TestLand_KilledHubLeavesNoHalfLandedChange(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t, harness.Options{TOML: spacedMergeability})
 	demo := hub.Workspace(hub.User("alice"), "demo")
 	key := demo.Owner.Key

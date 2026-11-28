@@ -58,7 +58,7 @@ func amend(t *testing.T, hub *harness.Hub, clone, branch string, files map[strin
 }
 
 func TestStack_NewVersionBelowRestacksDependants(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	clone, n := pushStack(t, hub, demo,
@@ -97,7 +97,7 @@ func TestStack_NewVersionBelowRestacksDependants(t *testing.T) {
 }
 
 func TestStack_LandingBottomRebasesNextOntoTarget(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	clone, n := pushStack(t, hub, demo,
@@ -130,7 +130,7 @@ func TestStack_LandingBottomRebasesNextOntoTarget(t *testing.T) {
 }
 
 func TestStack_ConflictingRestackMovesNothing(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	clone, n := pushStack(t, hub, demo,

@@ -19,7 +19,7 @@ import (
 func missing(lines []string, object string) bool { return slices.Contains(lines, "?"+object) }
 
 func TestGit_CloneFetchPushWithPATAndCredentialHelper(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	pat := hub.PAT(demo.Owner, []string{"git:read", "git:write"})
@@ -128,7 +128,7 @@ func sameBut(a, b http.Header) []string {
 }
 
 func TestGit_UnreadableWorkspaceLooksNonexistent(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	mallory := hub.User("mallory")
 

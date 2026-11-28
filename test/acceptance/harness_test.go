@@ -16,7 +16,7 @@ import (
 func TestMain(m *testing.M) { os.Exit(harness.Main(m)) }
 
 func TestHarness_HubRunsFromOneBinaryConfigAndDataDir(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub := harness.Start(t, harness.Options{OwnBinary: true})
 	if want := "127.0.0.1:" + strconv.Itoa(hub.Port); hub.ListeningAddr != want {
 		t.Errorf("the listening line names %q, want %q", hub.ListeningAddr, want)
@@ -76,7 +76,7 @@ func TestHarness_GatedScenariosSkipWithAStatedReason(t *testing.T) {
 	if harness.IsChild() {
 		t.Skip("runs in the parent test process only")
 	}
-	t.Parallel()
+	harness.Parallel(t)
 	suite := filepath.Join(t.TempDir(), "acceptance.test")
 	if out, err := exec.Command("go", "test", "-c", "-o", suite, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go test -c: %v\n%s", err, out)

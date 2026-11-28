@@ -11,7 +11,7 @@ import (
 )
 
 func TestAutoLand_LandsOnceTheRequiredCheckPasses(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	hub.SetPolicy(key, demo.Slug, `{"rules": [{"name": "code", "paths": ["src/**"], "require": {"checks": ["test"]}}]}`)
@@ -58,7 +58,7 @@ func TestAutoLand_LandsOnceTheRequiredCheckPasses(t *testing.T) {
 }
 
 func TestRevert_OneCallAndLandRestoresPreviousContent(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo := demoHub(t)
 	key := demo.Owner.Key
 	seedFiveLines(t, hub, key)

@@ -57,7 +57,7 @@ func seqsOf(requests []harness.Delivery) []int64 {
 }
 
 func TestWebhook_DeliversSignedPostsInSeqOrder(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, receiver := webhookHub(t)
 	key := demo.Owner.Key
 	id, secret := subscribe(t, hub, key, receiver.URL)
@@ -100,6 +100,9 @@ func TestWebhook_DeliversSignedPostsInSeqOrder(t *testing.T) {
 }
 
 func TestWebhook_FailingReceiverHoldsOrderAndLosesNothing(t *testing.T) {
+	// The scenario waits half a minute for the hub's retries and works for
+	// about a second: it starts at once and takes none of the places of
+	// the scenarios that work (harness.Parallel).
 	t.Parallel()
 	hub, demo, receiver := webhookHub(t)
 	key := demo.Owner.Key
@@ -152,7 +155,7 @@ func TestWebhook_FailingReceiverHoldsOrderAndLosesNothing(t *testing.T) {
 }
 
 func TestWebhook_PrivateDestinationIsRefused(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, receiver := webhookHub(t)
 	key := demo.Owner.Key
 	for _, url := range []string{"https://10.0.0.5/hook", "https://192.168.1.1/hook", "https://169.254.169.254/latest", "https://[fd00::1]/hook"} {
@@ -187,7 +190,7 @@ func TestWebhook_PrivateDestinationIsRefused(t *testing.T) {
 }
 
 func TestWebhook_PingAndRedeliveryArriveSigned(t *testing.T) {
-	t.Parallel()
+	harness.Parallel(t)
 	hub, demo, receiver := webhookHub(t)
 	key := demo.Owner.Key
 	id, secret := subscribe(t, hub, key, receiver.URL)
