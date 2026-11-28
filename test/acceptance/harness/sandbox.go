@@ -187,7 +187,9 @@ func (h *Hub) AdoptSandbox(credential, workspace string, obj map[string]any) *Sa
 
 // delete deletes the sandbox without a checkpoint, with its credential, or
 // with the admin token when that is refused; a sandbox already deleted
-// answers 204 too.
+// answers 204 too. It fails the test when the hub logged that the gateway
+// kept part of the sandbox, a provider with a credential's value say, for
+// the reconciliation to delete later.
 func (s *Sandbox) delete() {
 	h := s.hub
 	if h.PID() == 0 {
@@ -197,6 +199,11 @@ func (s *Sandbox) delete() {
 	var r Response
 	for _, credential := range []string{s.Credential, h.AdminToken} {
 		if r = h.Call(http.MethodDelete, s.Path("?checkpoint=false"), credential, nil); r.Status == http.StatusNoContent {
+			for line := range strings.SplitSeq(h.Log(), "\n") {
+				if strings.Contains(line, s.ID) && strings.Contains(line, "the runtime still holds part of a deleted sandbox") {
+					h.t.Errorf("the gateway kept part of the deleted sandbox %s of %s: %s", s.ID, s.Workspace, line)
+				}
+			}
 			return
 		}
 	}

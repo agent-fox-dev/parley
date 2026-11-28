@@ -49,6 +49,7 @@ type Fake struct {
 	mu           sync.Mutex
 	closed       bool
 	unreachable  bool
+	slowDeletes  bool
 	failures     map[string]failure
 	release      runtime.Release
 	reject       func(runtime.Policy) bool
@@ -116,6 +117,9 @@ type space struct {
 	profiles  map[string]runtime.ProviderProfile
 	providers map[string]runtime.Provider
 	sandboxes map[string]*sandbox
+	// deleting holds, by the name of a deleted sandbox the runtime has not
+	// let go of yet (SetSlowDeletes), the providers still attached to it.
+	deleting  map[string][]string
 	proposals []runtime.Proposal
 }
 
@@ -193,6 +197,22 @@ func (f *Fake) FailOperation(op string, kind error, text string) {
 		return
 	}
 	f.failures[op] = failure{kind: kind, text: text}
+}
+
+// SetSlowDeletes makes the runtime keep the providers of a sandbox attached
+// after it was asked to delete the sandbox (true), as a gateway does while
+// it is still deleting one: the sandbox is gone from every read, and
+// DeleteProvider refuses a provider it had attached. False ends that and
+// lets go of every sandbox deleted meanwhile.
+func (f *Fake) SetSlowDeletes(slow bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slowDeletes = slow
+	if !slow {
+		for _, s := range f.spaces {
+			clear(s.deleting)
+		}
+	}
 }
 
 // SetRelease sets what Release reports.
@@ -375,6 +395,7 @@ func (f *Fake) space(ws string) *space {
 			profiles:  map[string]runtime.ProviderProfile{},
 			providers: map[string]runtime.Provider{},
 			sandboxes: map[string]*sandbox{},
+			deleting:  map[string][]string{},
 		}
 		f.spaces[ws] = s
 	}

@@ -131,10 +131,22 @@ func (c *client) DeleteProvider(ctx context.Context, name string) error {
 		if _, ok := s.providers[name]; !ok {
 			return notFound("no provider %q", name)
 		}
-		delete(s.providers, name)
-		for _, sb := range s.sandboxes {
-			sb.providers = slices.DeleteFunc(sb.providers, func(p string) bool { return p == name })
+		var holders []string
+		for sandbox, sb := range s.sandboxes {
+			if slices.Contains(sb.providers, name) {
+				holders = append(holders, sandbox)
+			}
 		}
+		for sandbox, held := range s.deleting {
+			if slices.Contains(held, name) {
+				holders = append(holders, sandbox)
+			}
+		}
+		if len(holders) > 0 {
+			slices.Sort(holders)
+			return invalid("provider %q is attached to sandbox(es): %s", name, strings.Join(holders, ", "))
+		}
+		delete(s.providers, name)
 		return nil
 	})
 }
@@ -356,6 +368,9 @@ func (c *client) DeleteSandbox(ctx context.Context, name string) error {
 		}
 		sb.stopMain()
 		delete(s.sandboxes, name)
+		if c.f.slowDeletes && len(sb.providers) > 0 {
+			s.deleting[name] = sb.providers
+		}
 		s.proposals = slices.DeleteFunc(s.proposals, func(p runtime.Proposal) bool { return p.Sandbox == name })
 		c.f.publish(c.ws, sb, true)
 		return nil

@@ -34,7 +34,8 @@ const (
 // A ready sandbox gets a checkpoint first when checkpoint is set and reason
 // is not DeleteWorkspaceDeleted; a failed checkpoint does not keep it from
 // being deleted, since Checkpoint has recorded the failure. The runtime is
-// then asked to delete the sandbox and every provider of it; what it cannot
+// then asked to delete the sandbox, after detaching its providers from it,
+// and every provider of it; what it cannot
 // delete, because it cannot be reached or fails, is logged and left to the
 // reconciliation, which deletes what the runtime holds of a deleted
 // sandbox. Then, in one transaction, the sandbox moves from the state it

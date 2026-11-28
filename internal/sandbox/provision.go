@@ -727,9 +727,15 @@ func ownedBy(id, name string, labels map[string]string) bool {
 // deleteAtRuntime deletes the runtime's sandboxes and providers of the
 // names given; one the runtime no longer holds counts as deleted. It
 // returns the other failures, after trying every name.
+//
+// Each sandbox lets go of those providers before it is deleted: the
+// runtime refuses to delete a provider a sandbox holds, and it still holds
+// a sandbox for a while after it was asked to delete it, so a provider
+// left attached would outlive its sandbox until the reconciliation.
 func (s *Service) deleteAtRuntime(ctx context.Context, sandboxes, providers []string) error {
 	var errs []error
 	for _, name := range sandboxes {
+		s.detachProviders(ctx, name, providers)
 		if err := s.client.DeleteSandbox(ctx, name); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			errs = append(errs, err)
 		}
@@ -740,6 +746,24 @@ func (s *Service) deleteAtRuntime(ctx context.Context, sandboxes, providers []st
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// detachProviders detaches from the runtime's sandbox those of providers
+// that are attached to it. A failure is not reported: it matters only when
+// it keeps a provider from being deleted, and that deletion reports why.
+func (s *Service) detachProviders(ctx context.Context, sandbox string, providers []string) {
+	if len(providers) == 0 {
+		return
+	}
+	attached, err := s.client.SandboxProviders(ctx, sandbox)
+	if err != nil {
+		return
+	}
+	for _, name := range attached {
+		if slices.Contains(providers, name) {
+			_ = s.client.DetachProvider(ctx, sandbox, name)
+		}
+	}
 }
 
 // registerProviders registers one provider for each attached credential,

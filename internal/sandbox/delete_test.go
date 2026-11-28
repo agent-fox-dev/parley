@@ -90,6 +90,24 @@ func TestDeleteRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("deletes the providers of a sandbox the runtime is still deleting", func(t *testing.T) {
+		id, _ := h.runtimeSandbox(t, sandbox.StateStopped, nil)
+		if err := h.rt.Client("parley", nil).AttachProvider(context.Background(), id, id+"-model"); err != nil {
+			t.Fatalf("attach the provider at the runtime: %v", err)
+		}
+		// A gateway refuses to delete a provider a sandbox holds, and
+		// holds a sandbox for a while after it was asked to delete it.
+		h.rt.SetSlowDeletes(true)
+		defer h.rt.SetSlowDeletes(false)
+
+		if a := h.call(t, http.MethodDelete, path(id), h.key, nil); a.status != http.StatusNoContent {
+			t.Fatalf("DELETE = %d %s; want 204", a.status, a.body)
+		}
+		if left := h.runtimeLeft(t, id); len(left) != 0 {
+			t.Errorf("the runtime still holds %v", left)
+		}
+	})
+
 	t.Run("takes a checkpoint as the query or the profile asks", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, state, query string
