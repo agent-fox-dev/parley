@@ -17,6 +17,10 @@ import (
 // included, so that reviewers do not fill the list of users.
 const maxAgents = 5
 
+// maxAgentTokens is how many live tokens, neither revoked nor expired, one
+// agent has at most.
+const maxAgentTokens = 10
+
 // CreateAgent creates, in tx, an active agent with the role user that the
 // user managerID manages, and returns it as a read gives it: with no e-mail
 // and no provider identity. Beside CreateUserAndPersonalOrg, which creates
@@ -77,11 +81,11 @@ const markAgents = "identity.agents"
 // agentsMark declares a route of the agents a user manages.
 var agentsMark = map[string]string{markAgents: "true"}
 
-// agentRoutes are the routes of the agents a user manages. They declare no
-// scope: no PAT is let in, whatever it holds (see agentCaller), which the
-// mark makes AdminCheck enforce before a create is replayed. The admin
-// token is let in, except on the list, which has no manager to list for
-// and is therefore marked as needing a user.
+// agentRoutes are the routes of the agents a user manages and of their
+// tokens. They declare no scope: no PAT is let in, whatever it holds (see
+// agentCaller), which the mark makes AdminCheck enforce before a create is
+// replayed. The admin token is let in, except on the list of agents, which
+// has no manager to list for and is therefore marked as needing a user.
 func (s *Service) agentRoutes() []server.Route {
 	return []server.Route{
 		{Method: http.MethodPost, Pattern: "/user/agents", Create: true, Marks: agentsMark, Handler: s.createAgent},
@@ -89,6 +93,13 @@ func (s *Service) agentRoutes() []server.Route {
 			Marks: map[string]string{markAgents: "true", MarkNeedsUser: "true"}},
 		{Method: http.MethodGet, Pattern: "/user/agents/:username", Marks: agentsMark, Handler: s.getAgent},
 		{Method: http.MethodDelete, Pattern: "/user/agents/:username", Marks: agentsMark, Handler: s.deleteAgent},
+		// A create route whose token member is left out of a replay, as that
+		// of the caller's own tokens.
+		{Method: http.MethodPost, Pattern: "/user/agents/:username/tokens", Create: true, ShowOnce: []string{"token"},
+			Marks: agentsMark, Handler: s.createAgentToken},
+		{Method: http.MethodGet, Pattern: "/user/agents/:username/tokens", Marks: agentsMark, Handler: s.listAgentTokens},
+		{Method: http.MethodDelete, Pattern: "/user/agents/:username/tokens/:token_id", Marks: agentsMark,
+			Handler: s.revokeAgentToken},
 	}
 }
 
@@ -302,4 +313,86 @@ func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 	}
 	server.WriteJSON(w, http.StatusCreated, u)
 	return nil
+}
+
+// createAgentToken answers POST /user/agents/:username/tokens: it mints a
+// PAT of the agent from the body of POST /user/tokens and answers 201 with
+// the Token object and the token's value. The token is not bound to a
+// workspace and holds only the scopes an agent may hold, which MintPAT
+// refuses to go beyond for an agent, with the name, the paths and the
+// lifetime it validates for every token. The agent is looked up first, so
+// that a body tells nothing of a username that is no agent of the caller,
+// and an agent with maxAgentTokens live tokens is 409 conflict, in the
+// transaction of the mint, so that two requests cannot both take the last
+// place.
+func (s *Service) createAgentToken(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	req, err := DecodeMintRequest(r)
+	if err != nil {
+		return err
+	}
+	now := s.deps.Now()
+	var token string
+	var pat PAT
+	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+		agent, err := managedAgent(ctx, tx, manager, server.Param(r, "username"))
+		if err != nil {
+			return err
+		}
+		// A token is live as authentication takes it: not revoked, and not
+		// yet at its expires_at (see expired).
+		var live int
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pats
+WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, agent.ID, now.UTC().UnixNano()).Scan(&live)
+		if err != nil {
+			return fmt.Errorf("count the live tokens of an agent: %w", err)
+		}
+		if live >= maxAgentTokens {
+			return server.Conflict(fmt.Sprintf("an agent has at most %d live tokens", maxAgentTokens))
+		}
+		// The manager's credential mints on behalf of the agent, which has
+		// none that could: the minter is the agent with the type of an API
+		// key, so the subset rule of a PAT creator does not apply.
+		token, pat, err = MintPAT(ctx, tx, Principal{Type: TypeAPIKey, User: &agent}, req, now)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	server.WriteJSON(w, http.StatusCreated, createdToken{tokenObject: pat.object(), Token: token})
+	return nil
+}
+
+// listAgentTokens answers GET /user/agents/:username/tokens: a page of the
+// agent's tokens in any state, newest first as GET /user/tokens lists.
+func (s *Service) listAgentTokens(w http.ResponseWriter, r *http.Request) error {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	agent, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	if err != nil {
+		return err
+	}
+	return s.writeTokens(w, r, agent.ID)
+}
+
+// revokeAgentToken answers DELETE /user/agents/:username/tokens/:token_id:
+// it revokes the agent's token now, an expired one included, and answers
+// 200 with the token; a revoked token is answered as it is, and a token
+// that is not this agent's as a missing one.
+func (s *Service) revokeAgentToken(w http.ResponseWriter, r *http.Request) error {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	agent, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	if err != nil {
+		return err
+	}
+	return s.revokeToken(w, r, agent.ID)
 }

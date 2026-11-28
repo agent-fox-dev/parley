@@ -302,11 +302,19 @@ var agentFamily = []struct {
 	{http.MethodGet, "/user/agents", nil},
 	{http.MethodGet, "/user/agents/:username", nil},
 	{http.MethodDelete, "/user/agents/:username", nil},
+	{http.MethodPost, "/user/agents/:username/tokens", tokenBody(nil)},
+	{http.MethodGet, "/user/agents/:username/tokens", nil},
+	{http.MethodDelete, "/user/agents/:username/tokens/:token_id", nil},
 }
 
 // agentPath is the path of a route of agentFamily for the agent username.
 func agentPath(pattern, username string) string {
 	return "/api/v1" + strings.ReplaceAll(pattern, ":username", username)
+}
+
+// agentTokenPath is agentPath for a route that may name a token as well.
+func agentTokenPath(pattern, username, tokenID string) string {
+	return strings.ReplaceAll(agentPath(pattern, username), ":token_id", tokenID)
 }
 
 func TestListAgents_AnswersTheCallersAgentsNewestFirst(t *testing.T) {
@@ -359,7 +367,8 @@ func TestAgentRoutes_AnswerEveryUsernameThatIsNoAgentOfTheCallerAlike(t *testing
 	t.Parallel()
 	h := newTeamHub(t)
 	rev := h.seedAgent(h.createUser("bob", identity.RoleUser), "rev")
-	h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+	// A token route is addressed at a token rev really has.
+	_, revs := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
 	for _, route := range agentFamily {
 		if !strings.Contains(route.path, ":username") {
 			continue
@@ -367,7 +376,7 @@ func TestAgentRoutes_AnswerEveryUsernameThatIsNoAgentOfTheCallerAlike(t *testing
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			var bodies []string
 			for _, username := range []string{"nobody", "bob", "rev"} {
-				r := h.callUnchanged(t, route.method, agentPath(route.path, username), h.ku, route.body)
+				r := h.callUnchanged(t, route.method, agentTokenPath(route.path, username, revs.TokenID), h.ku, route.body)
 				checkRefusal(t, username, r, http.StatusNotFound, "not_found", "agent not found")
 				bodies = append(bodies, string(r.body))
 			}
@@ -439,7 +448,7 @@ func TestAgentRoutes_RefuseAPAT(t *testing.T) {
 	h := newTeamHub(t)
 	rev := h.seedAgent(h.alice, "rev")
 	alices, _ := h.seedPAT(identity.PATSpec{UserID: h.alice.ID, Permissions: identity.RegisteredScopes()})
-	revs, _ := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"users:read", "changes:approve"}})
+	revs, revsRec := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"users:read", "changes:approve"}})
 	for _, route := range agentFamily {
 		bodies := map[string]any{"": route.body}
 		if route.method == http.MethodPost {
@@ -450,9 +459,10 @@ func TestAgentRoutes_RefuseAPAT(t *testing.T) {
 		} {
 			for _, username := range []string{"rev", "nobody"} {
 				for bodyName, body := range bodies {
-					name := fmt.Sprintf("%s %s%s by %s", route.method, agentPath(route.path, username), bodyName, credential.name)
+					path := agentTokenPath(route.path, username, revsRec.TokenID)
+					name := fmt.Sprintf("%s %s%s by %s", route.method, path, bodyName, credential.name)
 					t.Run(name, func(t *testing.T) {
-						r := h.callUnchanged(t, route.method, agentPath(route.path, username), "Bearer "+credential.token, body)
+						r := h.callUnchanged(t, route.method, path, "Bearer "+credential.token, body)
 						checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", message)
 					})
 				}
@@ -461,18 +471,25 @@ func TestAgentRoutes_RefuseAPAT(t *testing.T) {
 	}
 	// A user's PAT shares the idempotency records of the user's API key, and
 	// must not be answered what the key's request was.
-	t.Run("a replay of the create the manager's API key sent", func(t *testing.T) {
-		body := map[string]any{"username": "rev2"}
-		header := http.Header{"Authorization": {h.ku}, "Idempotency-Key": {"k1"}}
-		wantStatus(t, "POST /user/agents", h.do(http.MethodPost, "/api/v1/user/agents", body, header), http.StatusCreated)
-		header.Set("Authorization", "Bearer "+alices)
-		before := h.snapshot()
-		r := h.do(http.MethodPost, "/api/v1/user/agents", body, header)
-		checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", message)
-		if h.snapshot() != before {
-			t.Errorf("the replay changed the store")
-		}
-	})
+	for _, replay := range []struct {
+		name, path string
+		body       any
+	}{
+		{"a replay of the create the manager's API key sent", "/api/v1/user/agents", map[string]any{"username": "rev2"}},
+		{"a replay of the mint the manager's API key sent", "/api/v1/user/agents/rev/tokens", tokenBody(nil)},
+	} {
+		t.Run(replay.name, func(t *testing.T) {
+			header := http.Header{"Authorization": {h.ku}, "Idempotency-Key": {"k1"}}
+			wantStatus(t, "POST "+replay.path, h.do(http.MethodPost, replay.path, replay.body, header), http.StatusCreated)
+			header.Set("Authorization", "Bearer "+alices)
+			before := h.snapshot()
+			r := h.do(http.MethodPost, replay.path, replay.body, header)
+			checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", message)
+			if h.snapshot() != before {
+				t.Errorf("the replay changed the store")
+			}
+		})
+	}
 }
 
 func TestAgentRoutes_TheAdminTokenReadsAndDeletesAnyAgent(t *testing.T) {
