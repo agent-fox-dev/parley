@@ -169,3 +169,81 @@ func TestIdentity_TheLastActiveAdminCanBeNeitherDemotedNorDeleted(t *testing.T) 
 		t.Errorf("admin users list = %v, want %v", got, want)
 	}
 }
+
+// reviewerScopes are the scopes of the token a developer mints for a
+// reviewing agent.
+const reviewerScopes = "changes:read,changes:approve,git:read,audit:read,workspaces:read"
+
+// createAliceWithAReviewer has the operator create the person alice, and
+// alice, with the API key of her login, create the agent sec-review and mint
+// a token for it. It returns alice's key, the agent and the token's value.
+func (h *identityHub) createAliceWithAReviewer(t *testing.T) (key string, agent map[string]any, token string) {
+	t.Helper()
+	h.must(t, h.Token, "admin", "users", "create", "--username", "alice", "--email", "alice@example.com",
+		"--provider", "github", "--provider-id", "alice")
+	key = h.issueKey(t, "alice")
+	agent = h.must(t, key, "agent", "create", "sec-review").json(t)
+	minted := h.must(t, key, "agent", "token", "create", "sec-review", "--name", "ci", "--permissions", reviewerScopes).json(t)
+	if minted["user_id"] != agent["id"] {
+		t.Fatalf("agent token create printed user_id %v, want the agent's id %v", minted["user_id"], agent["id"])
+	}
+	token, _ = minted["token"].(string)
+	if token == "" {
+		t.Fatalf("agent token create printed %v, want a token value", minted)
+	}
+	return key, agent, token
+}
+
+func TestIdentity_ADeveloperGivesAReviewerAnIdentityAndEndsIt(t *testing.T) {
+	parallel(t)
+	h := startIdentityHub(t)
+	key, agent, token := h.createAliceWithAReviewer(t)
+
+	alice := h.must(t, key, "user", "show").json(t)
+	if agent["kind"] != "agent" || agent["username"] != "sec-review" || agent["managed_by"] != alice["id"] {
+		t.Errorf("agent create printed %v, want the agent sec-review managed by %v", agent, alice["id"])
+	}
+	if got := itemValues(t, h.must(t, key, "agent", "list"), "id"); !slices.Equal(got, []any{agent["id"]}) {
+		t.Errorf("agent list = %v, want the one agent %v", got, agent["id"])
+	}
+
+	if got := itemValues(t, h.must(t, token, "workspace", "list"), "slug"); len(got) != 0 {
+		t.Errorf("the workspaces the agent reads = %v, want none", got)
+	}
+	if r := h.cli(t, token, "tokens", "create", "--name", "x", "--permissions", "git:read"); r.code != 1 || r.stdout != "" || r.errorType(t) != "insufficient_scope" {
+		t.Errorf("tokens create with the agent's token = %+v, want exit 1 with insufficient_scope", r)
+	}
+
+	if r := h.must(t, key, "agent", "delete", "sec-review"); r.stdout != "{}\n" {
+		t.Errorf("agent delete printed %q, want {}", r.stdout)
+	}
+	if got := itemValues(t, h.must(t, key, "agent", "list"), "username"); len(got) != 0 {
+		t.Errorf("agent list after the delete = %v, want none", got)
+	}
+	if r := h.cli(t, token, "workspace", "list"); r.code != 1 || r.errorType(t) != "unauthenticated" {
+		t.Errorf("the agent's token after the delete = %+v, want exit 1 with unauthenticated", r)
+	}
+}
+
+func TestIdentity_AnAgentIsBlockedAndDeletedWithItsManager(t *testing.T) {
+	parallel(t)
+	h := startIdentityHub(t)
+	admin := h.Token
+	_, _, token := h.createAliceWithAReviewer(t)
+
+	h.must(t, admin, "admin", "users", "block", "alice")
+	if r := h.cli(t, token, "workspace", "list"); r.code != 1 || r.errorType(t) != "forbidden" {
+		t.Errorf("the agent's token while its manager is blocked = %+v, want exit 1 with forbidden", r)
+	}
+	h.must(t, admin, "admin", "users", "unblock", "alice")
+	h.must(t, token, "workspace", "list")
+
+	h.must(t, admin, "admin", "users", "delete", "alice")
+	usernames := itemValues(t, h.must(t, admin, "admin", "users", "list", "--include-blocked"), "username")
+	if slices.Contains(usernames, "alice") || slices.Contains(usernames, "sec-review") {
+		t.Errorf("the users after the delete = %v, want neither alice nor sec-review", usernames)
+	}
+	if r := h.cli(t, token, "workspace", "list"); r.code != 1 || r.errorType(t) != "unauthenticated" {
+		t.Errorf("the agent's token after its manager's delete = %+v, want exit 1 with unauthenticated", r)
+	}
+}

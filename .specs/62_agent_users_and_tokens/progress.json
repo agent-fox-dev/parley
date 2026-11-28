@@ -3,7 +3,7 @@
   "spec_id": "62",
   "spec_name": "agent_users_and_tokens",
   "schema_version": 3,
-  "updated_at": "2026-11-28T22:20:16Z",
+  "updated_at": "2026-11-28T22:26:40Z",
   "tasks": [
     {
       "id": 1,
@@ -536,7 +536,95 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_SendOneRequestAndPrintTheAnswer",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_SendOneRequestAndPrintTheAnswer",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAgentTokenCreate_SendsTheTokenAndWarnsItsValueIsShownOnce",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_RefuseABadCommandLineAndSendNothing",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            },
+            {
+              "test": "./internal/cli:TestMCP_RefusesAGroupItNeverServes",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 6,

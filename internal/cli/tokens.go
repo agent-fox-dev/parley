@@ -9,8 +9,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// tokenIDArg is the <token_id> argument: the id of one of the caller's
-// personal access tokens.
+// tokenIDArg is the <token_id> argument: the id of a personal access token,
+// one of the caller's or of the user or agent the command names.
 var tokenIDArg = argSpec{Name: "token_id", Required: true}
 
 // newTokensCommand builds parley tokens: the caller's own personal access
@@ -36,16 +36,10 @@ func newTokensCommand() *cobra.Command {
 			Auth:        authUser,
 			ShowsOnce:   true,
 			Flags: func(fs *pflag.FlagSet) {
-				fs.String("name", "", "the token's name")
-				fs.String("permissions", "", "the token's scopes, separated by commas")
-				// They fail only for a flag the set does not hold.
-				_ = cobra.MarkFlagRequired(fs, "name")
-				_ = cobra.MarkFlagRequired(fs, "permissions")
-				fs.StringArray("paths", nil, "globs of the repository paths the token may write, separated by commas; repeatable, and sent only when given")
-				fs.Int("expires", 90, "the token's lifetime in days, or 0 for a token that does not expire")
+				newTokenFlags(fs)
 				fs.String("workspace", "", "bind the token to the workspace with this slug")
 			},
-			Run: createToken,
+			Run: func(c *call) error { return sendToTokens(c, newTokenBody(c.cmd.Flags())) },
 		})),
 		declare(command{
 			Name:        "show",
@@ -79,11 +73,23 @@ func splitList(s string) []string {
 	return strings.Split(s, ",")
 }
 
-// createToken is the run step of parley tokens create. The body carries
-// paths only when --paths was given, so that a token without them has no
-// path limit; scope names, globs and lifetimes are the hub's to judge.
-func createToken(c *call) error {
-	fs := c.cmd.Flags()
+// newTokenFlags adds the flags that describe a new token, those of parley
+// tokens create and parley agent token create alike.
+func newTokenFlags(fs *pflag.FlagSet) {
+	fs.String("name", "", "the token's name")
+	fs.String("permissions", "", "the token's scopes, separated by commas")
+	// They fail only for a flag the set does not hold.
+	_ = cobra.MarkFlagRequired(fs, "name")
+	_ = cobra.MarkFlagRequired(fs, "permissions")
+	fs.StringArray("paths", nil, "globs of the repository paths the token may write, separated by commas; repeatable, and sent only when given")
+	fs.Int("expires", 90, "the token's lifetime in days, or 0 for a token that does not expire")
+}
+
+// newTokenBody is the body that asks the hub for the token the flags of
+// newTokenFlags describe. It carries paths only when --paths was given, so
+// that a token without them has no path limit; scope names, globs and
+// lifetimes are the hub's to judge.
+func newTokenBody(fs *pflag.FlagSet) map[string]any {
 	name, _ := fs.GetString("name")
 	permissions, _ := fs.GetString("permissions")
 	expires, _ := fs.GetInt("expires")
@@ -96,7 +102,7 @@ func createToken(c *call) error {
 		}
 		body["paths"] = paths
 	}
-	return sendToTokens(c, body)
+	return body
 }
 
 // withWorkspace refuses an empty --workspace on cmd as a usage error, with
