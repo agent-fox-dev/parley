@@ -70,13 +70,135 @@ VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
 	return u, nil
 }
 
+// markAgents is the key of server.Route.Marks that declares a route of the
+// agents a user manages, for AdminCheck. Its value is not read.
+const markAgents = "identity.agents"
+
+// agentsMark declares a route of the agents a user manages.
+var agentsMark = map[string]string{markAgents: "true"}
+
 // agentRoutes are the routes of the agents a user manages. They declare no
-// scope and are not marked as needing a user: no PAT is let in, whatever it
-// holds, and the admin token is.
+// scope: no PAT is let in, whatever it holds (see agentCaller), which the
+// mark makes AdminCheck enforce before a create is replayed. The admin
+// token is let in, except on the list, which has no manager to list for
+// and is therefore marked as needing a user.
 func (s *Service) agentRoutes() []server.Route {
 	return []server.Route{
-		{Method: http.MethodPost, Pattern: "/user/agents", Create: true, Handler: s.createAgent},
+		{Method: http.MethodPost, Pattern: "/user/agents", Create: true, Marks: agentsMark, Handler: s.createAgent},
+		{Method: http.MethodGet, Pattern: "/user/agents", Handler: s.listAgents,
+			Marks: map[string]string{markAgents: "true", MarkNeedsUser: "true"}},
+		{Method: http.MethodGet, Pattern: "/user/agents/:username", Marks: agentsMark, Handler: s.getAgent},
+		{Method: http.MethodDelete, Pattern: "/user/agents/:username", Marks: agentsMark, Handler: s.deleteAgent},
 	}
+}
+
+// agentCaller is the credential rule of every route under /user/agents. It
+// returns the user an API key acts for, the manager whose agents the
+// request may touch, and nil for the admin token, which acts for the
+// manager of any agent. A PAT is 403 forbidden, whoever's it is and
+// whatever it holds, so that a token can never produce a reviewer, widen
+// one or learn of its user's agents. AdminCheck runs it on the marked
+// routes, before a create is replayed, and every handler of the family
+// calls it first, before it decodes a body or looks anything up.
+func agentCaller(r *http.Request) (manager *User, err error) {
+	p, ok := PrincipalOf(r.Context())
+	switch {
+	case ok && p.Type == TypeAdmin:
+		return nil, nil
+	case ok && p.Type == TypeAPIKey && p.User != nil:
+		return p.User, nil
+	}
+	return nil, server.Forbidden("this route needs an API key or the admin token")
+}
+
+// managedAgent returns the agent with the username username, compared as
+// stored, that the caller may act on: any agent when manager is nil, the
+// admin token's case, and otherwise an agent manager manages. No such user,
+// a person and an agent of another manager are one answer, 404 not_found
+// "agent not found", so that a caller cannot learn which usernames are
+// agents of others. A write passes its transaction as q.
+func managedAgent(ctx context.Context, q Querier, manager *User, username string) (User, error) {
+	u, err := UserByUsername(ctx, q, username)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return User{}, err
+	}
+	if err != nil || u.Kind != KindAgent || manager != nil && u.ManagedBy != manager.ID {
+		return User{}, server.NotFound("agent not found")
+	}
+	return u, nil
+}
+
+// listAgents answers GET /user/agents: a page of the agents the caller's
+// user manages, blocked ones included, newest first as GET /users lists.
+func (s *Service) listAgents(w http.ResponseWriter, r *http.Request) error {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	if manager == nil {
+		// The authenticator has refused the admin token on this route; this
+		// holds where it did not run.
+		return server.Forbidden("this route needs a user")
+	}
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	after, err := pageAfter[userPosition](page)
+	if err != nil {
+		return err
+	}
+	agents, err := listAgents(r.Context(), s.deps.Store.Main(), manager.ID, after, page.Limit+1)
+	if err != nil {
+		return err
+	}
+	return server.WritePage(w, page, agents, func(u User) any {
+		return userPosition{CreatedAt: u.CreatedAt.UnixNano(), ID: u.ID}
+	})
+}
+
+// getAgent answers GET /user/agents/:username with the User object of the
+// agent, active or blocked.
+func (s *Service) getAgent(w http.ResponseWriter, r *http.Request) error {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	u, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	if err != nil {
+		return err
+	}
+	server.WriteJSON(w, http.StatusOK, u)
+	return nil
+}
+
+// deleteAgent answers DELETE /user/agents/:username: in one store
+// transaction it reads the agent, calls the user removers with the agent's
+// id, then deletes the agent with its tokens as DELETE /users/:id deletes a
+// user, and answers 204. The manager and the manager's other agents are
+// kept. A remover's error rolls the whole delete back and is answered 500
+// internal.
+func (s *Service) deleteAgent(w http.ResponseWriter, r *http.Request) error {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+		u, err := managedAgent(ctx, tx, manager, server.Param(r, "username"))
+		if err != nil {
+			return err
+		}
+		if err := s.removeUserData(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		return deleteUser(ctx, tx, u.ID, s.deps.Now())
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // createAgent answers POST /user/agents: it creates an agent, in one
@@ -84,13 +206,13 @@ func (s *Service) agentRoutes() []server.Route {
 // agent its own user manages, and may not name a manager, so that no caller
 // believes it created an agent for somebody else. The admin token names the
 // manager in managed_by, a user selector of a person. A PAT is 403
-// forbidden before the body is decoded: a token can then never produce a
-// reviewer. The rules of username and full_name are those of POST /users.
+// forbidden before the body is decoded (see agentCaller). The rules of
+// username and full_name are those of POST /users.
 func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	p, ok := PrincipalOf(ctx)
-	if !ok || (p.Type != TypeAdmin && (p.Type != TypeAPIKey || p.User == nil)) {
-		return server.Forbidden("this route needs an API key or the admin token")
+	manager, err := agentCaller(r)
+	if err != nil {
+		return err
 	}
 	var body map[string]json.RawMessage
 	if err := server.DecodeJSON(r, &body); err != nil {
@@ -108,7 +230,7 @@ func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var managerID, selector string
-	if p.Type == TypeAdmin {
+	if manager == nil {
 		if selector, _, err = stringMember(body, "managed_by"); err != nil {
 			return err
 		}
@@ -119,7 +241,7 @@ func (s *Service) createAgent(w http.ResponseWriter, r *http.Request) error {
 		if _, given := body["managed_by"]; given {
 			return server.InvalidRequest("managed_by is the admin token's to give")
 		}
-		managerID = p.User.ID
+		managerID = manager.ID
 	}
 	var u User
 	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {

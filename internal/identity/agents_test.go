@@ -1,9 +1,13 @@
 package identity_test
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +93,11 @@ func TestCreateAgent_TheAdminTokenNamesTheManagerByASelector(t *testing.T) {
 			}
 		})
 	}
+	listed := itemValues(t, h.get("/api/v1/user/agents", h.ku), "username")
+	slices.Sort(listed)
+	if want := []string{"rev0", "rev1", "rev2"}; !slices.Equal(listed, want) {
+		t.Errorf("alice's agents = %v, want %v", listed, want)
+	}
 }
 
 func TestCreateAgent_ReplaysTheFirstAnswerAndCreatesNoSecondAgent(t *testing.T) {
@@ -152,18 +161,6 @@ func TestCreateAgent_RefusesABadBodyOrManager(t *testing.T) {
 	}
 }
 
-func TestCreateAgent_RefusesAPAT(t *testing.T) {
-	t.Parallel()
-	h := newTeamHub(t)
-	for name, body := range map[string]any{"a valid body": map[string]any{"username": "rev"}, "a body that is not JSON": "not json"} {
-		t.Run(name, func(t *testing.T) {
-			r := h.callUnchanged(t, http.MethodPost, "/api/v1/user/agents", h.pu, body)
-			checkRefusal(t, "POST /user/agents with a PAT", r, http.StatusForbidden, "forbidden",
-				"this route needs an API key or the admin token")
-		})
-	}
-}
-
 func TestCreateAgent_RefusesATakenUsername(t *testing.T) {
 	t.Parallel()
 	h := newTeamHub(t)
@@ -214,7 +211,8 @@ func TestCreateAgent_RefusesASixthAgentOfOneManager(t *testing.T) {
 	bobKey, _ := h.seedKey(h.createUser("bob", identity.RoleUser).ID, 0)
 	wantStatus(t, "POST /user/agents as bob", h.createAgent("Bearer "+bobKey, map[string]any{"username": "b1"}),
 		http.StatusCreated)
-	wantStatus(t, "DELETE /users/a1", h.call(http.MethodDelete, "/api/v1/users/a1", h.admin, nil), http.StatusNoContent)
+	wantStatus(t, "DELETE /user/agents/a1", h.call(http.MethodDelete, "/api/v1/user/agents/a1", h.ku, nil),
+		http.StatusNoContent)
 	wantStatus(t, "POST /user/agents after a delete", h.createAgent(h.ku, map[string]any{"username": "a6"}),
 		http.StatusCreated)
 }
@@ -291,5 +289,210 @@ func TestUserObject_ShowsTheKindAndTheManager(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// agentFamily are the routes under /user/agents, each with a body it
+// accepts; :username stands for the agent a request names.
+var agentFamily = []struct {
+	method, path string
+	body         any
+}{
+	{http.MethodPost, "/user/agents", map[string]any{"username": "another"}},
+	{http.MethodGet, "/user/agents", nil},
+	{http.MethodGet, "/user/agents/:username", nil},
+	{http.MethodDelete, "/user/agents/:username", nil},
+}
+
+// agentPath is the path of a route of agentFamily for the agent username.
+func agentPath(pattern, username string) string {
+	return "/api/v1" + strings.ReplaceAll(pattern, ":username", username)
+}
+
+func TestListAgents_AnswersTheCallersAgentsNewestFirst(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	bob, carol := h.createUser("bob", identity.RoleUser), h.createUser("carol", identity.RoleUser)
+	h.seedAgent(bob, "bobs")
+	var agents []identity.User
+	for _, username := range []string{"oldest", "middle", "newest"} {
+		h.advance(time.Hour)
+		agents = append(agents, h.seedAgent(h.alice, username))
+	}
+	// A blocked agent stays in its manager's list.
+	h.setStatus(agents[1].ID, identity.StatusBlocked)
+	agents[1].Status = identity.StatusBlocked
+	want := asJSON(t, []identity.User{agents[2], agents[1], agents[0]})
+	r := wantStatus(t, "GET /user/agents", h.get("/api/v1/user/agents", h.ku), http.StatusOK)
+	items := r.json["items"]
+	if !reflect.DeepEqual(items, want) {
+		t.Errorf("items = %v, want %v", items, want)
+	}
+	usernames, requests := h.walkBy("/api/v1/user/agents", h.ku, 2, "username")
+	if !slices.Equal(usernames, []string{"newest", "middle", "oldest"}) || requests != 2 {
+		t.Errorf("pages of 2 = %v in %d requests, want newest, middle, oldest in 2", usernames, requests)
+	}
+	carolKey, _ := h.seedKey(carol.ID, 0)
+	r = wantStatus(t, "GET /user/agents as carol", h.get("/api/v1/user/agents", "Bearer "+carolKey), http.StatusOK)
+	if items, ok := r.json["items"].([]any); !ok || len(items) != 0 {
+		t.Errorf("carol's agents = %s, want an empty list", r.body)
+	}
+}
+
+func TestGetAgent_AnswersTheAgentActiveOrBlocked(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	created := wantStatus(t, "POST /user/agents",
+		h.createAgent(h.ku, map[string]any{"username": "sec-review", "full_name": "Security review"}), http.StatusCreated)
+	r := wantStatus(t, "GET /user/agents/sec-review", h.get("/api/v1/user/agents/sec-review", h.ku), http.StatusOK)
+	if !reflect.DeepEqual(r.json, created.json) {
+		t.Errorf("agent = %v, want the created one %v", r.json, created.json)
+	}
+	wantStatus(t, "block", h.call(http.MethodPost, "/api/v1/users/sec-review/block", h.admin, nil), http.StatusOK)
+	r = wantStatus(t, "GET of a blocked agent", h.get("/api/v1/user/agents/sec-review", h.ku), http.StatusOK)
+	if r.json["status"] != identity.StatusBlocked || r.json["id"] != created.json["id"] {
+		t.Errorf("agent = %s, want the created one with the status blocked", r.body)
+	}
+}
+
+func TestAgentRoutes_AnswerEveryUsernameThatIsNoAgentOfTheCallerAlike(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.createUser("bob", identity.RoleUser), "rev")
+	h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+	for _, route := range agentFamily {
+		if !strings.Contains(route.path, ":username") {
+			continue
+		}
+		t.Run(route.method+" "+route.path, func(t *testing.T) {
+			var bodies []string
+			for _, username := range []string{"nobody", "bob", "rev"} {
+				r := h.callUnchanged(t, route.method, agentPath(route.path, username), h.ku, route.body)
+				checkRefusal(t, username, r, http.StatusNotFound, "not_found", "agent not found")
+				bodies = append(bodies, string(r.body))
+			}
+			if bodies[0] != bodies[1] || bodies[0] != bodies[2] {
+				t.Errorf("answers = %q, want the three the same", bodies)
+			}
+		})
+	}
+}
+
+func TestDeleteAgent_DeletesTheAgentWithItsTokensAfterItsRemovers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"the removers succeed", nil},
+		{"a remover fails", errors.New("remover failed")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTeamHub(t)
+			rev, rev2 := h.seedAgent(h.alice, "rev"), h.seedAgent(h.alice, "rev2")
+			token, _ := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+			h.seedPAT(identity.PATSpec{UserID: rev.ID, Name: "second", Permissions: []string{"changes:approve"}})
+			var calls []string
+			h.svc.RegisterUserRemover(func(ctx context.Context, tx *sql.Tx, id string) error {
+				var n int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE id = ?`, id).Scan(&n); err != nil {
+					return err
+				}
+				calls = append(calls, fmt.Sprintf("%s, stored %d times", id, n))
+				return c.err
+			})
+			before := h.snapshot()
+			r := h.call(http.MethodDelete, "/api/v1/user/agents/rev", h.ku, nil)
+			if want := []string{rev.ID + ", stored 1 times"}; !slices.Equal(calls, want) {
+				t.Errorf("remover calls = %v, want %v", calls, want)
+			}
+			whoami := h.whoamiStatus(token)
+			if c.err != nil {
+				checkRefusal(t, "DELETE /user/agents/rev", r, http.StatusInternalServerError, "internal", "internal error")
+				if h.snapshot() != before || whoami != http.StatusOK {
+					t.Errorf("the store changed, or the agent's token answers %d, want 200", whoami)
+				}
+				return
+			}
+			if r.status != http.StatusNoContent || len(r.body) != 0 {
+				t.Errorf("DELETE /user/agents/rev = %d %s, want 204 without a body", r.status, r.body)
+			}
+			if n := h.count(`SELECT count(*) FROM users WHERE username = 'rev'`) + h.tokenCount(rev.ID); n != 0 {
+				t.Errorf("%d rows of the agent and its tokens are left, want none", n)
+			}
+			if whoami != http.StatusUnauthorized {
+				t.Errorf("a token of the deleted agent answers %d, want 401", whoami)
+			}
+			if !reflect.DeepEqual(h.storedUser(h.alice.ID), h.alice) || !reflect.DeepEqual(h.storedUser(rev2.ID), rev2) {
+				t.Errorf("the manager or the manager's other agent changed")
+			}
+			checkRefusal(t, "GET after the delete", h.get("/api/v1/user/agents/rev", h.ku),
+				http.StatusNotFound, "not_found", "agent not found")
+		})
+	}
+}
+
+func TestAgentRoutes_RefuseAPAT(t *testing.T) {
+	t.Parallel()
+	const message = "this route needs an API key or the admin token"
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	alices, _ := h.seedPAT(identity.PATSpec{UserID: h.alice.ID, Permissions: identity.RegisteredScopes()})
+	revs, _ := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"users:read", "changes:approve"}})
+	for _, route := range agentFamily {
+		bodies := map[string]any{"": route.body}
+		if route.method == http.MethodPost {
+			bodies = map[string]any{" with a valid body": route.body, " with a body that is not JSON": "not json"}
+		}
+		for _, credential := range []struct{ name, token string }{
+			{"a PAT of the manager holding every scope", alices}, {"a token of the agent", revs},
+		} {
+			for _, username := range []string{"rev", "nobody"} {
+				for bodyName, body := range bodies {
+					name := fmt.Sprintf("%s %s%s by %s", route.method, agentPath(route.path, username), bodyName, credential.name)
+					t.Run(name, func(t *testing.T) {
+						r := h.callUnchanged(t, route.method, agentPath(route.path, username), "Bearer "+credential.token, body)
+						checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", message)
+					})
+				}
+			}
+		}
+	}
+	// A user's PAT shares the idempotency records of the user's API key, and
+	// must not be answered what the key's request was.
+	t.Run("a replay of the create the manager's API key sent", func(t *testing.T) {
+		body := map[string]any{"username": "rev2"}
+		header := http.Header{"Authorization": {h.ku}, "Idempotency-Key": {"k1"}}
+		wantStatus(t, "POST /user/agents", h.do(http.MethodPost, "/api/v1/user/agents", body, header), http.StatusCreated)
+		header.Set("Authorization", "Bearer "+alices)
+		before := h.snapshot()
+		r := h.do(http.MethodPost, "/api/v1/user/agents", body, header)
+		checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", message)
+		if h.snapshot() != before {
+			t.Errorf("the replay changed the store")
+		}
+	})
+}
+
+func TestAgentRoutes_TheAdminTokenReadsAndDeletesAnyAgent(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.createUser("bob", identity.RoleUser), "rev")
+	r := wantStatus(t, "GET /user/agents/rev", h.get("/api/v1/user/agents/rev", h.admin), http.StatusOK)
+	if want := asJSON(t, rev); !reflect.DeepEqual(any(r.json), want) {
+		t.Errorf("agent = %v, want bob's agent %v", r.json, want)
+	}
+	for _, c := range []struct{ method, username string }{
+		{http.MethodGet, "bob"}, {http.MethodGet, "nobody"}, {http.MethodDelete, "bob"}, {http.MethodDelete, "nobody"},
+	} {
+		r := h.callUnchanged(t, c.method, "/api/v1/user/agents/"+c.username, h.admin, nil)
+		checkRefusal(t, c.method+" /user/agents/"+c.username, r, http.StatusNotFound, "not_found", "agent not found")
+	}
+	checkRefusal(t, "GET /user/agents", h.callUnchanged(t, http.MethodGet, "/api/v1/user/agents", h.admin, nil),
+		http.StatusForbidden, "forbidden", "this route needs a user")
+	r = h.call(http.MethodDelete, "/api/v1/user/agents/rev", h.admin, nil)
+	if r.status != http.StatusNoContent || h.count(`SELECT count(*) FROM users WHERE id = ?`, rev.ID) != 0 {
+		t.Errorf("DELETE /user/agents/rev = %d %s, want 204 and the agent gone", r.status, r.body)
 	}
 }
