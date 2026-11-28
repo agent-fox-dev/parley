@@ -57,6 +57,20 @@ line, splits an entry that holds line ends at them and drops a trailing line
 end, and holds nothing between entries. A line the process writes in two
 writes is one line. Test: `TestLogCollector_StoresWhatASandboxLogs`.
 
+## What a real gateway serves of this package
+
+Against a real gateway, with SDK v0.1.9, exec (with input too), the
+terminal, the main process's output and the policy log work; the OpenShell
+implementation carries the input, the output and the policy log with
+commands inside the sandbox and from the gateway's log lines
+([erratum 44](44_sandbox_runtime_and_profiles.md), "What the client does
+inside the sandbox"). A policy line names no credential there, since the
+gateway's lines do not. Of the file routes, the upload of one file works,
+written by commands in the sandbox; the upload of a tar stream and every
+download answer `502 sandbox_runtime_error`, since the SDK has no call
+that creates a directory, describes a file or walks a directory. They are
+tested against the in-memory runtime.
+
 ## A policy entry without text gets a line of its fields
 
 The runtime's policy entry need not carry a text. The collector stores its

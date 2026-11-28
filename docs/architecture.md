@@ -1504,15 +1504,24 @@ are OpenShell's, and the hub passes them on.
   that already exist, a workspace keeps at most 50, and you can switch the
   promotion off for the whole hub.
 
-**What the current OpenShell client carries.** The hub never imitates an
-operation the runtime lacks: the request fails, so that no sandbox runs
-without what it was asked for. With the OpenShell client release the hub is
-built on (0.1.9), a real gateway cannot take a base policy file, start a
-main process, restart a stopped sandbox with its policy and environment,
-serve the process and policy logs, download files, or run a command with
-standard input, which checkpoints need. Against such a gateway, use
-profiles without a `policy` file and without a command, and drive sandboxes
-through exec, file upload, attach and the tool routes.
+**What the current OpenShell client carries.** The hub never gives a
+sandbox less than it was asked for: a request the runtime cannot carry
+fails. The OpenShell client release the hub is built on (0.1.9) has no call
+for a main process started after the checkout, for its output, for the
+policy log or for a command's standard input, and it transfers no files.
+The hub does these with commands inside the sandbox
+([ADR 13](adr/13-do-inside-the-sandbox-what-the-openshell-sdk-has-no-call-for.md)):
+the main process waits behind a small shell script until the checkout is
+done and writes its output to files under `/tmp/.parley`, which the hub
+reads; the policy log is read from the log lines the gateway keeps of the
+sandbox; a file is written and read by commands, which is how a command's
+input and a checkpoint's bundle travel. The image therefore needs a POSIX
+shell with its usual utilities besides `git`. What a real gateway still
+cannot do: take a base policy file, restart a stopped sandbox with its
+policy and environment, upload a tar stream and download files. Against
+such a gateway, use profiles without a `policy` file. A rule that names a
+private address by its IP address opens it; one that names a host whose
+name resolves to a private address does not.
 
 The configuration keys are in
 [the configuration reference](configuration.md#sandboxes) and the routes in

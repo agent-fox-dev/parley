@@ -61,12 +61,13 @@ func loadSettings(t *testing.T, keys string, files map[string]string) *sandbox.S
 type gateway struct {
 	*openshelltest.Gateway
 
-	// sandboxes, exec, files and policy replace the gateway's sub-clients
-	// when they are set.
+	// sandboxes, exec, policy, config and logs replace the gateway's
+	// sub-clients when they are set.
 	sandboxes v1.SandboxInterface
 	exec      v1.ExecInterface
-	files     v1.FileInterface
 	policy    v1.PolicyInterface
+	config    v1.ConfigInterface
+	logs      v1.SandboxLogsWatchInterface
 }
 
 func newGateway(opts ...fake.ClientOption) *gateway {
@@ -74,14 +75,14 @@ func newGateway(opts ...fake.ClientOption) *gateway {
 }
 
 // newContractGateway is a test gateway that does what the SDK's in-memory
-// client does not: it runs commands as processes of the host, keeps files
-// and policy drafts, and holds the provider profile anthropic, with one
-// credential, in the workspace parley, as a gateway that ships it does. The
-// drafts it returns add the proposals.
+// client does not: it runs commands as processes of the host, with the
+// contract's directory /w in a directory of the test, keeps policy drafts,
+// and holds the provider profile anthropic, with one credential, in the
+// workspace parley, as a gateway that ships it does. The drafts it returns
+// add the proposals.
 func newContractGateway(t *testing.T) (*gateway, *drafts) {
 	g := newGateway()
-	g.exec = processExec{sandboxes: g.Fake().Sandboxes(), dir: t.TempDir()}
-	g.files = newFilesStub()
+	g.exec = processExec{sandboxes: g.Fake().Sandboxes(), dir: t.TempDir(), root: t.TempDir()}
 	d := &drafts{PolicyInterface: g.Fake().Policy(), sandboxes: g.Fake().Sandboxes(), chunks: map[string][]v1.PolicyChunk{}}
 	g.policy = d
 	g.AddProfile("parley", v1.ProviderProfile{ID: "anthropic", Credentials: []v1.ProfileCredential{{Name: "api_key", EnvVars: []string{"ANTHROPIC_API_KEY"}}}})
@@ -102,11 +103,18 @@ func (g *gateway) Exec() v1.ExecInterface {
 	return g.Gateway.Exec()
 }
 
-func (g *gateway) Files() v1.FileInterface {
-	if g.files != nil && !g.Unreachable() {
-		return g.files
+func (g *gateway) Config() v1.ConfigInterface {
+	if g.config != nil && !g.Unreachable() {
+		return g.config
 	}
-	return g.Gateway.Files()
+	return g.Gateway.Config()
+}
+
+func (g *gateway) SandboxLogsWatch() v1.SandboxLogsWatchInterface {
+	if g.logs != nil && !g.Unreachable() {
+		return g.logs
+	}
+	return g.Gateway.SandboxLogsWatch()
 }
 
 func (g *gateway) Policy() v1.PolicyInterface {
@@ -116,12 +124,71 @@ func (g *gateway) Policy() v1.PolicyInterface {
 	return g.Gateway.Policy()
 }
 
-// sandboxesStub answers Get and Create with its functions when they are
-// set, and every other call with the sub-client it embeds.
+// sandboxesStub answers Get, Create and GetLogs with its functions when
+// they are set, and every other call with the sub-client it embeds.
 type sandboxesStub struct {
 	v1.SandboxInterface
 	get    func(ctx context.Context, workspace, name string) (*v1.Sandbox, error)
 	create func(ctx context.Context, workspace, name string, spec *v1.SandboxSpec) (*v1.Sandbox, error)
+	logs   func(ctx context.Context, workspace, name string) (*v1.LogResult, error)
+}
+
+func (s sandboxesStub) GetLogs(ctx context.Context, workspace, name string, opts ...v1.LogOption) (*v1.LogResult, error) {
+	if s.logs != nil {
+		return s.logs(ctx, workspace, name)
+	}
+	return s.SandboxInterface.GetLogs(ctx, workspace, name, opts...)
+}
+
+// startsMain makes g start the command a sandbox is created with as a
+// process of the host, as the gateway starts a sandbox's main process, and
+// stop it when the test ends.
+func startsMain(t *testing.T, g *gateway) {
+	inner := g.Fake().Sandboxes()
+	g.sandboxes = sandboxesStub{SandboxInterface: inner, create: func(ctx context.Context, workspace, name string, spec *v1.SandboxSpec) (*v1.Sandbox, error) {
+		if len(spec.Command) > 0 {
+			cmd := exec.Command(spec.Command[0], spec.Command[1:]...)
+			if err := cmd.Start(); err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			})
+		}
+		return inner.Create(ctx, workspace, name, spec)
+	}}
+}
+
+// logsWatch answers WatchLogs with the events of its function.
+type logsWatch func(ctx context.Context, workspace, name string) (<-chan v1.Event[*v1.WatchLogEvent], error)
+
+func (l logsWatch) WatchLogs(ctx context.Context, workspace, name string, _ ...v1.WatchLogsOptions) (v1.WatchInterface[*v1.WatchLogEvent], error) {
+	ch, err := l(ctx, workspace, name)
+	if err != nil {
+		return nil, err
+	}
+	return watch(ch), nil
+}
+
+type watch <-chan v1.Event[*v1.WatchLogEvent]
+
+func (w watch) ResultChan() <-chan v1.Event[*v1.WatchLogEvent] { return w }
+func (w watch) Stop()                                          {}
+
+// configStub remembers the updates it is given; the rest of the
+// configuration interface is the sub-client's it embeds.
+type configStub struct {
+	v1.ConfigInterface
+	mu      sync.Mutex
+	updates []*v1.ConfigUpdate
+}
+
+func (c *configStub) Update(_ context.Context, _ string, u *v1.ConfigUpdate) (*v1.ConfigUpdateResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.updates = append(c.updates, u)
+	return &v1.ConfigUpdateResult{}, nil
 }
 
 func (s sandboxesStub) Get(ctx context.Context, workspace, name string) (*v1.Sandbox, error) {
@@ -148,48 +215,6 @@ func (e execStub) Stream(ctx context.Context, workspace, sandbox string, command
 	return e.stream(ctx, workspace, sandbox, command)
 }
 
-// filesStub keeps uploaded files in memory by workspace, sandbox and path,
-// with the mode of the local file they were uploaded from, and remembers
-// the local paths it was given.
-type filesStub struct {
-	mu     sync.Mutex
-	files  map[string][]byte
-	modes  map[string]os.FileMode
-	locals []string
-}
-
-func newFilesStub() *filesStub {
-	return &filesStub{files: map[string][]byte{}, modes: map[string]os.FileMode{}}
-}
-
-func (f *filesStub) Upload(_ context.Context, workspace, sandbox, local, remote string) error {
-	data, err := os.ReadFile(local)
-	if err != nil {
-		return err
-	}
-	fi, err := os.Stat(local)
-	if err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.files[workspace+"/"+sandbox+remote] = data
-	f.modes[workspace+"/"+sandbox+remote] = fi.Mode().Perm()
-	f.locals = append(f.locals, local)
-	return nil
-}
-
-func (f *filesStub) Download(_ context.Context, workspace, sandbox, remote, local string) error {
-	f.mu.Lock()
-	data, ok := f.files[workspace+"/"+sandbox+remote]
-	f.locals = append(f.locals, local)
-	f.mu.Unlock()
-	if !ok {
-		return &v1.StatusError{Code: v1.ErrorNotFound, Message: remote + " not found"}
-	}
-	return os.WriteFile(local, data, 0o600)
-}
-
 // scriptedStream is an exec stream that delivers its chunks, then ends with
 // its exit code.
 type scriptedStream struct {
@@ -211,11 +236,14 @@ func (s *scriptedStream) Close() error           { return nil }
 
 // processExec runs the commands of the sandboxes the SDK's in-memory client
 // holds as processes of the host, in dir, with the environment of the
-// options added to the test's. A stream delivers the output once the
-// command has ended, stdout before stderr.
+// options added to the test's. A stream delivers the output as the command
+// writes it, and its command is stopped when its context ends. With root
+// set, a sandbox's directory /w is the directory w of root: an argument
+// that names a path in /w names that path there.
 type processExec struct {
 	sandboxes v1.SandboxInterface
 	dir       string
+	root      string
 }
 
 func (e processExec) command(ctx context.Context, workspace, sandbox string, command []string, opts []v1.ExecOptions) (*exec.Cmd, error) {
@@ -224,6 +252,14 @@ func (e processExec) command(ctx context.Context, workspace, sandbox string, com
 	}
 	if len(command) == 0 {
 		return nil, &v1.StatusError{Code: v1.ErrorInvalidArgument, Message: "no command"}
+	}
+	if e.root != "" {
+		command = slices.Clone(command)
+		for i, arg := range command {
+			if arg == "/w" || strings.HasPrefix(arg, "/w/") {
+				command[i] = filepath.Join(e.root, arg)
+			}
+		}
 	}
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = e.dir
@@ -261,18 +297,69 @@ func (e processExec) Run(ctx context.Context, workspace, sandbox string, command
 }
 
 func (e processExec) Stream(ctx context.Context, workspace, sandbox string, command []string, opts ...v1.ExecOptions) (v1.ExecStream, error) {
-	r, err := e.Run(ctx, workspace, sandbox, command, opts...)
+	cmd, err := e.command(ctx, workspace, sandbox, command, opts)
 	if err != nil {
 		return nil, err
 	}
-	s := &scriptedStream{code: r.ExitCode}
-	if len(r.Stdout) > 0 {
-		s.chunks = append(s.chunks, v1.ExecChunk{Stream: v1.StreamStdout, Data: r.Stdout})
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
 	}
-	if len(r.Stderr) > 0 {
-		s.chunks = append(s.chunks, v1.ExecChunk{Stream: v1.StreamStderr, Data: r.Stderr})
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
 	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &processStream{cmd: cmd, chunks: make(chan v1.ExecChunk)}
+	var wg sync.WaitGroup
+	for stream, pipe := range map[v1.StreamType]io.Reader{v1.StreamStdout: stdout, v1.StreamStderr: stderr} {
+		wg.Go(func() {
+			for {
+				buf := make([]byte, 32<<10)
+				n, err := pipe.Read(buf)
+				if n > 0 {
+					s.chunks <- v1.ExecChunk{Stream: stream, Data: buf[:n]}
+				}
+				if err != nil {
+					return
+				}
+			}
+		})
+	}
+	go func() {
+		wg.Wait()
+		s.code, s.err = exitCode(cmd.Wait())
+		close(s.chunks)
+	}()
 	return s, nil
+}
+
+// processStream is the output of a running command; code and err are set
+// before chunks is closed.
+type processStream struct {
+	cmd    *exec.Cmd
+	chunks chan v1.ExecChunk
+	code   int
+	err    error
+}
+
+func (s *processStream) Next() (*v1.ExecChunk, error) {
+	ch, ok := <-s.chunks
+	if !ok {
+		return nil, io.EOF
+	}
+	return &ch, nil
+}
+
+func (s *processStream) ExitCode() (int, error) { return s.code, s.err }
+
+func (s *processStream) Close() error {
+	_ = s.cmd.Process.Kill()
+	for range s.chunks {
+	}
+	return nil
 }
 
 // Interactive runs the command with its input from Write and its stdout and

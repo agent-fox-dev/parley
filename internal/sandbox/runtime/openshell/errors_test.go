@@ -195,13 +195,11 @@ func TestClient_AnswersWhatTheSDKCannotDoAsUnsupportedWithoutCallingIt(t *testin
 		},
 		runtime.OpGetPolicy:      func() error { _, err := c.GetPolicy(ctx, "sb-1"); return err },
 		runtime.OpWatchSandboxes: func() error { _, err := c.WatchSandboxes(ctx); return err },
-		runtime.OpRunMain:        func() error { return c.RunMain(ctx, "sb-1", []string{"true"}) },
 		runtime.OpMakeDir:        func() error { return c.MakeDir(ctx, "sb-1", "/w/d", 0o755) },
 		runtime.OpStat:           func() error { _, err := c.Stat(ctx, "sb-1", "/w"); return err },
 		runtime.OpWalk:           func() error { _, err := c.Walk(ctx, "sb-1", "/w"); return err },
-		runtime.OpLogs:           func() error { _, err := c.Logs(ctx, "sb-1", runtime.LogQuery{}); return err },
-		runtime.OpExec + " with stdin": func() error {
-			_, err := c.Exec(ctx, "sb-1", runtime.ExecRequest{Command: []string{"cat"}, Stdin: []byte("in")})
+		runtime.OpLogs + " followed and cut to its last entries": func() error {
+			_, err := c.Logs(ctx, "sb-1", runtime.LogQuery{Follow: true, Tail: 1})
 			return err
 		},
 		runtime.OpCreateSandbox + " with a base document": func() error {
@@ -213,10 +211,6 @@ func TestClient_AnswersWhatTheSDKCannotDoAsUnsupportedWithoutCallingIt(t *testin
 		},
 		runtime.OpStartSandbox + " with an environment": func() error {
 			return c.StartSandbox(ctx, "sb-1", runtime.StartSpec{Env: map[string]string{"A": "1"}})
-		},
-		runtime.OpExecStream + " with stdin": func() error {
-			_, err := c.ExecStream(ctx, "sb-1", runtime.ExecRequest{Command: []string{"cat"}, Stdin: []byte("in")})
-			return err
 		},
 	}
 	// The subtests stay serial: they share the client, whose flag is read

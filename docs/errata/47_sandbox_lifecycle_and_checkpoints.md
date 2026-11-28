@@ -73,9 +73,11 @@ The OpenShell implementation answers `StartSandbox` with a policy value or
 an environment `unsupported`
 ([erratum 44](44_sandbox_runtime_and_profiles.md)); SDK v0.1.9 still has no
 start that takes either. Against a real gateway, every start therefore ends
-`failed` with `provision_failed`, and no checkpoint is written, because a
-checkpoint's exec sends input on stdin, which the SDK cannot carry. The
-behaviour is tested against the in-memory runtime.
+`failed` with `provision_failed`. The behaviour is tested against the
+in-memory runtime. Checkpoints are written and restored: the input of a
+checkpoint's exec, the download of its bundle and the upload of the bundle
+into the restored sandbox are carried by commands in the sandbox
+(erratum 44, "What the client does inside the sandbox").
 
 ## A checkpoint is held to the maximum push size
 

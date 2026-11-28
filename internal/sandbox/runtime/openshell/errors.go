@@ -17,8 +17,7 @@ import (
 // The SDK's not-found is not found. A request the gateway understood and
 // refused (an invalid argument, a resource that exists already, a conflict
 // with the resource's state) is invalid with the gateway's reason. A call
-// the SDK or the gateway does not implement, and a file transfer in an SDK
-// built without its transport, are unsupported. Everything else is
+// the SDK or the gateway does not implement is unsupported. Everything else is
 // unavailable: a gateway that cannot be reached or does not answer in time,
 // one that refuses the hub's credential, and one that fails with a server
 // error.
@@ -26,9 +25,6 @@ func classify(ctx context.Context, err error) (kind error, reason string) {
 	var re *runtime.Error
 	if errors.As(err, &re) {
 		return re.Kind, re.Reason
-	}
-	if errors.Is(err, v1.ErrTransportNotAvailable) {
-		return runtime.ErrUnsupported, "the SDK in use has no file transport"
 	}
 	var se *v1.StatusError
 	isStatus := errors.As(err, &se)
