@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/codeindex"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
@@ -143,6 +144,34 @@ func TestBuild_KeepsAPartialIndexWhenABoundStopsIt(t *testing.T) {
 					again.BuiltAt, w.builds(t), rec.BuiltAt)
 			}
 		})
+	}
+}
+
+func TestBuild_KeepsAPartialIndexWhenItsBuildTimeIsOver(t *testing.T) {
+	t.Parallel()
+	// The section takes no time under a second, and no tree a test writes
+	// takes the index that long. A nanosecond is over before the index has
+	// read its first file, so its own clock stops the build, on any machine.
+	w := newWorld(t, enabled, func(d *codeindex.Deps) { d.Settings.BuildTimeout = time.Nanosecond })
+	head := w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n", "b.go": "package a\n\nfunc Beta() {}\n"})
+
+	rec := w.indexed(t, "demo")
+	if rec.IndexedSHA != head || !rec.Partial || rec.BuiltAt == nil || rec.Error != "" || rec.FilesIndexed >= 2 {
+		t.Errorf("the record = %+v, want a partial index of the head %s that holds less than the 2 files and no failure", rec, head)
+	}
+	if b := w.builds(t); b["partial"] != 1 || b["ok"] != 0 || b["failed"] != 0 {
+		t.Errorf("builds by outcome = %v, want one partial", b)
+	}
+	if st := w.statusOf(t, "demo"); st.State != "ready" || !st.Partial || str(st.IndexedSHA) != head {
+		t.Errorf("the status = %+v, want a ready, partial index of the head %s", st, head)
+	}
+
+	// The head stays, so the partial index is not built again.
+	w.queue(t, "demo")
+	hubtest.Eventually(t, "the queued build to end", func() bool { return len(w.jobs(t, "demo")) == 0 })
+	if again := w.record(t, "demo"); !again.BuiltAt.Equal(*rec.BuiltAt) || w.builds(t)["partial"] != 1 {
+		t.Errorf("after one more queued build the record was built at %s and builds are %v; want %s and still one",
+			again.BuiltAt, w.builds(t), rec.BuiltAt)
 	}
 }
 
