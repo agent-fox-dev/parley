@@ -2,6 +2,8 @@ package sandbox_test
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -122,6 +124,48 @@ func TestCheckout_RepositoryWorkspace(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A tool server runs a command without the variables it takes for
+// credentials, the hub credential's among them. The helper answers such a
+// command with what an earlier command, the checkout's clone say, had there.
+func TestCheckout_ItsCredentialHelperAnswersACommandThatLacksTheVariable(t *testing.T) {
+	t.Parallel()
+	h, _ := startCheckoutWorld(t)
+	_, rec := h.provisioned(t, "demo--t1", "", map[string]any{})
+	runs := h.hooks.runs(rec.ID)
+	i := firstRun(runs, func(argv []string) bool {
+		return len(argv) > 1 && argv[1] == "config" && slices.Contains(argv, "credential.https://hub.test.helper")
+	})
+	if i < 0 {
+		t.Fatalf("commands %v; want a git config of credential.https://hub.test.helper", runs)
+	}
+	helper := runs[i].argv[len(runs[i].argv)-1]
+	home := t.TempDir()
+	fill := func(env ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", "-c", "credential.helper=", "-c", "credential.helper="+helper, "credential", "fill")
+		cmd.Dir = home
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}, env...)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=hub.test\n\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "git credential fill: " + err.Error() + ": " + string(out)
+		}
+		return string(out)
+	}
+	const placeholder = "resolve:env:v1_PARLEY_API_KEY"
+	want := "protocol=https\nhost=hub.test\nusername=x-token-auth\npassword=" + placeholder + "\n"
+	if got := fill("PARLEY_API_KEY=" + placeholder); got != want {
+		t.Fatalf("with the variable the helper answered %q, want %q", got, want)
+	}
+	if got := fill(); got != want {
+		t.Errorf("without the variable the helper answered %q, want what the command before had there: %q", got, want)
+	}
+	// What a command has in the variable goes before what is remembered.
+	if got, want := fill("PARLEY_API_KEY=other"), strings.Replace(want, placeholder, "other", 1); got != want {
+		t.Errorf("with another value in the variable the helper answered %q, want %q", got, want)
 	}
 }
 

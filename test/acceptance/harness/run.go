@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -99,6 +100,12 @@ func (h *Hub) CLIContext(ctx context.Context, credential string, args ...string)
 		}
 		args = slices.Insert(slices.Clone(args), at, "--poll-interval", "1s")
 	}
+	return run(ctx, h.cliHome, h.cliEnv(credential), built.parley, args...)
+}
+
+// cliEnv is the whole environment of the scenario's parley, with
+// credential as its API key ("" for none).
+func (h *Hub) cliEnv(credential string) []string {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + h.cliHome, "PARLEY_CONFIG_DIR=" + h.cliConfig,
 		"PARLEY_ENDPOINT_URL=" + h.URL(""),
@@ -106,7 +113,18 @@ func (h *Hub) CLIContext(ctx context.Context, credential string, args ...string)
 	if credential != "" {
 		env = append(env, "PARLEY_API_KEY="+credential)
 	}
-	return run(ctx, h.cliHome, env, built.parley, args...)
+	return env
+}
+
+// CLICommand is the built parley as CLI runs it, not started, for a
+// scenario that speaks to the process itself, such as an MCP client of
+// parley mcp. What the process writes to its standard error is kept in
+// the Stringer returned.
+func (h *Hub) CLICommand(credential string, args ...string) (*exec.Cmd, fmt.Stringer) {
+	cmd := exec.Command(built.parley, args...)
+	stderr := &logBuffer{}
+	cmd.Dir, cmd.Env, cmd.Stderr = h.cliHome, h.cliEnv(credential), stderr
+	return cmd, stderr
 }
 
 // Git runs stock git with args in dir, away from the user's configuration,

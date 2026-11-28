@@ -174,6 +174,15 @@ local gateway with `agentkit-tools` built for Linux from agentkit-go at
 `e075393` (`cmd/agentkit-tools`, `CGO_ENABLED=0`) and copied into the
 image; the command lines the hub runs needed no change.
 
+An eleventh scenario, behind the same variable, runs `parley mcp
+--workspace <fork> --sandbox <id>` as a harness starts it (issue #306): the
+session lists the tool server's tools beside the commands, one `code_mode`
+script searches, edits, commits and pushes in the sandbox and reads the
+change the push opened on the hub, and a command of 100 seconds ends as the
+failed result `timeout` at the hub's bound of a minute, which is why the
+scenario takes a little over a minute. The harness gives a scenario the
+built `parley` as a command it starts itself (`Hub.CLICommand`).
+
 A sandbox applies an approved rule when it next polls the gateway for its
 policy, about ten seconds later, and the gateway reports the proposals of
 a denial about ten seconds after it; the scenarios wait for both.

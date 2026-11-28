@@ -797,3 +797,126 @@ func TestSandbox_AHarnessWorksInASandboxThroughItsToolServer(t *testing.T) {
 		t.Errorf("the checkpoint's commit of the uncommitted changes holds %v, want notes.go alone", head)
 	}
 }
+
+// toolResult is the result of a tool call as parley mcp sends it: the text
+// of its first content, the JSON object {ok, data, error, detail}.
+type toolResult struct {
+	OK     bool           `json:"ok"`
+	Data   map[string]any `json:"data"`
+	Error  string         `json:"error"`
+	Detail string         `json:"detail"`
+	// Text is the result's whole text, which for code_mode holds what the
+	// script returned.
+	Text string `json:"-"`
+}
+
+// callTool calls the tool name of an MCP session with arguments, failing
+// the test when no result came.
+func callTool(t *testing.T, session *mcp.ClientSession, stderr fmt.Stringer, name string, arguments map[string]any) toolResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		t.Fatalf("call %s: %v\nstderr of parley mcp:\n%s", name, err, stderr)
+	}
+	var r toolResult
+	for _, c := range res.Content {
+		if text, isText := c.(*mcp.TextContent); isText {
+			r.Text += text.Text
+		}
+	}
+	_ = json.Unmarshal([]byte(r.Text), &r)
+	r.OK = !res.IsError
+	return r
+}
+
+// A developer starts parley mcp for a fork and its sandbox, whose tools the
+// real tool server serves, and one script of the agent works in the
+// sandbox and on the hub.
+func TestSandbox_OneScriptOfParleyMCPWorksInASandboxAndOnTheHub(t *testing.T) {
+	harness.Require(t, harness.Gateway)
+	harness.Require(t, harness.ToolServer)
+	harness.Parallel(t)
+	hub, cast := gatewayHub(t, "max_concurrent_execs = 4", "tools")
+	key := cast.OwnerKey
+	fork := hub.Fork(key, "demo", nil, nil)
+	s := hub.Sandbox(key, fork.Slug, map[string]any{"profile": "tools"})
+
+	cmd, stderr := hub.CLICommand(key, "mcp", "--workspace", fork.Slug, "--sandbox", s.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil).
+		Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("connect to parley mcp: %v\nstderr:\n%s", err, stderr)
+	}
+	defer func() { _ = session.Close() }()
+
+	// Every definition of the tool server is one the session can serve.
+	// Its code_mode is left to the session's, which also runs commands.
+	listed, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list the tools of parley mcp: %v\nstderr:\n%s", err, stderr)
+	}
+	served := map[string]int{}
+	for _, tool := range listed.Tools {
+		served[tool.Name]++
+	}
+	for _, name := range servedTools {
+		if served[name] != 1 {
+			t.Errorf("the session lists the sandbox's tool %s %d times, want once", name, served[name])
+		}
+	}
+	if served["change_show"] != 1 || len(listed.Tools) <= len(servedTools) {
+		t.Fatalf("the session lists %d tools, change_show %d times; want the commands beside the sandbox's tools", len(listed.Tools), served["change_show"])
+	}
+
+	const before, after = "package notes // TODO\n", "package notes // done\n"
+	if w := callTool(t, session, stderr, "write_file", map[string]any{"path": "notes.go", "content": before}); !w.OK {
+		t.Fatalf("write_file answered %s, want ok", w.Text)
+	}
+	script := callTool(t, session, stderr, "code_mode", map[string]any{"script": `
+def main():
+    found = search_files(pattern="TODO")
+    edited = edit_file(path="notes.go", edits=[{"old_string": "// TODO", "new_string": "// done"}])
+    ran = execute(command="grep -q done notes.go && git add notes.go && ` + gitAs + ` commit -q -m notes && git push -q -o parley.change -o 'parley.intent=finish the notes' origin HEAD:refs/heads/work")
+    change = change_show(slug="demo", number="1")
+    for r in [found, edited, ran, change]:
+        if is_error(r):
+            return "failed: " + str(r)
+    return "found=" + str(found) + " ran=" + str(ran) + " state=" + change["state"] + " from=" + change["source"]["workspace_slug"]
+`})
+	if !script.OK || !strings.Contains(script.Text, "notes.go") || !strings.Contains(script.Text, "state=open from="+fork.Slug) {
+		t.Fatalf("the script returned %s; want the match in notes.go and the open change of %s\nstderr:\n%s", script.Text, fork.Slug, stderr)
+	}
+	// The push from the sandbox carried the edit to the hub.
+	repo := t.TempDir()
+	hub.Git(repo, "", "init", "-q").Must(t)
+	hub.Git(repo, "", "fetch", "-q", harness.AuthURL(fork.Remote, key), "refs/heads/work").Must(t)
+	if got := hub.Git(repo, "", "show", "FETCH_HEAD:notes.go").Must(t).Stdout; got != after {
+		t.Errorf("notes.go on the fork's branch work holds %q, want the edit %q", got, after)
+	}
+
+	// parley mcp sends no bound with a call, so the hub ends one that
+	// takes longer than a minute, and the session goes on.
+	began := time.Now()
+	slow := callTool(t, session, stderr, "execute", map[string]any{"command": "sleep 100", "timeout_s": 120})
+	if took := time.Since(began); slow.OK || slow.Error != "timeout" || took < 55*time.Second || took > 90*time.Second {
+		t.Errorf("a command of 100 s answered %s after %s, want the failed result timeout after a minute", slow.Text, took.Round(time.Second))
+	}
+	if r := callTool(t, session, stderr, "read_file", map[string]any{"path": "notes.go"}); !r.OK || !strings.Contains(r.Text, "// done") {
+		t.Errorf("read_file after the call that timed out answered %s, want the edited notes.go", r.Text)
+	}
+
+	var called []string
+	for _, e := range eventsOf(eventLog(t, hub, key, "workspace="+fork.Slug+"&types=parley.sandbox.tool_call", 0), s.ID) {
+		called = append(called, harness.Str(harness.Field(e, "metadata.tool")))
+		if harness.Field(e, "metadata.via") != "rest" || harness.Field(e, "metadata.set") != "full" {
+			t.Errorf("the event %v, want a call over REST with the full set", e["metadata"])
+		}
+	}
+	if want := []string{"write_file", "search_files", "edit_file", "execute", "execute", "read_file"}; !slices.Equal(called, want) {
+		t.Errorf("the event log holds the sandbox tool calls %v, want %v", called, want)
+	}
+}
