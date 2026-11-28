@@ -1,0 +1,410 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "63",
+  "spec_name": "workspace_agent_assignment",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Assigning an agent to a workspace",
+      "rationale": "The owner of a workspace, not the hub's operator, decides which reviewers may read it.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a caller with level owner or admin on a repository workspace that is not archived requests PUT /workspaces/:slug/agents/:username, :username being the username of an agent of any manager that is not assigned to the workspace",
+          "action": "store the assignment of the agent to the workspace with the instant of the request and the user whose credential assigned, and answer with it",
+          "contract": "HTTP 201 with {\"username\": the agent's username, \"user_id\": the agent's id, \"assigned_by\": the id of the caller's user, null for the admin token, \"created_at\": the instant of the request}",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub started with hubtest.Start: alice owns the repository acme; bob, who has no level on acme, manages the agent rev; alice manages the agent own"
+            ],
+            "pseudocode": "in a new internal/access/assignments_test.go, with the hub helpers of access_integration_test.go: r = PUT /api/v1/workspaces/acme/agents/rev with alice's key; r.status == 201; r.username == \"rev\"; r.user_id == rev's id; r.assigned_by == alice's id; r.created_at == the hub's clock; one assignment row (acme, rev) is stored. PUT …/agents/own == 201. With the admin token on a second workspace: 201 with assigned_by == null. A blocked agent is assigned the same way (201)"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "PUT /workspaces/:slug/agents/:username names an agent that is assigned to the workspace already",
+          "action": "answer with the stored assignment and change nothing, whoever calls and whether or not the workspace has reached its limit",
+          "contract": "HTTP 200 with the object of the first answer, assigned_by and created_at unchanged; no second row and no event",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go: first = PUT …/acme/agents/rev by alice; advance the clock; second = PUT the same with the admin token; second.status == 200; second body == first body; one row; the events of acme hold one parley.workspace.agent_assign"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": ":username of PUT /workspaces/:slug/agents/:username names no user, or names a person",
+          "action": "answer both alike and store nothing",
+          "contract": "HTTP 404 with error_type not_found and the message \"agent not found\", the same bytes for both once the request id is removed; the assignments are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go, a table over :username {\"nobody\", \"bob\" (a person), \"alice\" (the caller)} with alice's key on acme: status == 404; error_type == not_found; message == \"agent not found\"; the bodies are equal; count(assignments) == 0"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": ":slug of PUT, GET or DELETE under /workspaces/:slug/agents names a task fork the caller may use the route on",
+          "action": "refuse the request, since a fork follows its parent, and change nothing",
+          "contract": "HTTP 400 with error_type invalid_request; the assignments are unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "acme and its task fork acme--t, owned by alice; rev is assigned to acme"
+            ],
+            "pseudocode": "in internal/access/assignments_test.go, a table over {PUT /workspaces/acme--t/agents/rev, GET /workspaces/acme--t/agents, DELETE /workspaces/acme--t/agents/rev} with alice's key: status == 400; error_type == invalid_request; the assignment of rev to acme is unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "a PAT bound to a workspace calls PUT or DELETE /workspaces/:slug/agents/:username on a workspace its binding reaches",
+          "action": "refuse the request in the binding guard, whatever scopes the token holds and whatever level its user has",
+          "contract": "HTTP 403 with error_type token_bound; on a workspace outside the binding the guard's 404 not_found, as on every route; the assignments are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go: tok = h.IssuePAT of alice bound to acme with workspaces:write and workspaces:read; PUT and DELETE …/acme/agents/rev with tok == 403 token_bound; PUT …/other/agents/rev with tok == 404 not_found; GET …/acme/agents with tok == 200; count(assignments) is unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "the workspace already has 20 assigned agents and PUT names an agent that is not one of them",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 409 with error_type conflict and a message that holds the number 20; the workspace still has 20 assignments",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "21 agents of five managers, 20 of them assigned to acme"
+            ],
+            "pseudocode": "in internal/access/assignments_test.go: PUT …/acme/agents/<the 21st> == 409 conflict, message contains \"20\", count == 20; PUT …/acme/agents/<one of the 20> == 200; after DELETE of one, PUT of the 21st == 201; a second workspace of alice takes the 21st at once (the limit is per workspace)"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "unwanted",
+          "condition": "the workspace of PUT /workspaces/:slug/agents/:username is archived",
+          "action": "refuse the request as every write of an archived workspace is refused, before the agent is looked up, and store nothing",
+          "contract": "HTTP 409 with error_type workspace_archived, the same for an agent, a person and a username nobody has; the assignments are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go, on a workspace seeded with access.StatusArchived, a table over :username {\"rev\", \"bob\", \"nobody\", an agent assigned before the archive}: PUT == 409 workspace_archived; count(assignments) is unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.8",
+          "pattern": "unwanted",
+          "condition": "PUT or DELETE /workspaces/:slug/agents/:username is called by a caller whose level on the workspace is member, an org member or an assigned agent, by a caller with no level, or by a PAT without workspaces:write",
+          "action": "refuse the request in the pipeline, before the agent is looked up, and change nothing",
+          "contract": "a member HTTP 403 forbidden; a caller with no level HTTP 404 not_found with the bytes of a slug that does not exist; a PAT without workspaces:write HTTP 403 insufficient_scope, also on a slug that does not exist",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "acme of alice in the org team; carol is a member of team; dave has no level; rev is assigned to acme and has a token with every scope an agent may hold"
+            ],
+            "pseudocode": "in internal/access/assignments_test.go, a table over {PUT, DELETE} …/acme/agents/rev × {carol's key -> 403 forbidden; rev's token -> 403 insufficient_scope; dave's key -> 404 with the body of the same call on the slug nope; a PAT of alice with workspaces:read only -> 403 insufficient_scope, also on nope}; the assignments are unchanged"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Listing and removing assignments",
+      "rationale": "An owner sees who may read the workspace and shuts a reviewer out, and an assignment never outlives the workspace or the agent.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "a caller with read access to a repository workspace, and for a PAT the scope workspaces:read, requests GET /workspaces/:slug/agents",
+          "action": "answer, in the list envelope and with the paging of every list, the assignments of the workspace ordered by username ascending, each as the object PUT answers",
+          "contract": "HTTP 200 with the list envelope of {\"username\", \"user_id\", \"assigned_by\", \"created_at\"}; an empty items list for a workspace with none; an archived workspace is listed like any other",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "acme with the agents zed, amy and rev assigned in that order; carol is an org member of acme's org"
+            ],
+            "pseudocode": "in internal/access/assignments_test.go, a table over the caller {alice's key, carol's key, the admin token, rev's token with workspaces:read}: GET /api/v1/workspaces/acme/agents == 200 with usernames [amy, rev, zed], each item equal to what its PUT answered; with limit=2 the list comes in two pages; a workspace with none answers items == []; dave, with no level == 404; a PAT of alice without workspaces:read == 403 insufficient_scope; the list of an archived workspace == 200"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a caller with level owner or admin, and for a PAT the scope workspaces:write, requests DELETE /workspaces/:slug/agents/:username for an assigned agent, on a workspace in any status",
+          "action": "remove the assignment and nothing else: the agent, its tokens and its other assignments stay",
+          "contract": "HTTP 204 with no body; GET /workspaces/:slug/agents no longer lists the agent",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go: rev is assigned to acme and to beta; DELETE /api/v1/workspaces/acme/agents/rev with alice's key == 204; the list of acme is without rev; rev is still assigned to beta; the user rev and its token are stored unchanged. On a workspace seeded archived with an assignment: DELETE == 204"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": ":username of DELETE /workspaces/:slug/agents/:username names an agent that is not assigned to the workspace, a person, or no user",
+          "action": "answer the three alike and change nothing",
+          "contract": "HTTP 404 with error_type not_found and the message \"assignment not found\"; the assignments are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go, a table over :username {an agent assigned only to beta, \"bob\", \"nobody\"}: DELETE …/acme/agents/U with alice's key == 404 not_found, message \"assignment not found\"; a second DELETE of an assignment just removed answers the same; the rows are unchanged"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "event_driven",
+          "condition": "a repository workspace is deleted",
+          "action": "remove its assignments in the transaction of the delete, so that a workspace registered again with the slug has none",
+          "contract": "after the delete no assignment row names the slug; a failure of the removal rolls the whole delete back",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/access_test.go, where the wiring of the access part is tested: a hub with acme and rev assigned; DELETE /api/v1/workspaces/acme by its owner succeeds; count(assignments where workspace == acme) == 0; rev's assignment to beta is kept; the agent then reads beta and is answered 404 on acme"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "an agent is deleted, by its manager, by an admin, or with its manager",
+          "action": "remove every assignment of the agent in the transaction of the delete and write one parley.workspace.agent_unassign event, with the actor system and the metadata of REQ-4.2, for each workspace it was assigned to",
+          "contract": "after the delete no assignment row names the agent's id and GET /workspaces/:slug/agents of each workspace is without it; each such workspace's events hold one parley.workspace.agent_unassign with actor type system; when the event cannot be written the agent is not deleted",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev and rev2; rev is assigned to acme and beta, rev2 to acme"
+            ],
+            "pseudocode": "in internal/hub/access_test.go, beside the test of the workspace delete, a table over the delete {DELETE /user/agents/rev by alice, DELETE /users/rev by the admin token, DELETE /users/alice by the admin token}: afterwards no assignment names the deleted agents; GET /events?types=parley.workspace.agent_unassign as acme's owner shows one event per deleted agent on acme, each with actor type \"system\", metadata.agent the username and metadata.agent_id the id; an agent that was not deleted keeps its assignments"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "What an assigned agent reads",
+      "rationale": "A policy can only wait for a reviewer that is able to read the change.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "state_driven",
+          "condition": "an agent is assigned to a repository workspace",
+          "action": "resolve the agent's level on the workspace as member, in every status of the workspace, so that every route that needs read answers it and every route that needs write or owner refuses it",
+          "contract": "the access decision is Granted at level member for need read and ReadOnly for need write and owner: HTTP 403 with error_type forbidden on those routes",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "the world of levelWorld in internal/access/level_test.go with an agent user, an assignment source that holds (acme, agent), and repositories the agent is not assigned to"
+            ],
+            "pseudocode": "in internal/access/level_test.go, rows in the table of TestLevel_OnARepositoryComesFromTheOwnerAndTheActiveOrgsNeverTheStatus: the assigned agent resolves to LevelMember on acme in each status and LevelNone on a repository it is not assigned to; and in TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler of middleware_test.go a row for the assigned agent: read granted, write and owner 403 forbidden without the handler running. The rows of REQ-3.2 and REQ-3.3 are in the same tables"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "state_driven",
+          "condition": "an agent is assigned to a repository workspace that has task forks",
+          "action": "resolve the agent's level on each task fork of the workspace as member, whoever owns the fork",
+          "contract": "the access decision on a fork of the assigned workspace is Granted at level member for need read and ReadOnly for write and owner; a fork of a repository the agent is not assigned to is NotFound",
+          "check": {
+            "same_as": "REQ-3.1"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "state_driven",
+          "condition": "an agent has no assignment to a workspace, because it never had one or because the assignment was removed",
+          "action": "resolve no level for the agent on the workspace and its forks, from the first request after a removal on, and answer it as a slug that does not exist is answered, at the same cost in reads",
+          "contract": "HTTP 404 with error_type not_found and the bytes of the answer for a slug with no workspace",
+          "check": {
+            "same_as": "REQ-3.1"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "ubiquitous",
+          "action": "for any agent, hold in its readable set exactly the workspaces it is assigned to and their task forks, each at level member, so that the workspace list, the events and the audit show it those and no others",
+          "contract": "Readable for the agent has an entry at LevelMember for each assigned repository and each fork of one, and no other entry; GET /workspaces with the agent's token lists exactly those; GET /events shows it the events of those workspaces and of no other",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub with acme (fork acme--t) and beta of alice, gamma of bob; rev is assigned to acme; events exist on acme, acme--t, beta and gamma"
+            ],
+            "pseudocode": "in internal/access/access_integration_test.go, beside TestHub_ClosesTheForkOfAMemberWhoLeavesTheOrgAndKeepsItOpenToTheParentsOwner: h.readable(rev) has exactly {acme: member, acme--t: member}; with rev's token GET /api/v1/workspaces lists acme and acme--t only, and GET /api/v1/events lists events of acme and acme--t and none of beta or gamma; after DELETE …/acme/agents/rev the readable set is empty and both lists are empty; a person's readable set is the same before and after the assignment"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "The events of an assignment",
+      "rationale": "Who may read a workspace is a change its owner and its auditors must be able to follow.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "an assignment is stored by PUT /workspaces/:slug/agents/:username",
+          "action": "write, in the transaction that stores the assignment, one event of type parley.workspace.agent_assign on the workspace, with the caller as actor, the workspace as resource and the agent in the metadata",
+          "contract": "one event {type: \"parley.workspace.agent_assign\", workspace: the slug, actor: the calling credential's type and user, resource: the workspace, metadata: {\"agent\": the agent's username, \"agent_id\": the agent's id}}, visible through GET /events to every caller who reads the workspace and to no other",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go, with a hub: after PUT …/acme/agents/rev by alice, GET /api/v1/events?types=parley.workspace.agent_assign with alice's key has one event with workspace acme, actor user alice, metadata.agent == \"rev\", metadata.agent_id == rev's id; carol (org member) and rev's token see it; dave (no level) does not; the refusals of REQ-1.3 to REQ-1.8 and the repeated PUT wrote none"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "an assignment is removed by DELETE /workspaces/:slug/agents/:username",
+          "action": "write, in the transaction that removes it, one event of type parley.workspace.agent_unassign on the workspace, with the caller as actor, the workspace as resource and the agent in the metadata",
+          "contract": "one event {type: \"parley.workspace.agent_unassign\", workspace: the slug, actor: the caller, resource: the workspace, metadata: {\"agent\", \"agent_id\"}}, visible to the callers who read the workspace; a DELETE answered 404 writes none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/access/assignments_test.go: after DELETE …/acme/agents/rev by alice, GET /api/v1/events?types=parley.workspace.agent_unassign has one event with the members of the contract; a second DELETE (404) adds none; the agent, no longer assigned, does not see the event"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "unwanted",
+          "condition": "the event of an assignment or of a removal cannot be written",
+          "action": "fail the transaction, so that the assignment is not stored or not removed",
+          "contract": "HTTP 500 with error_type internal; the assignments are as before the request",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the access service bound to an event emitter that fails, as recordingEmitter of internal/access/helpers_test.go can be made to"
+            ],
+            "pseudocode": "in internal/access/assignments_test.go, with the guard hub of helpers_test.go and a failing emitter: PUT …/acme/agents/rev == 500 internal and count(assignments) == 0; with one assignment seeded, DELETE == 500 and the row is kept"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "The parley workspace agent commands",
+      "rationale": "The owner lets a reviewer in from the shell where they set it up.",
+      "system": "parley CLI",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "a user runs parley workspace agent add <slug> <username>, parley workspace agent remove <slug> <username> or parley workspace agent list <slug>",
+          "action": "send one request to the route the command names, slug and username each as one path segment, and print the hub's answer as every declared command does",
+          "contract": "add sends PUT /api/v1/workspaces/<slug>/agents/<username> without a body; remove DELETE the same path; list GET /api/v1/workspaces/<slug>/agents; exit code 0 and the answer on stdout, the confirmation document of a declared command for the 204 of remove",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/workspace_test.go, rows as those of TestWorkspaceRetire_SendsTheRouteOnceAndPrintsTheAnswer: {workspace agent add demo sec-review -> PUT /api/v1/workspaces/demo/agents/sec-review; workspace agent remove demo sec-review -> DELETE the same; workspace agent list demo -> GET /api/v1/workspaces/demo/agents; add \"a/b\" \"c/d\" -> the raw path …/workspaces/a%2Fb/agents/c%2Fd}; each sends one request and prints the answer"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "unwanted",
+          "condition": "a parley workspace agent command is run with a missing or surplus argument",
+          "action": "end with a usage error before any setting is resolved and send no request",
+          "contract": "the exit code and the stderr message of a usage error, as for every declared command; no request reaches the hub",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/workspace_test.go, rows in the table of TestWorkspace_RefusesABadCommandLineBeforeAnyRequest: {workspace agent add; workspace agent add demo; workspace agent add demo a b; workspace agent remove demo; workspace agent list; workspace agent list demo x}"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A developer lets a reviewer read a workspace and shuts it out again",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "runs parley workspace agent add demo sec-review with the API key of the workspace's owner"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "sends PUT /workspaces/demo/agents/sec-review and prints the assignment"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the assignment and writes parley.workspace.agent_assign"
+        },
+        {
+          "actor": "agent",
+          "action": "reads the workspace, a task fork of it and its events with its token, and is refused when it tries to change the workspace"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley workspace agent list demo, then parley workspace agent remove demo sec-review"
+        },
+        {
+          "actor": "parleyd",
+          "action": "removes the assignment and writes parley.workspace.agent_unassign"
+        },
+        {
+          "actor": "agent",
+          "action": "reads the workspace again and is answered as for a slug that does not exist"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service, the access rule and the workspace component with a real store",
+          "the event log"
+        ],
+        "setup": [
+          "a hub started as startBoundTokensHub of test/e2e/bound_tokens_test.go starts one, with alice, her ready workspace demo and a task fork of it",
+          "alice's agent sec-review, created through parley agent create, with a token holding workspaces:read, git:read, changes:read, audit:read and changes:approve"
+        ],
+        "end_state": [
+          "parley workspace agent add printed the assignment with the agent's username and alice's id as assigned_by, and parley workspace agent list printed that one",
+          "with the agent's token, parley workspace get demo and the same for the fork exited 0, parley workspace list named both, and parley events list showed the agent_assign event",
+          "with the agent's token a PATCH of the workspace ended with the error type insufficient_scope",
+          "after parley workspace agent remove, parley workspace get demo with the agent's token ended with the error type not_found and parley workspace list printed no item",
+          "alice's events hold one parley.workspace.agent_assign and one parley.workspace.agent_unassign for demo"
+        ],
+        "pseudocode": "a new test/e2e/workspace_agents_test.go, TestWorkspaceAgents_ADeveloperLetsAReviewerReadAWorkspaceAndShutsItOut, running parley through cli.Run as test/e2e/identity_test.go does: add; list; with the agent's token get demo, get the fork, workspace list, events list; workspace update with the agent's token fails with insufficient_scope; remove; get demo with the agent's token fails with not_found; events list --types parley.workspace.agent_assign,parley.workspace.agent_unassign as alice shows two events"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A reviewer is deleted and leaves the workspaces it read",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "assigns the agent sec-review, which another developer manages, to the workspace demo"
+        },
+        {
+          "actor": "developer",
+          "action": "the agent's manager runs parley agent delete sec-review"
+        },
+        {
+          "actor": "parleyd",
+          "action": "deletes the agent with its tokens and its assignment in one transaction and writes parley.workspace.agent_unassign with the actor system"
+        },
+        {
+          "actor": "developer",
+          "action": "the workspace's owner runs parley workspace agent list demo and reads the workspace's events"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service with the user removers the hub registers",
+          "the access rule with a real store",
+          "the event log"
+        ],
+        "setup": [
+          "the hub of PATH-1 with alice's workspace demo and the agent sec-review managed by bob, assigned to demo by alice"
+        ],
+        "end_state": [
+          "parley agent delete sec-review by bob exited 0",
+          "parley workspace agent list demo by alice printed no item",
+          "alice's events hold one parley.workspace.agent_unassign for demo whose actor type is system and whose metadata names sec-review"
+        ],
+        "pseudocode": "in test/e2e/workspace_agents_test.go, TestWorkspaceAgents_ADeletedReviewerLeavesTheWorkspace: must(bobKey, agent delete sec-review); itemValues(must(aliceKey, workspace agent list demo), \"username\") == []; the one event of type parley.workspace.agent_unassign alice lists has actor type system and metadata.agent == \"sec-review\""
+      }
+    }
+  ]
+}

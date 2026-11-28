@@ -1,0 +1,157 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "64",
+  "spec_name": "required_agents_in_policy",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/access/... ./internal/hub/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "27",
+      "reason": "adds two members to the policy document, its validation and its normal form, a member to the requirement object, and callers to the re-evaluation of a workspace's changes"
+    },
+    {
+      "spec": "28",
+      "reason": "reads the verdicts and their carried copies as the evidence of an agent's status, keeps agents out of the counting rule, and extends counts_for"
+    },
+    {
+      "spec": "29",
+      "reason": "relies on the override rule passing a pending landing, which a landing held back by agents is"
+    },
+    {
+      "spec": "62",
+      "reason": "tells an agent from a person by the kind of the user"
+    },
+    {
+      "spec": "63",
+      "reason": "checks a document's usernames against the assignments, resolves a required agent through them, and evaluates changes again when an assignment is stored or removed or an agent is deleted"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Add require.agents and require.fresh_agents to the policy document",
+      "criteria": [
+        "REQ-1.1",
+        "REQ-1.2",
+        "REQ-1.3",
+        "REQ-1.4",
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the rows to the tables of internal/policy/document_test.go, internal/policy/handlers_test.go and internal/policy/store_test.go, give the Users stub of the policy tests its agents, and confirm they fail",
+        "Give policy.Require the members agents and fresh_agents, last in the object, and NeverSet agents [] and fresh_agents false; a requirement decoded from a stored text without them has agents [] and fresh_agents false, never null, so that a revision stored before reads in the normal form without being written",
+        "Let the validator ask, about the workspace the document is for, whether a username names an agent assigned to it and whether a username names an agent at all: extend the Users port or add a port beside it, bound by the hub to the identity records and the assignments of internal/access, with a failure of the lookup returned as an error and never as a refusal",
+        "Validate agents after the existing members of a requirement: a list (field require.agents), at most 10 entries (require.agents), each a string, no duplicate, each the exact username of an agent assigned to the workspace (require.agents[i]); then fresh_agents a boolean (require.fresh_agents); absent members are [] and false",
+        "Where an approvers entry user:<username> is checked today, refuse one whose user is an agent with the field require.approvers[i]",
+        "Pass the workspace of the route to the validation in PUT …/policy and in the candidate document of POST …/policy/evaluate, so that both refuse by the same rules",
+        "Document the two members, their limits and the four refusals in docs/api.md, where the policy document and invalid_policy are described"
+      ],
+      "touches": [
+        "internal/policy/document.go",
+        "internal/policy/ports.go",
+        "internal/policy/handlers.go",
+        "internal/policy/store.go",
+        "internal/policy/document_test.go",
+        "internal/policy/handlers_test.go",
+        "internal/policy/store_test.go",
+        "internal/policy/helpers_test.go",
+        "internal/hub/policy.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Show and count the status of each required agent",
+      "criteria": [
+        "REQ-3",
+        "REQ-4.1",
+        "REQ-4.2",
+        "REQ-4.3",
+        "REQ-4.4"
+      ],
+      "steps": [
+        "Write the tests of a new internal/policy/agents_test.go and add the rows to internal/policy/evaluate_test.go, internal/policy/counting_test.go, internal/policy/facts_test.go and internal/policy/handlers_test.go; give the test world agents with tokens and assignments through the hubtest helpers of package 63, and confirm they fail",
+        "Give policy.Requirement the member agents, a list of {username, status} that is never null, and ask the evidence source for it: the query names the rule's agents and fresh_agents, the answer gives a status per username",
+        "In the evidence source, resolve each username to the user of kind agent with exactly that username that is assigned to the change's target workspace; with none, the status is pending. Otherwise it is the verdict of that user id on the version asked: approve is approved, reject is rejected, none is pending, and under fresh_agents a copy that was carried counts as none",
+        "Report a requirement satisfied only when every entry is approved as well; leave the derivation of the landing's status as it is, so that agents alone make it pending",
+        "In the preview, which asks no evidence, list every named agent as pending",
+        "Keep every verdict of an agent out of the counting rule for approvers: it counts toward no form and is no outstanding rejection there, whatever the document's approvers say",
+        "Compute counts_for of an agent's verdict as the rules of the landing whose agents entry takes its status from that verdict, and leave a person's as it is; the answer of the verdict routes and the metadata of the verdict events follow from it",
+        "Document the member agents of a requirement, its statuses, fresh_agents, what happens to a removed agent's entry and the counts_for of an agent's verdict in docs/api.md, where the landing and the verdicts are described"
+      ],
+      "touches": [
+        "internal/policy/evaluate.go",
+        "internal/policy/ports.go",
+        "internal/policy/facts.go",
+        "internal/policy/counting.go",
+        "internal/policy/approval.go",
+        "internal/policy/agents_test.go",
+        "internal/policy/evaluate_test.go",
+        "internal/policy/counting_test.go",
+        "internal/policy/facts_test.go",
+        "internal/policy/handlers_test.go",
+        "internal/policy/helpers_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Evaluate a workspace's changes again when an agent is assigned, unassigned or deleted",
+      "criteria": [
+        "REQ-5",
+        "REQ-1.5"
+      ],
+      "steps": [
+        "Write the re-evaluation tests in a new internal/hub/policy_test.go and confirm they fail",
+        "Give the access service a list of assignment observers, registered on the instance while the hub is composed (ADR 08) and called in registration order with the transaction and the workspace's slug: after a first assignment is stored, after an assignment is removed by its route, and, from the remover of a deleted agent's assignments, once for each workspace the agent was assigned to, after its rows are gone. An observer's error fails the transaction",
+        "Export from the policy component the re-evaluation of every draft and open change of a workspace in a caller's transaction, the one a policy replacement runs, and register it as an assignment observer from the hub's policy part that is composed after the change component",
+        "Make sure the observer runs after the assignment's own write and event, so that the evaluation sees the assignment as it will be committed, and that a repeated PUT, which stores nothing, calls no observer",
+        "Say in docs/api.md, with the assignment routes and with deleting an agent, that the workspace's draft and open changes are evaluated again in the same transaction and that the policy document is not changed, and in docs/architecture.md, where the policy's re-evaluation is described, name the three new callers"
+      ],
+      "touches": [
+        "internal/access/assignments.go",
+        "internal/policy/reevaluate.go",
+        "internal/hub/policy.go",
+        "internal/hub/access.go",
+        "internal/hub/policy_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/access/... ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Prove the override and the review end to end",
+      "criteria": [
+        "REQ-4.5"
+      ],
+      "steps": [
+        "Add the override test to internal/hub/policy_test.go: a landing held back only by an agent, pending or rejected, is landed with an override and recorded, and one that a block holds back is not; no change to land.PendingOverride is expected, and one is made only if the test shows the landing is not pending",
+        "Write the three end-to-end tests of the paths in test/e2e/approvals_checks_test.go, with the agent created, given a token and assigned through the CLI commands of packages 62 and 63",
+        "Add to the policy example of docs/api.md and to the policy section of docs/cli.md a rule that names an agent, with the set-up order: create the agent, assign it, then name it in the policy"
+      ],
+      "touches": [
+        "internal/hub/policy_test.go",
+        "test/e2e/approvals_checks_test.go",
+        "internal/land/override.go",
+        "docs/api.md",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/hub/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

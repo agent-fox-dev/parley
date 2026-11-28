@@ -1,0 +1,341 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "65",
+  "spec_name": "agent_review_requests",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Writing a review request",
+      "rationale": "A review agent should act on a request addressed to it instead of working out from every change whether the policy needs it.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a landing is stored for a change that is open and whose landing status is pending, and an entry of agents in at least one of its requirements is pending and names an agent assigned to the change's target workspace for which no review request was written for this change and version",
+          "action": "write, in the transaction that stores the landing, one event of type parley.change.review_requested for that agent, and record that it was written for the change, the version and the agent's user id",
+          "contract": "one event {type: \"parley.change.review_requested\", workspace: the change's target workspace, actor_type: \"system\", actor_id: null, resource_type: \"change\", resource_id: the change's number, session_id: null, metadata: {\"number\", \"ref\", \"version\": the current version's number, \"head_sha\": that version's head, \"agent\": the agent's username, \"agent_id\": the agent's user id, \"rules\": the rule names of the requirements in which the agent's entry is pending, in the landing's order}}; one such event per agent when several wait",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the world of internal/policy/helpers_test.go with the agents sec and rev assigned to api, a policy whose rule deploy names [sec, rev] and whose rule infra names [sec]"
+            ],
+            "pseudocode": "in a new internal/policy/review_requests_test.go: seq = w.seq(); open a change touching deploy/ and infra/; w.eventsAfter(seq, \"parley.change.review_requested\") has two events; the one for sec has workspace api, actor type system, actor id nil, resource type change, resource id the number, session nil and metadata {number, ref, version: 1, head_sha: the version's head, agent: \"sec\", agent_id: sec's id, rules: [\"deploy\", \"infra\"]}; the one for rev has rules [\"deploy\"]; for a change opened from a task fork into api the event's workspace is api"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "a landing that waits for an agent is stored after a new version is recorded, after a draft is opened, after a retarget, after a policy replacement that newly names the agent, or after the agent is assigned to the workspace",
+          "action": "write the request of REQ-1.1 for the change's current version when none exists for it and that agent, whichever of these stored the landing",
+          "contract": "after each of the five, exactly one parley.change.review_requested exists for the change's current version and the agent",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/review_requests_test.go, a table over what stores the landing {a second version that is not patch-equivalent is recorded; a draft whose rule names sec is opened (none while it was a draft); the change is retargeted to another branch the rule also governs; the policy is replaced by one whose rule newly names rev; sec, named by the policy but unassigned when the change was opened, is assigned}: afterwards the events of type parley.change.review_requested for (the change, its current version, the agent) number exactly one. The assignment row is run through a hub (internal/hub/policy_test.go), where the access part calls the policy's re-evaluation"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "ubiquitous",
+          "action": "for any change, version and agent, write at most one review request, however often the landing is stored: a re-evaluation, a check result, another user's verdict, a policy replacement that still names the agent, a verdict the agent gave and withdrew, and an unassignment followed by a new assignment all write no second one",
+          "contract": "the number of parley.change.review_requested events with the same number, version and agent_id in one workspace is never more than 1, also after the event log's retention removed the first",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/review_requests_test.go: after the first request for (change, 1, sec): re-evaluate twice, report a check, let dana approve, put the same policy again, let sec approve and withdraw (the entry is pending again), remove the events of the type from the log as the retention would; each time w.eventsAfter(seq, type) for sec and version 1 has no new event; unassigning and assigning sec again (through the hub test) writes none either"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "the landing stored is one of a draft, of a change whose landing is blocked or ready, of a landed or abandoned change, or of a change whose target is a task fork",
+          "action": "write no review request and record none",
+          "contract": "no parley.change.review_requested event is written by that store; a later landing that is pending for an open change writes the request then",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/review_requests_test.go, a table over {a draft whose rule names sec; an open change with a structural cause (nothing to land) whose rule names sec; an open change whose rule has block true and agents [sec]; a change sec already approved, so that its landing is ready; a change into a task fork}: no event of the type after the landing is stored; when the draft is opened, or the block removed by a policy replacement, one is written"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "optional",
+          "condition": "a patch-equivalent version is recorded for a change whose required agent gave a verdict on the earlier version",
+          "action": "write no request for the new version when the carried verdict gives the agent's status, and one request for the new version when the rule sets fresh_agents and the entry is pending again",
+          "contract": "with fresh_agents false: no parley.change.review_requested for version 2; with fresh_agents true: exactly one, with version 2 and the head of version 2",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/review_requests_test.go, with w.rebased, a table over fresh_agents {false, true}: sec approves version 1; a patch-equivalent version 2 is recorded; with false no event for version 2; with true one event {version: 2, head_sha: head of version 2, agent: \"sec\"}"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "a pending entry of agents names, when the landing is stored, no agent assigned to the change's target workspace",
+          "action": "write no request for that entry, and write the requests of the other agents as usual",
+          "contract": "no parley.change.review_requested names that username; the landing is stored with the entry pending",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/review_requests_test.go: the policy names [sec, rev]; rev's assignment is removed in the store; a change touching deploy/ is opened: one event, for sec; none with agent \"rev\"; the landing shows both pending"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "unwanted",
+          "condition": "the review request event, or the record that it was written, cannot be written",
+          "action": "fail the transaction that stores the landing, so that neither the landing nor what caused it is stored",
+          "contract": "the operation that stored the landing fails as it fails for any event it cannot write (HTTP 500 with error_type internal on a route); the change's stored landing, the versions and the request records are as before",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a world whose event writer fails for the type parley.change.review_requested, built with an adjuster of newWorld as readyGate of internal/policy/helpers_test.go is"
+            ],
+            "pseudocode": "in internal/policy/review_requests_test.go, beside the way TestReevaluate_StoresNothingWhenTheReadyEventCannotBeWritten of reevaluate_test.go does it: a policy replacement that newly names sec is answered 500 and the revision and every landing are unchanged; recording a new version fails and no version is stored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Who sees a review request and how it is delivered",
+      "rationale": "The request must reach the agent by the channels every event travels, with their retries, and reach nobody who may not read the workspace.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "for any review request event, show it through GET /events and GET /events/log to the callers who read the event's workspace, the agent it names included, and to no other caller, and select it by the types filter as every other type",
+          "contract": "GET /events/log?types=parley.change.review_requested answers the event to the workspace's owner, an org member and an assigned agent, and not to a user or an agent without a level on the workspace; types=parley.change.* selects it and types=parley.change.open does not",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub started with hubtest.Start: demo with the agent sec assigned and named by the policy, a second agent other that is not assigned, and an open change that waits for sec"
+            ],
+            "pseudocode": "in internal/hub/policy_test.go: a table over the caller {the owner's key, an org member's key, sec's token with audit:read, other's token, an outsider's key} × the route {GET /api/v1/events/log, the stream GET /api/v1/events} with types=parley.change.review_requested: the first three get the one event, the last two none; types=parley.change.* includes it; types=parley.change.open excludes it"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a review request is written in a workspace that has an enabled event webhook whose types select parley.change.review_requested",
+          "action": "deliver the event to the webhook's receiver as every selected event is delivered, signed and retried by the webhook component",
+          "contract": "the receiver gets one request whose body is the event record, with the metadata of REQ-1.1 and a signature that verifies with the webhook's secret; a webhook whose types do not select the type gets none",
+          "check": {
+            "same_as": "PATH-1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Reading what waits for the caller",
+      "rationale": "After a restart, or past the event log's retention, an agent must be able to ask what is still open for it.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "an agent's token with changes:read requests GET /user/review-requests",
+          "action": "answer, in the list envelope and with the paging of every list, one entry for each open change with a pending landing, in a workspace the agent is assigned to, in which an entry of agents for the agent is pending, ordered by the instant the change's current version was recorded, ascending, then workspace and number",
+          "contract": "HTTP 200 with the list envelope of {\"workspace\": the target workspace's slug, \"number\", \"ref\", \"version\": the current version's number, \"head_sha\": its head, \"rules\": the rule names in which the agent's entry is pending, in the landing's order}; an empty items list when nothing waits",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub with the workspaces demo and beta, the agent sec assigned to both and named by both policies, the agent rev assigned to demo; three open changes that wait for sec, recorded at three instants across the two workspaces, one of them from a task fork of demo"
+            ],
+            "pseudocode": "in internal/hub/policy_test.go: GET /api/v1/user/review-requests with sec's token == 200; items are the three changes, oldest current version first, each with workspace, number, ref, version, head_sha and rules as the change's landing says; with limit=2 the list comes in two pages in the same order; rev's token lists only the changes whose rules name rev; a new version of the first change moves it to the end with the new version and head"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "ubiquitous",
+          "action": "for any change, list it for an agent exactly while it waits for that agent: not once the agent has a verdict that counts on the current version, not while the change is a draft or its landing is blocked, not after it landed or was abandoned, not after the agent's assignment to its target workspace was removed, and again after the agent withdraws its verdict",
+          "contract": "the entry leaves GET /user/review-requests from the first request after each of these, and returns after a withdrawal although no second event is written",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go, on one waiting change, a sequence asserting the list of sec's token after each step: sec approves -> absent; sec withdraws -> present, and no second review_requested event exists; sec rejects -> absent; a new version -> present; the change is moved to draft -> absent; opened -> present; the policy gains a block on the rule -> absent; the block is removed -> present; sec is unassigned -> absent; assigned again -> present; the change is abandoned -> absent"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "a person requests GET /user/review-requests, with an API key or a PAT that has changes:read",
+          "action": "answer an empty list, whatever policies name and whatever the person's username is",
+          "contract": "HTTP 200 with the list envelope and items == []",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go: with the owner's key and with a PAT of the owner holding changes:read, while changes wait for agents: status == 200 and items == []"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "GET /user/review-requests is called by a PAT without changes:read, or by the admin token",
+          "action": "refuse the request",
+          "contract": "a PAT without changes:read HTTP 403 with error_type insufficient_scope; the admin token HTTP 403 with error_type forbidden, as on every route that needs a user",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go, a table over {a token of sec holding only git:read -> 403 insufficient_scope; the admin token -> 403 forbidden}"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "optional",
+          "condition": "the calling token is bound to a workspace",
+          "action": "let the request pass the binding guard and answer only the entries of the workspaces the binding covers",
+          "contract": "HTTP 200 with the entries whose workspace the binding covers and no other; never 403 token_bound",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go: a PAT of sec bound to demo, seeded with h.IssuePAT since no route mints one for an agent, with changes:read: the list has the entries of demo and none of beta; the same token unbound lists both"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "The parley change review-requests command",
+      "rationale": "An agent's harness asks what waits for it with one command, or one tool call.",
+      "system": "parley CLI",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "a user runs parley change review-requests",
+          "action": "send one GET /user/review-requests and print the hub's answer as every declared command does, paging as the other list commands of the group change page",
+          "contract": "one request GET /api/v1/user/review-requests; exit code 0 and the list on stdout; the hub's error envelope on stderr and a non-zero exit code when it refuses",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/change_review_test.go, a row in the table of TestChangeReviewCommands_SendTheOneRequestOfTheirRoute: change review-requests -> GET /api/v1/user/review-requests, with whatever paging flags parley change approvals takes sent as that command sends them; a stub answering 403 insufficient_scope is printed on stderr with a failing exit code"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "parley change review-requests is run with a positional argument",
+          "action": "end with a usage error before any setting is resolved and send no request",
+          "contract": "the exit code and the stderr message of a usage error, as for every declared command; no request reaches the hub",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/change_review_test.go, a row in the table of TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest: change review-requests demo -> a usage error, nothing sent"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "ubiquitous",
+          "action": "for any session of parley mcp that serves the group change, the default selection and a read-only one included, serve the command as the tool change_review_requests, a reading tool that takes no workspace",
+          "contract": "parley mcp --list names the tool change_review_requests with the command's description and its flags as parameters, also with --read-only; a call of the tool answers what the command prints",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/mcp_test.go: TestMCPList_PrintsTheDefaultSelectionAsTools and TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly list change_review_requests; the tests that count the tools are adjusted; a tool call through the stub hub, as TestToolCall_RunsTheCommandAndGivesWhatItPrints makes one, returns the list"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A review agent is told of a change, reviews it and has nothing left",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "the owner of demo subscribes an event webhook to the type parley.change.review_requested with parley webhook create"
+        },
+        {
+          "actor": "agent",
+          "action": "a contributor's agent opens a change on demo that touches deploy/, whose rule names sec-review"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing pending and, in the same transaction, writes one parley.change.review_requested for version 1 naming sec-review"
+        },
+        {
+          "actor": "parleyd",
+          "action": "delivers the event, signed, to the webhook's receiver"
+        },
+        {
+          "actor": "review agent",
+          "action": "runs parley change review-requests with the agent's token and receives the change with its version, head and rules"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "sends GET /user/review-requests and prints the list"
+        },
+        {
+          "actor": "review agent",
+          "action": "reads the change's diff and runs parley change approve"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing ready, writes parley.change.ready and no further request; the agent's list is empty"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service, the access rule, the change component and the policy component with a real store and a real repository",
+          "the event log and the webhook component with a real receiver"
+        ],
+        "setup": [
+          "the hub and the receiver of startWebhookFlow in test/e2e/webhook_test.go, with the workspace demo",
+          "the owner's agent sec-review, assigned to demo, with a token holding changes:read, changes:approve, git:read, audit:read and workspaces:read; a policy whose rule deploy has paths deploy/** and agents [\"sec-review\"]",
+          "a webhook of demo whose types are parley.change.review_requested"
+        ],
+        "end_state": [
+          "the event log holds exactly one parley.change.review_requested for the change, with version 1, the head of version 1, agent sec-review and rules [\"deploy\"]",
+          "the receiver got one request for that event whose signature verifies with the webhook's secret, and none for the change's other events",
+          "parley change review-requests with the agent's token printed one item naming demo, the change's number, version 1 and rules [\"deploy\"]",
+          "after parley change approve with the agent's token the change's landing is ready, parley change review-requests prints no item, and the log holds no second review request"
+        ],
+        "pseudocode": "a new test/e2e/review_requests_test.go, TestReviewRequests_AnAgentIsToldOfAChangeReviewsItAndHasNothingLeft, built on startWebhookFlow: create the agent, its token, the assignment and the policy through the CLI; f.webhook(create, --types parley.change.review_requested); open a change touching deploy/x; ofType(f.eventLog(), \"parley.change.review_requested\", …) has one event with the metadata above; f.waitDelivered for its seq; verifies(the received request, secret); itemValues(must(agentToken, change review-requests), \"number\") == [n]; must(agentToken, change approve demo n); the landing is ready; the list is empty; still one event of the type"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A rebase asks again only where the rule wants a fresh verdict",
+      "steps": [
+        {
+          "actor": "review agent",
+          "action": "approves version 1 of a change that waited for it"
+        },
+        {
+          "actor": "parleyd",
+          "action": "restacks the change to a patch-equivalent version 2 and carries the verdict"
+        },
+        {
+          "actor": "parleyd",
+          "action": "with fresh_agents unset counts the carried verdict and writes no request for version 2"
+        },
+        {
+          "actor": "developer",
+          "action": "the owner replaces the policy by the same document with fresh_agents true"
+        },
+        {
+          "actor": "parleyd",
+          "action": "evaluates the change again, shows the agent pending and writes one request for version 2"
+        },
+        {
+          "actor": "review agent",
+          "action": "reads GET /user/review-requests after a restart and finds the change with version 2"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "HTTP router and pipeline",
+          "the change component with a real repository and the stack linker",
+          "the policy component with the verdict carrier and a real store",
+          "the event log"
+        ],
+        "setup": [
+          "the hub and the rebase of TestApprovalsChecks_EvidenceSurvivesAPureRebaseAndNotAContentChange in test/e2e/approvals_checks_test.go, with the agent sec-review assigned to demo and a policy whose default names it"
+        ],
+        "end_state": [
+          "after the agent's approval of version 1 and the pure rebase, the log holds one review request, for version 1, and the agent's list is empty",
+          "after the policy is replaced with fresh_agents true, the log holds a second review request with version 2 and the head of version 2, and the agent's list holds the change with version 2",
+          "after the hub is restarted the agent's list still holds the change with version 2, and no third request was written"
+        ],
+        "pseudocode": "in test/e2e/review_requests_test.go, TestReviewRequests_ARebaseAsksAgainOnlyForAFreshVerdict: agent approves v1; rebase to a patch-equivalent v2; review requests in the log == [v1]; GET /user/review-requests with the agent's token == []; PUT the policy with fresh_agents true; review requests == [v1, v2]; the list == [{number, version: 2}]; h.Restart(t); the list is the same and the log has no third"
+      }
+    }
+  ]
+}

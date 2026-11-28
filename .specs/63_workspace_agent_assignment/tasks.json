@@ -1,0 +1,156 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "63",
+  "spec_name": "workspace_agent_assignment",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/access/... ./internal/hub/... ./internal/hubtest/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "62",
+      "reason": "assigns the agent users it creates, tells an agent from a person by the user's kind, and relies on every delete of an agent calling the user removers with the agent's id"
+    },
+    {
+      "spec": "07",
+      "reason": "adds the level of an assigned agent to the access decision and to the readable set"
+    },
+    {
+      "spec": "08",
+      "reason": "marks the assignment routes for the binding guard, which answers a workspace-bound token 403 token_bound"
+    },
+    {
+      "spec": "14",
+      "reason": "registers the removal of a workspace's assignments on the workspace teardown and answers an archived workspace as its writes are answered"
+    },
+    {
+      "spec": "15",
+      "reason": "an assigned agent reads the task forks of the workspace through the fork's parent"
+    },
+    {
+      "spec": "52",
+      "reason": "emits the two new event types through the event component, which decides their visibility by the readable set"
+    },
+    {
+      "spec": "09",
+      "reason": "declares the parley workspace agent commands through the command declaration"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Store assignments and give an assigned agent the level member on the workspace and its forks",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Give internal/hubtest a helper that creates an agent for a manager and one that assigns an agent to a workspace in the store, for the tests of this and later packages, and name them in the helper list of .specs/steering.md; add the rows to the level and check tables of internal/access/level_test.go and internal/access/middleware_test.go and the readable-set test to internal/access/access_integration_test.go, seeding the assignments in the store, and confirm they fail",
+        "Add a schema step of internal/access, registered by composeAccess after the two existing steps, for the assignments: workspace slug, the agent's user id, the assigning user's id (null for the admin token) and the creation instant, one row per workspace and agent",
+        "Add the store functions of an assignment in internal/access, each in the caller's transaction or on a querier: insert, read one, list by workspace ordered by the agent's username, count by workspace, delete one",
+        "Give the access service a source of assignments beside its records and memberships, which the hub binds to the store and a test can stub: whether a user is assigned to a repository, and the repositories a user is assigned to",
+        "In the one resolution of a user's level on a repository, after the owner and the active orgs: a user assigned to the repository is a member; the fork rule then gives the assigned agent member on every fork of it without a change of its own",
+        "Read the assignment for a slug with no record too, so that a missing slug costs an agent the same reads as a repository it cannot see",
+        "In the readable set, collect the repositories the caller is assigned to and their forks with those the caller owns or shares an org with, and resolve each through the same resolution, so that the set cannot disagree with the level",
+        "Say in docs/api.md, where workspace access is described, that an assigned agent is a member, and in docs/architecture.md, where the access rule is described, that the level has a third source"
+      ],
+      "touches": [
+        "internal/access/assignments.go",
+        "internal/access/level.go",
+        "internal/access/readable.go",
+        "internal/access/level_test.go",
+        "internal/access/middleware_test.go",
+        "internal/access/access_integration_test.go",
+        "internal/access/helpers_test.go",
+        "internal/hub/access.go",
+        "internal/hubtest/hubtest.go",
+        ".specs/steering.md",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/access/... ./internal/hub/... ./internal/hubtest/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Serve the routes that assign, list and remove, with their events",
+      "criteria": [
+        "REQ-1",
+        "REQ-2.1",
+        "REQ-2.2",
+        "REQ-2.3",
+        "REQ-4"
+      ],
+      "steps": [
+        "Write the route and event tests in a new internal/access/assignments_test.go and confirm they fail",
+        "Serve PUT /workspaces/:slug/agents/:username from the access service, with the need of a route that changes the workspace, the scope workspaces:write and the mark that refuses bound tokens: after the pipeline, refuse a task fork with 400, an archived workspace with 409 workspace_archived, a username that is no agent with 404 \"agent not found\" (the username compared exactly, the user's kind read from the identity records), answer an existing assignment 200 unchanged, refuse a workspace with 20 assignments with 409 saying the limit, else store the assignment and answer 201; assigned_by is the caller's user id, null for the admin token",
+        "Serve GET /workspaces/:slug/agents with the need read and the scope workspaces:read, paged as every list, and refuse a task fork with 400",
+        "Serve DELETE /workspaces/:slug/agents/:username with the same need, scope and mark as PUT: refuse a task fork with 400, answer 404 \"assignment not found\" when no assignment of that username exists, else remove it and answer 204, in any status of the workspace",
+        "Write parley.workspace.agent_assign in the transaction of a first assignment and parley.workspace.agent_unassign in that of a removal, through the access service's event emitter, with the caller as actor, the workspace as resource and {agent, agent_id} as metadata; the emitter's error fails the transaction",
+        "Document the three routes, the object, the order of the refusals and the two event types in docs/api.md, the routes beside the workspace routes and the types where the event types are listed"
+      ],
+      "touches": [
+        "internal/access/assignments.go",
+        "internal/access/assignments_test.go",
+        "internal/access/helpers_test.go",
+        "internal/access/events.go",
+        "internal/hub/access.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/access/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Remove assignments with the workspace and with the agent",
+      "criteria": [
+        "REQ-2.4",
+        "REQ-2.5"
+      ],
+      "steps": [
+        "Add the two tests to internal/hub/access_test.go and confirm they fail",
+        "Add to internal/access a remover of a workspace's assignments with the signature of workspace.Remover, and register it on the workspace teardown where the hub's workspaces part registers the collaborators of the packages composed before it (ADR 07)",
+        "Add to the access service a remover of one user's assignments with the signature of identity.Remover: in the transaction of the delete it reads the agent's username and its assignments, writes one parley.workspace.agent_unassign per workspace with the actor system and {agent, agent_id}, and deletes the rows; for a user with no assignment it does nothing",
+        "Register that remover on the identity service from the hub's access part (ADR 03), and correct the comment there that says no remover is registered",
+        "Say in docs/api.md, where deleting a workspace and deleting an agent are described, that the assignments go with them and which event the second writes"
+      ],
+      "touches": [
+        "internal/access/assignments.go",
+        "internal/hub/access.go",
+        "internal/hub/workspace.go",
+        "internal/hub/access_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/access/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Add the parley workspace agent commands",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the rows to the tables of internal/cli/workspace_test.go and confirm they fail",
+        "Declare the group agent under parley workspace through declare (ADR 02), with the auth of a user: add <slug> <username> sending PUT, remove <slug> <username> sending DELETE, list <slug> sending GET, each to the route with both arguments as path segments",
+        "Adjust the tests of internal/cli/mcp_test.go that list or count the tools: the three commands are in the group workspace and so are tools of parley mcp, list among the reading ones",
+        "Write the two end-to-end tests of the paths in a new test/e2e/workspace_agents_test.go",
+        "Document the commands in docs/cli.md, in the command table of parley workspace and with letting a reviewer in as an example"
+      ],
+      "touches": [
+        "internal/cli/workspace.go",
+        "internal/cli/workspace_test.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/workspace_agents_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

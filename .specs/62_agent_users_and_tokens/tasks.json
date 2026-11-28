@@ -1,0 +1,182 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "62",
+  "spec_name": "agent_users_and_tokens",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/identity/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "05",
+      "reason": "extends the user object, the admin user routes, user deletion and the org member route with kind and managed_by"
+    },
+    {
+      "spec": "06",
+      "reason": "mints an agent's tokens through the one way a PAT is minted and answers them as the token object, within the scope registry"
+    },
+    {
+      "spec": "04",
+      "reason": "adds to authentication the refusal of an agent whose manager is blocked, and relies on the sign-in resolving by provider identity"
+    },
+    {
+      "spec": "09",
+      "reason": "declares the parley agent commands through the command declaration"
+    },
+    {
+      "spec": "57",
+      "reason": "adds the group agent to the groups parley mcp never serves"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Give users a kind and a manager, and create agents",
+      "criteria": [
+        "REQ-1",
+        "REQ-2.1"
+      ],
+      "steps": [
+        "Write the create tests and the user-object table in a new internal/identity/agents_test.go, add the two members to the object comparisons of internal/identity/handlers_users_test.go, and confirm they fail",
+        "Add a schema step of its own after identity.PersonalOrgStep, registered where the hub registers the identity steps, that gives users a kind (person or agent, every stored user a person) and a managed_by (the managing user's id, null for a person), and that lets several agents exist with no e-mail and no provider identity while two persons still cannot share an e-mail or a provider identity",
+        "Give identity.User the members Kind and ManagedBy, read them in every query that reads a user, and write them in the user object as kind and managed_by, managed_by null for a person; the kinds are exported constants beside the roles and statuses",
+        "Add a store function that creates an agent in the caller's transaction: it refuses, as ErrConflict with the rule in fixed words, a username a user has or an org has as its name, and a manager who manages 5 agents already, blocked ones counted, saying the limit in the message; it writes an active user with the role user and no org, membership or key",
+        "Serve POST /user/agents as a create route, so that the pipeline replays an Idempotency-Key: a PAT is answered 403 forbidden before the body is read; an API key creates for its own user and is refused 400 when the body has managed_by; the admin token must give managed_by, a user selector resolved with UserBySelector that names a person, else 400; the body rules are those of POST /users for username and full_name",
+        "Do not mark the route as needing a user, since the admin token calls it; register it with the identity routes",
+        "Document the two members of the user object and POST /user/agents in docs/api.md, where the user object and the account routes are described"
+      ],
+      "touches": [
+        "internal/identity/schema.go",
+        "internal/identity/store.go",
+        "internal/identity/users.go",
+        "internal/identity/agents.go",
+        "internal/identity/agents_test.go",
+        "internal/identity/routes.go",
+        "internal/identity/handlers_users_test.go",
+        "internal/identity/testhub_test.go",
+        "internal/hub",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... -count=1` passes",
+        "a store created before this task opens with every user a person, which the existing upgrade tests of test/upgrade still pass on"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Read, list and delete the agents a user manages",
+      "criteria": [
+        "REQ-2.2",
+        "REQ-2.3",
+        "REQ-2.4",
+        "REQ-2.5",
+        "REQ-2.6",
+        "REQ-2.7"
+      ],
+      "steps": [
+        "Add the list, read, not-found, delete, PAT and admin-token tests to internal/identity/agents_test.go and confirm they fail",
+        "Put the credential rule of the whole /user/agents family in one place that every route of it runs first: a PAT is 403 forbidden before a body is read or an agent looked up; an API key acts for its user; the admin token acts for any agent",
+        "Resolve :username in one function used by every route that names an agent, token routes to come included: the username compared exactly with UserByUsername, and no user, a person and, for an API key, an agent of another manager all answered 404 with the one message \"agent not found\"",
+        "Serve GET /user/agents with the paging of GET /users, limited to the caller's agents, newest first; the admin token is 403 forbidden there",
+        "Serve GET /user/agents/:username with the user object",
+        "Serve DELETE /user/agents/:username: in one transaction call the user removers with the agent's id, then delete the agent as deleteUser deletes a user, and answer 204; a remover's error rolls back and is 500",
+        "Document the three routes, the 404 rule and the credential rule in docs/api.md"
+      ],
+      "touches": [
+        "internal/identity/agents.go",
+        "internal/identity/agents_test.go",
+        "internal/identity/users.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Hold agents to the admin routes and to their manager",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the admin-route, promote, manager-delete tests to internal/identity/agents_test.go, the member test to internal/identity/handlers_orgs_test.go, the rows to internal/identity/authenticate_test.go and the sign-in test to internal/identity/login_test.go, and confirm they fail",
+        "Refuse POST /users/:id/promote for an agent with 409 conflict, before the role is compared, and leave demote, block, unblock, update, read and delete as they are for any user",
+        "Refuse PUT /orgs/:id/members/:user_id for an agent with 409 conflict, after the org and the user are found",
+        "In the authentication of a PAT whose user is an agent, read the manager too and answer 403 forbidden, as for a blocked user, while the manager is blocked; the agent's record and its tokens are not written, so the tokens pass again from the first request after the unblock",
+        "In the delete of a user, inside its transaction and after the last-admin guard: for every agent the user manages call the user removers with the agent's id and delete the agent with its tokens, then go on with the user's own removers and delete; a failure anywhere rolls all of it back",
+        "Confirm with the sign-in test that a provider username equal to an agent's takes the next free username and that no lookup by provider identity can return an agent, and change the lookup only if the test shows it can",
+        "Say in docs/api.md, where blocking and deleting a user are described, what they do to the user's agents, and that an agent is neither promoted nor made an org member"
+      ],
+      "touches": [
+        "internal/identity/handlers_users.go",
+        "internal/identity/handlers_orgs.go",
+        "internal/identity/authenticate.go",
+        "internal/identity/users.go",
+        "internal/identity/agents_test.go",
+        "internal/identity/handlers_orgs_test.go",
+        "internal/identity/authenticate_test.go",
+        "internal/identity/login_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Mint, list and revoke an agent's tokens",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Write the token tests in a new internal/identity/agent_tokens_test.go and confirm they fail",
+        "Keep the six scopes an agent's token may hold as one list beside the scope registry, with a function that reports the first scope of a request outside it",
+        "Serve POST /user/agents/:username/tokens as a create route that shows the member token once, behind the family's credential rule and agent lookup: decode the body with DecodeMintRequest, refuse a registered scope outside the six with 400 naming it, refuse an agent with 10 tokens that are neither revoked nor expired with 409 saying the limit, and mint through MintPAT for the agent's user, so that the name, the scopes, the paths and the lifetime are validated as for POST /user/tokens and the token is not bound to a workspace",
+        "Hold the scope rule in the minting itself as well, so that no other caller of MintPAT can give an agent's user a scope outside the six",
+        "Serve GET /user/agents/:username/tokens with the page of the agent's tokens that writeTokens writes for a user, and DELETE /user/agents/:username/tokens/:token_id with revokeToken for the agent's id, so that a token of another user is 404",
+        "Check with the table of REQ-4.7 that an agent's token is answered 403 insufficient_scope on every /user/tokens route; no production change is expected for it",
+        "Document the three routes, the six scopes and the limit in docs/api.md, where minting a token for an agent is described"
+      ],
+      "touches": [
+        "internal/identity/agents.go",
+        "internal/identity/agent_tokens_test.go",
+        "internal/identity/scope.go",
+        "internal/identity/token.go",
+        "internal/identity/token_routes.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Add the parley agent commands",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Write the command tables in a new internal/cli/agent_test.go, add agent to neverServedGroups and the tool-name assertion in internal/cli/mcp_test.go, and confirm they fail",
+        "Declare the group agent on the root command through declare (ADR 02), with the auth of a user: create <username> with --full-name, sent only when given; list; show <username>; delete <username>",
+        "Declare the group agent token under it: create <username> with --name and --permissions required, --paths and --expires as parley tokens create has them and no --workspace, building the body as createToken does and marked as showing a secret once; list <username>; revoke <username> <token_id>",
+        "Add agent to the groups parley mcp never serves",
+        "Add the two end-to-end tests of the paths to test/e2e/identity_test.go",
+        "Document the commands in docs/cli.md, in the command table and with the reviewer set-up as an example, and add agent where the document lists the groups parley mcp never serves"
+      ],
+      "touches": [
+        "internal/cli/agent.go",
+        "internal/cli/agent_test.go",
+        "internal/cli/root.go",
+        "internal/cli/mcp.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/identity_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

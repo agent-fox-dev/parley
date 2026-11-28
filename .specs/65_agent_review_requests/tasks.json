@@ -1,0 +1,143 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "65",
+  "spec_name": "agent_review_requests",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/change/... ./internal/access/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "64",
+      "reason": "reads the status of each required agent from a requirement's agents, and relies on its re-evaluations storing a landing when an agent is assigned, unassigned or deleted"
+    },
+    {
+      "spec": "63",
+      "reason": "asks only agents assigned to the change's target workspace, and lists for an agent the workspaces it is assigned to"
+    },
+    {
+      "spec": "62",
+      "reason": "names the agent user in the event and tells an agent from a person for the list"
+    },
+    {
+      "spec": "23",
+      "reason": "writes the request in the transaction in which a change's landing is stored"
+    },
+    {
+      "spec": "52",
+      "reason": "emits the new event type through the event component, which decides its visibility and applies the types filter"
+    },
+    {
+      "spec": "53",
+      "reason": "the event webhooks deliver the new type unchanged, which the first path proves"
+    },
+    {
+      "spec": "08",
+      "reason": "adds the list route to the binding guard's allowlist and confines it to the covered set"
+    },
+    {
+      "spec": "14",
+      "reason": "registers the removal of a workspace's request records on the workspace teardown"
+    },
+    {
+      "spec": "09",
+      "reason": "declares parley change review-requests through the command declaration"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the new command as the tool change_review_requests, which tests of its listing assert"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Write one review request per agent and version when a landing that waits is stored",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Write the tests of a new internal/policy/review_requests_test.go, the assignment rows in internal/hub/policy_test.go, and confirm they fail",
+        "Add a schema step of internal/policy, registered after its existing steps, for the requests written: workspace, change number, version and the agent's user id, one row for each, and remove a workspace's rows with the evidence the policy's teardown remover already removes (ADR 07)",
+        "Make every store of a landing reach one function of the policy component, in the transaction of the store: the landings the policy stores itself in a re-evaluation and when it judges the current version for a land, and the landings the change component stores from the landing evaluator for a new version, an opened draft and a retarget. Where the change component stores the landing itself, give it a landing observer registered on the instance while the hub is composed (ADR 08) and called with the transaction and the change after the landing is stored; its error fails the transaction",
+        "In that function do nothing unless the change is open, its landing pending and its target a repository workspace; otherwise collect, per username, the rules of the requirements whose agents entry is pending, resolve each username to the agent assigned to the target workspace as package 64's evidence source resolves it, skip a username that resolves to none and an agent that has a row for this change and version, and for each of the others insert the row and emit parley.change.review_requested",
+        "Emit through the policy's event writer with the workspace the change's target, the actor system with no actor id, the resource the change as every change event names it, no session, and the metadata number, ref, version, head_sha, agent, agent_id and rules, the version and head being those of the change's current version",
+        "Return the error of the insert and of the emit, so that the transaction that stores the landing fails with them",
+        "Document the event type, its metadata and when it is and is not written in docs/api.md, where the event types of a change are listed, and name the new writer of an event in docs/architecture.md where the landing's storage is described"
+      ],
+      "touches": [
+        "internal/policy/review_requests.go",
+        "internal/policy/review_requests_test.go",
+        "internal/policy/review_schema.go",
+        "internal/policy/reevaluate.go",
+        "internal/policy/helpers_test.go",
+        "internal/change/store.go",
+        "internal/change/setters.go",
+        "internal/hub/policy.go",
+        "internal/hub/policy_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/change/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Serve GET /user/review-requests",
+      "criteria": [
+        "REQ-3",
+        "REQ-2.1"
+      ],
+      "steps": [
+        "Add the list tests and the visibility table to internal/hub/policy_test.go and confirm they fail",
+        "Serve GET /user/review-requests from the policy component with the scope changes:read and the mark of a route that needs a user, so that the admin token is 403 forbidden",
+        "Answer a caller whose user is not an agent with an empty list, without reading a change",
+        "For an agent, read the workspaces it is assigned to and, through the change component, their open changes whose stored landing is pending; keep each change in which an entry of agents with the agent's username is pending, and answer workspace, number, ref, the current version's number and head, and the rules of those requirements in the landing's order",
+        "Order the entries by the instant the current version was recorded, ascending, then workspace, then number, and page them with the list envelope on that order",
+        "Add the route to the binding guard's allowlist in internal/access/allowlist.go and, for a caller with a binding, keep only the entries whose workspace is in the covered set",
+        "Check with the visibility table that the review request event is shown by GET /events and GET /events/log to the readers of the workspace and selected by types; no production change is expected for it",
+        "Document the route, its entry, its order and who gets what in docs/api.md, beside the routes of the caller's own account"
+      ],
+      "touches": [
+        "internal/policy/review_requests.go",
+        "internal/policy/handlers.go",
+        "internal/policy/ports.go",
+        "internal/access/allowlist.go",
+        "internal/hub/policy.go",
+        "internal/hub/policy_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/access/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Add parley change review-requests and prove the paths end to end",
+      "criteria": [
+        "REQ-4",
+        "REQ-2.2"
+      ],
+      "steps": [
+        "Add the rows to the tables of internal/cli/change_review_test.go and the tool assertions to internal/cli/mcp_test.go, and confirm they fail",
+        "Declare review-requests in the group change through declare (ADR 02), with the auth of a user, no argument, the method GET and the path /user/review-requests, so that it takes no workspace and prints the hub's list",
+        "Adjust the tests of internal/cli/mcp_test.go that list or count the tools: the command is the reading tool change_review_requests in the default and in a read-only selection",
+        "Write the two end-to-end tests of the paths in a new test/e2e/review_requests_test.go, the first on the hub and the receiver of the webhook tests with a webhook whose types select only the new type",
+        "Document the command in docs/cli.md, in the table of parley change and where the tools of parley mcp are listed, with the loop of a review agent as an example: read the requests, read the diff, approve or reject"
+      ],
+      "touches": [
+        "internal/cli/change_review.go",
+        "internal/cli/change.go",
+        "internal/cli/change_review_test.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/review_requests_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

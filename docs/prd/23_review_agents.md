@@ -343,9 +343,11 @@ today because the hub has no reviewer that is not a person.
     reviewer or widen one.
 13. **Limits:** 5 agents per manager, 10 live tokens per agent, 20
     assigned agents per workspace, 10 agents per requirement.
-14. **A split is expected.** The work is two scopes: agent users, their
-    tokens and assignments first; the policy members, counting, review
-    requests and their CLI second.
+14. **The work is split in four packages**, implemented in this order,
+    each with its own CLI commands: 62 `agent_users_and_tokens`, 63
+    `workspace_agent_assignment`, 64 `required_agents_in_policy` and 65
+    `agent_review_requests`. Two scopes were expected at first; counted
+    against the code they came to more than 40 criteria each.
 
 ## Dependencies
 
