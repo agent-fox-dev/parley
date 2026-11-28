@@ -1,16 +1,22 @@
 package image_test
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 // readyLimit bounds the wait for a started hub container to answer
@@ -124,13 +130,169 @@ func TestHubImage_RunsTheHubOnOneVolume(t *testing.T) {
 	})
 }
 
-// startHub starts a hub container from ref with no arguments and vol at
-// /var/lib/parley, port 8080 published on a free loopback port, waits until
-// it answers GET /readyz with 200, and returns its id and base URL. The
-// container is removed when t ends.
-func startHub(t *testing.T, engine, ref, vol string) (id, base string) {
+// hostName is the name a hub container reaches this machine by, where the
+// test serves an origin and an identity provider: a name the certificate of
+// an httptest server vouches for.
+const hostName = "origin.example.com"
+
+func TestHubImage_OutlinesAFileOfAWorkspaceClonedFromAnOrigin(t *testing.T) {
+	engine := engineFor(t)
+	ref := buildImage(t, engine, "containers/hub/Dockerfile", "parley-hub")
+	vol := volume(t, engine)
+
+	// The origin holds one Python file. The container reaches it on every
+	// address of this machine, under hostName.
+	origin := gitrepotest.NewOrigin(t)
+	head := gitrepotest.Commit(t, origin.Dir(), "add a.py", map[string]string{"a.py": "def greet(name):\n    return 'hello ' + name\n"})
+	gitrepotest.SetRef(t, origin.Dir(), "refs/heads/main", head)
+	origin.Publish()
+	files := serveToContainers(t, http.StripPrefix("/origin.git", http.FileServer(http.Dir(origin.Dir()))), true)
+
+	// The identity provider signs one user in, whatever the code.
+	idp := http.NewServeMux()
+	idp.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"token","token_type":"bearer"}`)
+	})
+	idp.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":1001,"login":"dev","name":"dev","email":"dev@example.test"}`)
+	})
+	provider := serveToContainers(t, idp, false)
+
+	// The configuration and the origin's certificate are on the volume
+	// before the hub starts.
+	config := fmt.Sprintf("[[oauth.providers]]\nname = \"github\"\nclient_id = \"image\"\nclient_secret = \"image\"\ntoken_url = %q\nuserinfo_url = %q\n",
+		provider.url+"/token", provider.url+"/user")
+	must(t, engine, "run", "--rm", "-v", vol+":/var/lib/parley", "-e", "CONFIG="+config, "-e", "CA="+files.ca,
+		"--entrypoint", "sh", ref, "-c",
+		`printf %s "$CONFIG" > /var/lib/parley/config/config.toml && printf %s "$CA" > /var/lib/parley/config/origin-ca.pem`)
+	id, base := startHub(t, engine, ref, vol,
+		"--add-host", hostName+":host-gateway", "-e", "GIT_SSL_CAINFO=/var/lib/parley/config/origin-ca.pem")
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs := run(t, engine, "logs", id)
+			t.Logf("the container's log:\n%s%s", logs.stdout, logs.stderr)
+		}
+	})
+
+	status, body := call(t, http.MethodPost, base+"/api/v1/auth/callback", "",
+		`{"provider":"github","code":"code","redirect_uri":"http://127.0.0.1/callback"}`)
+	var signedIn struct {
+		APIKey struct {
+			Key string `json:"key"`
+		} `json:"api_key"`
+	}
+	if err := json.Unmarshal(body, &signedIn); status != http.StatusOK || err != nil || signedIn.APIKey.Key == "" {
+		t.Fatalf("sign in = %d %s (%v), want 200 with an API key", status, body, err)
+	}
+	key := signedIn.APIKey.Key
+
+	gitURL := files.url + "/origin.git"
+	if status, body := call(t, http.MethodPost, base+"/api/v1/workspaces", key, fmt.Sprintf(`{"slug":"outlined","git_url":%q}`, gitURL)); status != http.StatusCreated {
+		t.Fatalf("create a workspace from %s = %d %s, want 201", gitURL, status, body)
+	}
+	deadline := time.Now().Add(readyLimit)
+	for {
+		_, body := call(t, http.MethodGet, base+"/api/v1/workspaces/outlined", key, "")
+		var ws struct {
+			Status string `json:"status"`
+		}
+		_ = json.Unmarshal(body, &ws)
+		if ws.Status == "ready" {
+			break
+		}
+		if ws.Status == "failed" || time.Now().After(deadline) {
+			t.Fatalf("the workspace is not ready within %s: %s", readyLimit, body)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+
+	status, body = call(t, http.MethodGet, base+"/api/v1/workspaces/outlined/scm/outline?path=a.py", key, "")
+	var outline struct {
+		Language     string `json:"language"`
+		Supported    bool   `json:"supported"`
+		Declarations []struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"declarations"`
+	}
+	if err := json.Unmarshal(body, &outline); status != http.StatusOK || err != nil {
+		t.Fatalf("GET …/scm/outline?path=a.py = %d %s (%v), want 200", status, body, err)
+	}
+	if !outline.Supported || outline.Language != "Python" || len(outline.Declarations) != 1 ||
+		outline.Declarations[0].Kind != "func" || outline.Declarations[0].Name != "greet" {
+		t.Errorf("the outline of a.py = %s; want supported, Python and the one function greet", body)
+	}
+}
+
+// served is a server of the test that a container reaches under hostName.
+type served struct {
+	// url is the server's URL for a container; ca is its certificate, PEM
+	// encoded, when it serves TLS.
+	url, ca string
+}
+
+// serveToContainers serves handler on every address of this machine, since
+// a container does not reach its loopback address, until t ends: over TLS
+// with a certificate for hostName when secure, in clear otherwise.
+func serveToContainers(t *testing.T, handler http.Handler, secure bool) served {
 	t.Helper()
-	id = must(t, engine, "run", "-d", "-p", "127.0.0.1::8080", "-v", vol+":/var/lib/parley", ref)
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	s := served{url: "http://" + net.JoinHostPort(hostName, port)}
+	if secure {
+		srv.StartTLS()
+		s.url = "https://" + net.JoinHostPort(hostName, port)
+		s.ca = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	} else {
+		srv.Start()
+	}
+	t.Cleanup(srv.Close)
+	return s
+}
+
+// call sends method url with credential as the bearer credential ("" for
+// none) and the JSON body ("" for none), and returns the answer's status
+// and body.
+func call(t *testing.T, method, url, credential, body string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if credential != "" {
+		req.Header.Set("Authorization", "Bearer "+credential)
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	return resp.StatusCode, answer
+}
+
+// startHub starts a hub container from ref with no arguments and vol at
+// /var/lib/parley, port 8080 published on a free loopback port and the
+// engine's options added, waits until it answers GET /readyz with 200, and
+// returns its id and base URL. The container is removed when t ends.
+func startHub(t *testing.T, engine, ref, vol string, options ...string) (id, base string) {
+	t.Helper()
+	args := append([]string{"run", "-d", "-p", "127.0.0.1::8080", "-v", vol + ":/var/lib/parley"}, options...)
+	id = must(t, engine, append(args, ref)...)
 	t.Cleanup(func() { run(t, engine, "rm", "-f", id) })
 
 	// The engine prints one line per published address.
