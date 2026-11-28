@@ -3,7 +3,7 @@
   "spec_id": "62",
   "spec_name": "agent_users_and_tokens",
   "schema_version": 3,
-  "updated_at": "2026-11-28T22:26:40Z",
+  "updated_at": "2026-11-28T22:32:51Z",
   "tasks": [
     {
       "id": 1,
@@ -628,7 +628,35 @@
     },
     {
       "id": 6,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the smoke test was written with task 5, where it was seen failing with: unknown command \"agent\" for \"parley\"; every component of the path has landed since",
+          "tests": [
+            {
+              "test": "./test/e2e:TestIdentity_ADeveloperGivesAReviewerAnIdentityAndEndsIt",
+              "passed": {
+                "at": "2026-11-28T22:32:49Z",
+                "tree": "06a1bb33c36a22365cd07efe08388adcb249befa"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the smoke test was written with task 5, where it was seen failing with: unknown command \"agent\" for \"parley\"; every component of the path has landed since",
+          "tests": [
+            {
+              "test": "./test/e2e:TestIdentity_AnAgentIsBlockedAndDeletedWithItsManager",
+              "passed": {
+                "at": "2026-11-28T22:32:49Z",
+                "tree": "06a1bb33c36a22365cd07efe08388adcb249befa"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
