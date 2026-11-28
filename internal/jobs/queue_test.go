@@ -628,12 +628,15 @@ func TestCancelPending_CancelsTheWaitingJobsOfATypeAndWorkspaceAndInterruptEndsT
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Taken before the interrupt: the queue forgets an attempt once it has
+	// ended, and an interrupted one may end at once.
+	done := q.doneOf(running.ID)
 	q.Interrupt("probe", "w")
 	if got := q.status(t, follow.ID); cancelled != 1 || got != StatusCancelled {
 		t.Errorf("CancelPending cancelled %d jobs and the waiting one is %q, want 1 and cancelled", cancelled, got)
 	}
 	// The running attempt saw its context end and returned its error.
-	waitClosed(t, q.doneOf(running.ID), "the interrupted attempt")
+	waitClosed(t, done, "the interrupted attempt")
 	if got := q.get(t, running.ID); got.Status != StatusFailed || got.Error == nil || !strings.Contains(*got.Error, "context canceled") {
 		t.Errorf("the interrupted job = %+v, want failed with the end of its context", got)
 	}
