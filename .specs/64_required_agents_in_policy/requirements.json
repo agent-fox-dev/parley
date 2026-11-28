@@ -1,0 +1,467 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "64",
+  "spec_name": "required_agents_in_policy",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "The members require.agents and require.fresh_agents",
+      "rationale": "A rule must be able to say \"one person and the security agent\", which one pooled count of approvers cannot.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "PUT /workspaces/:slug/policy is sent with a document in which a rule's require, or default, has agents, a list of at most 10 distinct usernames of agents assigned to the workspace, and optionally the boolean fresh_agents",
+          "action": "store the document's normal form as the next revision, with agents in the order given and fresh_agents as given, and re-evaluate the workspace's draft and open changes as every replacement does",
+          "contract": "HTTP 200 with the policy object of the new revision, whose document shows require.agents and require.fresh_agents as sent on that requirement",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the world of internal/policy/helpers_test.go (newWorld) with the agents rev and sec assigned to the workspace api"
+            ],
+            "pseudocode": "in internal/policy/handlers_test.go, beside TestPutPolicy_StoresTheNormalFormAsTheNextRevision: put a document whose rule deploy has require {agents: [\"sec\", \"rev\"], fresh_agents: true} and whose default has agents [\"rev\"]; status == 200; the answered and the stored document have deploy.require.agents == [\"sec\", \"rev\"] in that order, fresh_agents == true, default.agents == [\"rev\"]; GET …/policy answers the same; ten assigned agents in one requirement are accepted"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "ubiquitous",
+          "action": "for any policy document the hub answers or stores, show on every requirement, of each rule and of default, the member agents as a list and the member fresh_agents as a boolean: [] and false where the author gave none",
+          "contract": "the document of PUT …/policy, GET …/policy and GET …/policy?revision=N has require.agents and require.fresh_agents on every rule and default.agents and default.fresh_agents; validating the JSON of a normal form returns an equal document",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/document_test.go, rows in TestValidate_AcceptsADocumentAndReturnsItsNormalForm: a requirement without the two members normalises to agents [] and fresh_agents false; one with agents [] and fresh_agents false is unchanged; one with agents [\"rev\"] keeps it; Validate(json(normal form)) == the normal form for each; the expected normal forms of the existing rows gain the two members"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "event_driven",
+          "condition": "a policy document stored before this package, whose stored text has no agents and no fresh_agents, is read through GET …/policy, with or without revision, or is applied in an evaluation",
+          "action": "answer it with agents [] and fresh_agents false on every requirement at its unchanged revision, and evaluate with it as a document that names no agent",
+          "contract": "HTTP 200 with the stored revision number, updated_at and updated_by unchanged, the document carrying the two members with their defaults; no new revision is stored by reading",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/store_test.go: insert a revision row whose document text is the normal form of before this package (no agents, no fresh_agents), as the store wrote it; GET …/policy and GET …/policy?revision=1 answer revision 1 with agents [] and fresh_agents false on every requirement; count(policy_revisions) is unchanged; a change evaluated under it has agents [] in each requirement"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "ubiquitous",
+          "action": "for any workspace that never set a policy, and for any task fork, answer the document of revision 0 with agents [] and fresh_agents false on default",
+          "contract": "GET …/policy of such a workspace is HTTP 200 with revision 0, rules [] and default {approvals: 0, approvers: [\"owner\"], checks: [], fresh_checks: false, block: false, agents: [], fresh_agents: false}",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/handlers_test.go, in the rows of TestGetPolicy for a workspace that never set a policy and for a task fork: default.agents == [] and default.fresh_agents == false"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "event_driven",
+          "condition": "an agent a stored document names is unassigned from the workspace or deleted",
+          "action": "leave the stored document and its revision as they are, the agent's username still in the text",
+          "contract": "GET …/policy answers the same revision and the same document as before, the username still in require.agents; no parley.policy.update event is written",
+          "check": {
+            "same_as": "REQ-5.1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Refusing a document that names agents wrongly",
+      "rationale": "A policy must not wait for a reviewer that cannot read the change, nor let an agent be named as a person.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "unwanted",
+          "condition": "the agents member of a requirement in the document of PUT …/policy, or in the candidate document of POST …/policy/evaluate, is not a list or holds more than 10 entries",
+          "action": "refuse the document, naming the rule, its index and the field, and store nothing",
+          "contract": "HTTP 400 with error_type invalid_policy and details {rule: the rule's name or \"default\", index: the rule's index or null, field: \"require.agents\"}; no revision is stored and no change is re-evaluated",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "a Users stub in which rev and sec are agents assigned to the workspace, loose is an agent that is not assigned, and dana is a person"
+            ],
+            "pseudocode": "in internal/policy/document_test.go, rows in the table of TestValidate_RefusesADocumentThatBreaksTheFormat, each asserting InvalidPolicyError{Rule, Index, Field}: agents \"rev\" (a string), agents {} and agents null -> require.agents; 11 distinct assigned agents -> require.agents; and the rows of REQ-2.2 to REQ-2.5; each row once in a rule (rule name and index set) and once in default (rule \"default\", index nil). In internal/policy/handlers_test.go, TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch and TestEvaluatePolicy gain one row each that such a document is 400 invalid_policy with the details and that nothing is stored"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "an entry of a requirement's agents is not a string, or repeats an earlier entry of the same list",
+          "action": "refuse the document, naming the rule, its index and the entry, and store nothing",
+          "contract": "HTTP 400 with error_type invalid_policy and details.field \"require.agents[i]\", i being the entry's zero-based index, for a duplicate the index of the later one",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "an entry of a requirement's agents names, at the moment the document is written, no agent assigned to the workspace: a username nobody has, a person, an agent that is not assigned, an agent assigned only to another workspace, or the username in another letter case",
+          "action": "refuse the document, naming the rule, its index and the entry, and store nothing",
+          "contract": "HTTP 400 with error_type invalid_policy and details.field \"require.agents[i]\"; the same field and error type for the five cases",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "unwanted",
+          "condition": "the fresh_agents member of a requirement is not a boolean",
+          "action": "refuse the document, naming the rule, its index and the field, and store nothing",
+          "contract": "HTTP 400 with error_type invalid_policy and details.field \"require.fresh_agents\"",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "an entry user:<username> of a requirement's approvers names a user that is an agent",
+          "action": "refuse the document, naming the rule, its index and the entry, and store nothing",
+          "contract": "HTTP 400 with error_type invalid_policy and details.field \"require.approvers[i]\"",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "unwanted",
+          "condition": "the lookup of an agent or of an assignment fails while a document is validated",
+          "action": "fail the request as the hub's failure, never refuse the document for an agent the store could not read",
+          "contract": "HTTP 500 with error_type internal; nothing is stored",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/document_test.go, beside TestValidate_RefusesAnApproverWhoIsNoUser: with a Users stub whose agent lookup returns an error, Validate of a document with agents [\"rev\"] returns that error and no *InvalidPolicyError"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "The status of each required agent",
+      "rationale": "A requirement that names a reviewer is met by that reviewer's approval of the version that would land, and by nothing else.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "ubiquitous",
+          "action": "for any requirement of a landing the hub computes, carry the member agents: one {username, status} per entry of the rule's require.agents, in the rule's order, and [] for a rule that names none, with status approved or rejected after the verdict the agent has on the version evaluated and pending when it has none there",
+          "contract": "requirements[].agents == [{\"username\": string, \"status\": \"approved\" | \"rejected\" | \"pending\"}] in the landing of the change object, of the re-evaluation and of the land gate; a replaced verdict gives the new status and a withdrawn one pending, from the transaction of that write on",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the world of internal/policy/helpers_test.go with the agents sec and rev assigned to api, each with a token holding changes:read and changes:approve; a policy whose rule deploy has agents [\"sec\", \"rev\"]; an open change touching deploy/ and docs/"
+            ],
+            "pseudocode": "in a new internal/policy/agents_test.go: the change's landing has, on the requirement deploy, agents [{sec, pending}, {rev, pending}] and on the requirement of the default agents []; w.postVerdict(number, sec's token, approve) -> [{sec, approved}, {rev, pending}]; rev rejects -> rev rejected; rev posts approve (replacing) -> rev approved; rev withdraws -> rev pending; a verdict sec gave on version 1 does not show on a version 2 that is not patch-equivalent"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "optional",
+          "condition": "the rule's require.fresh_agents is false",
+          "action": "take an agent's status also from a verdict carried to the version evaluated from a version it is patch-equivalent to",
+          "contract": "after a patch-equivalent version is recorded, the entry of an agent that approved or rejected the earlier version shows that status on the new version",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/agents_test.go, with w.rebased as TestCarry_ANewVersionTakesTheVerdictsOfTheVersionItIsPatchEquivalentTo of carry_test.go uses it, a table over fresh_agents {false, true}: sec approves version 1; a patch-equivalent version 2 is recorded; with false the landing of version 2 has {sec, approved} and is ready; with true it has {sec, pending} and is pending, and after sec approves version 2 itself it is approved"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "optional",
+          "condition": "the rule's require.fresh_agents is true",
+          "action": "take an agent's status only from a verdict given on the version evaluated, so that a carried verdict leaves the entry pending",
+          "contract": "after a patch-equivalent version is recorded, the entry of an agent that approved the earlier version is pending until the agent gives a verdict on the new version",
+          "check": {
+            "same_as": "REQ-3.2"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "state_driven",
+          "condition": "a username in a rule's require.agents names, at the time of an evaluation, no agent assigned to the change's target workspace, because the agent was unassigned or deleted or the username now belongs to another user",
+          "action": "show the entry as pending whatever verdicts were given under that username, and count for it only the verdicts of the user that is the assigned agent of that username at the evaluation",
+          "contract": "the entry is {username, \"pending\"} and the requirement is not satisfied; an agent created later under the same username and assigned starts as pending and does not take the status of the deleted agent's verdicts",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/agents_test.go: sec approves and the landing is ready; a table over {the assignment is removed; the agent is deleted} followed by a re-evaluation: the entry is {sec, pending} and the landing pending; then a new agent named sec is created and assigned and the change re-evaluated: still {sec, pending}; after the new sec approves: approved. For a change from a task fork into api, the assignment that matters is the one to api"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "ubiquitous",
+          "action": "for any requirement, report it satisfied only when the conditions of approvals, checks and block hold as before and every entry of agents is approved, and report a landing whose requirements are unsatisfied only for their agents, a rejected entry included, as pending and never as blocked",
+          "contract": "requirements[].satisfied is false while any entry of agents is pending or rejected; landing.status is \"pending\" with reason null when no block and no structural cause applies, and \"ready\" once every requirement is satisfied; a draft and a structural cause still block and still list the agents",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/evaluate_test.go, rows in the tables of TestEvaluate_SatisfiesARequirementOnItsEvidence and TestEvaluate_DerivesTheStatusFromTheRequirements, with the evidence stub of helpers_test.go answering agent statuses: {approvals met, checks passed, agents [approved, approved]} -> satisfied, ready; {…, [approved, pending]} -> unsatisfied, pending; {…, [rejected]} -> unsatisfied, pending; {agents [approved], approvals unmet} -> unsatisfied; {block, agents [approved]} -> blocked; a draft with agents pending -> blocked, reason draft, the agents listed"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "event_driven",
+          "condition": "POST …/policy/evaluate is asked what paths would need, under the stored policy or under a candidate document that names agents",
+          "action": "show every named agent of each requirement as pending, since no evidence applies",
+          "contract": "HTTP 200 with requirements[].agents == [{username, \"pending\"}] per named agent, in the rule's order, and [] for a rule that names none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/handlers_test.go, a row in TestEvaluatePolicy, and in internal/policy/evaluate_test.go a row in TestPreview_EvaluatesWithoutEvidenceOrCause: paths under deploy/ with a document whose rule deploy has agents [\"sec\", \"rev\"] -> the requirement deploy has agents [{sec, pending}, {rev, pending}], satisfied false, status pending; this holds also when sec has approved an open change"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Agents and people count apart",
+      "rationale": "Were an agent's verdict to count as a member's, assigning a reviewer would quietly satisfy rules written for people.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "ubiquitous",
+          "action": "for any verdict whose user is an agent, count it toward no approver form: never in approvals.counted of any requirement, whether the form is owner, member, or a user: entry stored before its username became an agent's",
+          "contract": "approvals.counted of every requirement is unchanged by an agent's approve verdict",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the world of internal/policy/helpers_test.go; a policy whose rule a requires 1 approval of member, rule b 1 of user:old, rule c names agents [\"sec\"]; the person old is then deleted and an agent named old created and assigned; the agents sec and old have tokens"
+            ],
+            "pseudocode": "in internal/policy/agents_test.go, on a change touching the paths of a, b and c: sec and old approve; w.counted for a and for b == 0; the requirement c has {sec, approved}; a member's approval then makes a counted 1. In internal/policy/counting_test.go a row in TestCounts_MatchesTheOwnerTheOrganizationsMembersAndExactUsernames: a verdict marked as an agent's matches no form. And the rows of REQ-4.2 and REQ-4.3"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "ubiquitous",
+          "action": "for any reject verdict whose user is an agent, keep unsatisfied only the requirements whose agents name that agent, through its entry, and no other requirement",
+          "contract": "a requirement that does not name the agent is satisfied or not exactly as without the agent's reject verdict",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "ubiquitous",
+          "action": "for any verdict whose user is a person, leave every entry of agents as it is, whoever the person is and whatever credential gave it",
+          "contract": "after the workspace's owner approves with an API key, approvals.counted rises where owner is an approver, every entry of agents keeps its status, and a landing that waits for an agent stays pending",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "ubiquitous",
+          "action": "for any verdict of an agent, show as counts_for the rules of the requirements whose agents entry for that agent takes its status from this verdict, in the landing's order: none for a verdict on another version than the current one, none for a carried copy under fresh_agents, none when the agent is not assigned or no rule names it",
+          "contract": "counts_for of the answer of POST …/approvals, of each item of GET …/approvals and of the metadata of parley.change.approve and parley.change.reject lists those rule names; counts_for of a person's verdict is as before",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/facts_test.go, beside TestFacts_CountsForNamesTheRequirementsAVerdictCountsToward: with rules deploy (agents [sec]) and infra (agents [sec, rev]) both selected: sec's approve answers counts_for [\"deploy\", \"infra\"], and the event's metadata and the list item say the same; rev's reject -> [\"infra\"]; an agent no rule names -> []; under fresh_agents the carried copy on version 2 -> [] and a verdict given on version 2 -> the rules; dana's approve keeps the counts_for it had before"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "event_driven",
+          "condition": "a caller who may override lands, with an override, a change whose landing is pending because an entry of agents is pending or rejected",
+          "action": "let the land pass the policy gate as it passes unmet approvals and checks, record the override on the attempt as today, and never pass a change that is blocked",
+          "contract": "the land attempt succeeds with its override member set; the same land without an override ends as an attempt blocked by the policy, as today; a change blocked by a block requirement that also names agents is not landed by an override",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go (new), with hubtest.Start, a workspace with land.allow_override on and a policy whose rule deploy names the assigned agent sec: a change touching deploy/ is pending; POST …/land by the owner without override ends in an attempt blocked by the policy and the change stays open; with override {reason} the attempt succeeds, its override is recorded and the change is landed. With sec's reject verdict in place the override lands too. With a rule that has block true and agents [sec]: the land with the override ends blocked, as for every blocked change"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Evaluating again when an agent comes or goes",
+      "rationale": "A landing must never stay ready on the approval of a reviewer the owner has shut out.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "an assignment is removed through DELETE /workspaces/:slug/agents/:username",
+          "action": "evaluate again, in the transaction of the removal and in ascending number order, every draft and open change of the workspace, changes from its task forks included, leave landed and abandoned changes as they are, and leave the policy document unchanged",
+          "contract": "HTTP 204; each such change's stored landing shows the agent as pending where its rule names it, and a landing that was ready on that agent's approval is pending; GET …/policy answers the same revision and document as before",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub started with hubtest.Start: the workspace demo with a task fork, the agent sec assigned, a policy whose rule deploy names sec; an open change from the fork, an open change in demo and a draft, all touching deploy/ and approved by sec; one landed change"
+            ],
+            "pseudocode": "in internal/hub/policy_test.go: before, the two open changes are ready with {sec, approved}; DELETE /api/v1/workspaces/demo/agents/sec by the owner == 204; all three draft and open changes now have {sec, pending} and the open ones are pending; the landed change's landing is as it closed; GET …/demo/policy answers the revision and the document of before, sec still in require.agents; no parley.policy.update was written"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "an agent is deleted, by its manager, by an admin or with its manager",
+          "action": "evaluate again, in the transaction of the delete, every draft and open change of each workspace the agent was assigned to",
+          "contract": "after the delete each such change's landing shows the agent's entry as pending; the changes of a workspace the agent was not assigned to are not written",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go, a table over the delete {DELETE /user/agents/sec by its manager, DELETE /users/sec by the admin token, DELETE /users/<the manager> by the admin token}: sec is assigned to demo and beta and named by both policies; an open change in each is ready on sec's approval; after the delete both are pending with {sec, pending}; a change of a third workspace keeps its updated_at"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "event_driven",
+          "condition": "an agent is assigned to a workspace by a PUT /workspaces/:slug/agents/:username that stores the assignment",
+          "action": "evaluate again, in the transaction of the assignment, every draft and open change of the workspace, and announce each change the new landing makes landable, once",
+          "contract": "HTTP 201; a change whose rule names the agent shows the status of the agent's verdict on its current version instead of pending; a change that becomes ready gets one parley.change.ready; a PUT answered 200 evaluates nothing",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/hub/policy_test.go: sec approves a change, is unassigned (the change is pending), and is assigned again: PUT == 201, the change is ready with {sec, approved} and one more parley.change.ready is in the log for it; a second PUT == 200 leaves the change's updated_at as it is"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "unwanted",
+          "condition": "a change cannot be evaluated again while an assignment is stored or removed or an agent is deleted",
+          "action": "fail the whole transaction, so that the assignment is as before and the agent is not deleted",
+          "contract": "HTTP 500 with error_type internal; the assignments, the agent and every stored landing are as before the request",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub composed, through hubtest.Config.Compose, with a landing evaluation that fails for one change, as TestPutPolicy_FailsAsAWholeWhenAChangeCannotBeReevaluated of internal/policy/reevaluate_test.go makes one fail"
+            ],
+            "pseudocode": "in internal/hub/policy_test.go, a table over {DELETE …/demo/agents/sec, PUT …/demo/agents/rev, DELETE /user/agents/sec}: status == 500, error_type internal; the assignment rows, the user sec and the landings of all changes are unchanged"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A change waits for a required agent and becomes ready on its approval",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "runs parley policy set demo with a document whose rule deploy has paths deploy/** and require.agents [\"sec-review\"]"
+        },
+        {
+          "actor": "parleyd",
+          "action": "checks that sec-review is an agent assigned to demo, stores the revision and shows the rule with the agent in GET …/policy"
+        },
+        {
+          "actor": "agent",
+          "action": "a contributor's agent opens a change on demo that touches deploy/"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing pending with agents [{sec-review, pending}] on the requirement deploy"
+        },
+        {
+          "actor": "review agent",
+          "action": "reads the change's diff with the agent's token and runs parley change approve"
+        },
+        {
+          "actor": "parleyd",
+          "action": "records the verdict with counts_for [\"deploy\"], evaluates the change again, stores the landing ready and writes parley.change.ready"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service, the access rule, the change component and the policy component with a real store and a real repository",
+          "the event log"
+        ],
+        "setup": [
+          "the hub of startLifecycleHub in test/e2e/approvals_checks_test.go, with the workspace demo and its task fork demo--t1",
+          "the owner's agent sec-review, assigned to demo, with a token holding changes:read, changes:approve, git:read and workspaces:read"
+        ],
+        "end_state": [
+          "parley policy get demo printed the rule deploy with agents [\"sec-review\"] and fresh_agents false",
+          "the opened change's landing was pending with the one agent pending",
+          "after parley change approve with the agent's token the change's landing is ready, its requirement deploy shows {sec-review, approved}, and the verdict lists counts_for [\"deploy\"]",
+          "the event log holds one parley.change.ready for the change"
+        ],
+        "pseudocode": "a new test in test/e2e/approvals_checks_test.go, TestApprovalsChecks_ARequiredAgentsApprovalMakesAChangeReady: set the policy with parley policy set; open a change touching deploy/x as the existing tests open one; landing(change).status == \"pending\" and requirements[deploy].agents == [{sec-review, pending}]; run parley change approve demo <n> with the agent's token; landing.status == \"ready\"; agents == [{sec-review, approved}]; one parley.change.ready event names the change"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A person cannot stand in for the agent, and a rebase keeps or drops its verdict",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "the owner approves a change that waits for sec-review, with an API key"
+        },
+        {
+          "actor": "parleyd",
+          "action": "counts the approval in approvals.counted and leaves the agents entry and the landing pending"
+        },
+        {
+          "actor": "review agent",
+          "action": "approves version 1 with the agent's token"
+        },
+        {
+          "actor": "parleyd",
+          "action": "restacks the change to a patch-equivalent version 2 and carries the verdicts to it"
+        },
+        {
+          "actor": "parleyd",
+          "action": "with fresh_agents unset shows the agent approved on version 2; with fresh_agents true shows it pending until the agent approves version 2"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "HTTP router and pipeline",
+          "the change component with a real repository and the stack linker",
+          "the policy component with the verdict carrier and a real store"
+        ],
+        "setup": [
+          "the hub and the rebase of TestApprovalsChecks_EvidenceSurvivesAPureRebaseAndNotAContentChange in test/e2e/approvals_checks_test.go, with the agent sec-review assigned to demo and a policy whose default has approvals 1 of owner and agents [\"sec-review\"]"
+        ],
+        "end_state": [
+          "after the owner's approval alone: approvals.counted == 1, the agent pending, the landing pending",
+          "after the agent's approval and a pure rebase to version 2, with fresh_agents unset: the landing of version 2 is ready with the agent approved",
+          "after the policy is replaced by the same document with fresh_agents true: the landing of version 2 is pending with the agent pending, and ready again once the agent approves version 2"
+        ],
+        "pseudocode": "a new test in test/e2e/approvals_checks_test.go, TestApprovalsChecks_APersonCannotStandInForARequiredAgentAndARebaseFollowsFreshAgents, built as the rebase test beside it: owner approves -> counted 1, pending; agent approves -> ready; rebase to a patch-equivalent version 2 -> ready, agent approved; PUT the policy with fresh_agents true -> pending, agent pending; agent approves version 2 -> ready"
+      }
+    },
+    {
+      "id": "PATH-3",
+      "title": "The owner removes the reviewer and lands with an override",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "the owner runs parley workspace agent remove demo sec-review while a change is ready on the agent's approval"
+        },
+        {
+          "actor": "parleyd",
+          "action": "removes the assignment and, in the same transaction, evaluates the workspace's draft and open changes again; the change is pending with the agent pending and the policy document is unchanged"
+        },
+        {
+          "actor": "developer",
+          "action": "the owner lands the change with an override and a reason"
+        },
+        {
+          "actor": "parleyd",
+          "action": "passes the pending landing for the override, lands the change and records the override on the attempt"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the access rule, the policy component, the land component and the change component with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of PATH-1 after its end state, with land.allow_override on in demo"
+        ],
+        "end_state": [
+          "after the removal the change's landing is pending with {sec-review, pending} and parley policy get demo prints the document with sec-review still named, at the same revision",
+          "a land without an override ends blocked by the policy and the change stays open",
+          "a land with an override lands the change, and the attempt shows the override with its reason"
+        ],
+        "pseudocode": "continuing in test/e2e/approvals_checks_test.go, TestApprovalsChecks_AnOverrideLandsPastARemovedReviewer: must(owner, workspace agent remove demo sec-review); landing.status == \"pending\"; policy revision unchanged; land without override ends blocked; land with the override flag of parley change land succeeds; the attempt's override.reason is the one given; the change's state is landed"
+      }
+    }
+  ]
+}
