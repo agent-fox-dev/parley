@@ -181,10 +181,14 @@ func stringMember(body map[string]json.RawMessage, name string) (string, bool, e
 // user the selector names the role, with updated_at the time of the change,
 // and answers 200 with the User object. A user who has the role already is
 // answered as stored, and nothing is written. A demotion of the only active
-// admin is 409 conflict.
+// admin is 409 conflict, and so is the promotion of an agent, which must
+// never outrank the person who answers for it.
 func (s *Service) setRole(role string) server.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		return s.changeUser(w, r, func(ctx context.Context, tx *sql.Tx, u User) (User, error) {
+			if role == RoleAdmin && u.Kind == KindAgent {
+				return User{}, conflictError{"an agent cannot have the role admin"}
+			}
 			if u.Role == role {
 				return u, nil
 			}
@@ -241,9 +245,12 @@ func (s *Service) changeUser(w http.ResponseWriter, r *http.Request,
 // the user the selector names, applies the last-admin guard, calls the user
 // removers with the user's id, then deletes the user with the user's API
 // keys, PATs and memberships and clears owner_id on the orgs the user
-// owned, and answers 204. The orgs are kept, so no org remover is called.
-// No user is 404 not_found and the only active admin 409 conflict, both
-// before any remover; a remover's error rolls the whole delete back and is
+// owned, and answers 204. The agents the user manages are deleted first,
+// each after the user removers were called with its id (see
+// deleteAgentsOf), so that no agent outlives its manager. The orgs are
+// kept, so no org remover is called. No user is 404 not_found and the only
+// active admin 409 conflict, both before any remover; a remover's error,
+// for an agent's id as for the user's, rolls the whole delete back and is
 // answered 500 internal.
 func (s *Service) deleteUser(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -253,6 +260,9 @@ func (s *Service) deleteUser(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if err := guardLastAdmin(ctx, tx, u); err != nil {
+			return err
+		}
+		if err := s.deleteAgentsOf(ctx, tx, u.ID); err != nil {
 			return err
 		}
 		if err := s.removeUserData(ctx, tx, u.ID); err != nil {

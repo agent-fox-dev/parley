@@ -311,13 +311,17 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) error {
 // addMember answers PUT /orgs/:id/members/:user_id: it makes the user the
 // user selector names a member of the org the org selector names, from the
 // time of the request, and answers 204. An existing membership is left as
-// it is, and blocked users and blocked orgs are accepted.
+// it is, and blocked users and blocked orgs are accepted. An agent is 409
+// conflict: it reads what it is assigned to, not what an org's members read.
 func (s *Service) addMember(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	err := s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		o, u, err := orgAndUser(r, tx)
 		if err != nil {
 			return err
+		}
+		if u.Kind == KindAgent {
+			return server.Conflict("an agent cannot be a member of an org")
 		}
 		return addMembership(ctx, tx, o.ID, u.ID, s.deps.Now())
 	})

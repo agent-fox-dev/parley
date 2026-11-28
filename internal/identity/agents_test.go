@@ -496,3 +496,154 @@ func TestAgentRoutes_TheAdminTokenReadsAndDeletesAnyAgent(t *testing.T) {
 		t.Errorf("DELETE /user/agents/rev = %d %s, want 204 and the agent gone", r.status, r.body)
 	}
 }
+
+func TestAdminUserRoutes_TreatAnAgentAsAnyUser(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	_, kept := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+	cut, cutRec := h.seedPAT(identity.PATSpec{UserID: rev.ID, Name: "cut", Permissions: []string{"changes:approve"}})
+	var removed []string
+	h.svc.RegisterUserRemover(func(_ context.Context, _ *sql.Tx, id string) error {
+		removed = append(removed, id)
+		return nil
+	})
+	admin := func(method, path string, body any) response {
+		t.Helper()
+		return wantStatus(t, method+" "+path, h.call(method, "/api/v1"+path, h.admin, body), http.StatusOK)
+	}
+
+	listed := itemValues(t, admin(http.MethodGet, "/users", nil), "username")
+	slices.Sort(listed)
+	if want := []string{"alice", "rev", "root"}; !slices.Equal(listed, want) {
+		t.Errorf("GET /users = %v, want %v", listed, want)
+	}
+	for _, selector := range []string{"rev", rev.ID} {
+		if r := admin(http.MethodGet, "/users/"+selector, nil); !reflect.DeepEqual(any(r.json), asJSON(t, rev)) {
+			t.Errorf("GET /users/%s = %v, want the agent %v", selector, r.json, rev)
+		}
+	}
+	admin(http.MethodPatch, "/users/rev", map[string]any{"full_name": "R"})
+	if got := h.storedUser(rev.ID).FullName; got != "R" {
+		t.Errorf("full name after PATCH = %q, want R", got)
+	}
+	for _, c := range []struct{ route, status string }{{"block", identity.StatusBlocked}, {"unblock", identity.StatusActive}} {
+		r := admin(http.MethodPost, "/users/rev/"+c.route, nil)
+		if got := h.storedUser(rev.ID).Status; got != c.status || r.json["status"] != c.status {
+			t.Errorf("status after %s = %q, answered %v, want %s", c.route, got, r.json["status"], c.status)
+		}
+	}
+	// An agent has the role user already, so a demotion writes nothing.
+	r := wantStatus(t, "demote", h.callUnchanged(t, http.MethodPost, "/api/v1/users/rev/demote", h.admin, nil), http.StatusOK)
+	if stored := asJSON(t, h.storedUser(rev.ID)); !reflect.DeepEqual(any(r.json), stored) {
+		t.Errorf("demote = %v, want the stored agent %v", r.json, stored)
+	}
+
+	tokens := itemValues(t, admin(http.MethodGet, "/users/rev/tokens", nil), "token_id")
+	slices.Sort(tokens)
+	if want := slices.Sorted(slices.Values([]string{kept.TokenID, cutRec.TokenID})); !slices.Equal(tokens, want) {
+		t.Errorf("GET /users/rev/tokens = %v, want %v", tokens, want)
+	}
+	r = admin(http.MethodDelete, "/users/rev/tokens/"+cutRec.TokenID, nil)
+	if r.json["revoked_at"] == nil || h.whoamiStatus(cut) != http.StatusUnauthorized {
+		t.Errorf("revoked token = %s, answering %d; want a revoked_at and 401", r.body, h.whoamiStatus(cut))
+	}
+
+	if len(removed) != 0 {
+		t.Fatalf("remover calls before the delete = %v, want none", removed)
+	}
+	r = h.call(http.MethodDelete, "/api/v1/users/rev", h.admin, nil)
+	if r.status != http.StatusNoContent || len(r.body) != 0 {
+		t.Errorf("DELETE /users/rev = %d %s, want 204 without a body", r.status, r.body)
+	}
+	if n := h.count(`SELECT count(*) FROM users WHERE id = ?`, rev.ID) + h.tokenCount(rev.ID); n != 0 {
+		t.Errorf("%d rows of the agent and its tokens are left, want none", n)
+	}
+	if !slices.Equal(removed, []string{rev.ID}) {
+		t.Errorf("remover calls = %v, want one with the agent's id %s", removed, rev.ID)
+	}
+	if !reflect.DeepEqual(h.storedUser(h.alice.ID), h.alice) {
+		t.Errorf("the manager changed with the delete of the agent")
+	}
+}
+
+func TestPromote_RefusesAnAgent(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	r := h.callUnchanged(t, http.MethodPost, "/api/v1/users/rev/promote", h.admin, nil)
+	checkRefusal(t, "POST /users/rev/promote", r, http.StatusConflict, "conflict", "an agent cannot have the role admin")
+	if role := h.storedUser(rev.ID).Role; role != identity.RoleUser {
+		t.Errorf("the agent's role = %q, want user", role)
+	}
+}
+
+func TestDeleteUser_DeletesTheAgentsTheUserManagesAfterTheirRemovers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		fails bool
+	}{
+		{"the removers succeed", false},
+		{"a remover fails for one of the agents", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTeamHub(t)
+			bob := h.createUser("bob", identity.RoleUser)
+			rev, rev2, rev3 := h.seedAgent(h.alice, "rev"), h.seedAgent(h.alice, "rev2"), h.seedAgent(bob, "rev3")
+			token, _ := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
+			h.seedPAT(identity.PATSpec{UserID: rev2.ID, Permissions: []string{"changes:approve"}})
+			bobs, _ := h.seedPAT(identity.PATSpec{UserID: rev3.ID, Permissions: []string{"git:read"}})
+			var calls []string
+			stillStored := true
+			h.svc.RegisterUserRemover(func(ctx context.Context, tx *sql.Tx, id string) error {
+				var n int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE id = ?`, id).Scan(&n); err != nil {
+					return err
+				}
+				stillStored = stillStored && n == 1
+				calls = append(calls, id)
+				if c.fails && id == rev2.ID {
+					return errors.New("remover failed")
+				}
+				return nil
+			})
+			before := h.snapshot()
+			r := h.call(http.MethodDelete, "/api/v1/users/alice", h.admin, nil)
+			whoami := h.whoamiStatus(token)
+			if !stillStored {
+				t.Errorf("a remover ran after its user was deleted")
+			}
+			if c.fails {
+				checkRefusal(t, "DELETE /users/alice", r, http.StatusInternalServerError, "internal", "internal error")
+				if !slices.Contains(calls, rev2.ID) || slices.Contains(calls, h.alice.ID) {
+					t.Errorf("remover calls = %v, want the failing one of %s and none for the manager", calls, rev2.ID)
+				}
+				if h.snapshot() != before || whoami != http.StatusOK {
+					t.Errorf("the store changed, or the agent's token answers %d, want 200", whoami)
+				}
+				return
+			}
+			if r.status != http.StatusNoContent || len(r.body) != 0 {
+				t.Fatalf("DELETE /users/alice = %d %s, want 204 without a body", r.status, r.body)
+			}
+			// Each agent is removed before the manager it refers to.
+			if n := len(calls); n != 3 || calls[n-1] != h.alice.ID || !slices.Contains(calls, rev.ID) || !slices.Contains(calls, rev2.ID) {
+				t.Errorf("remover calls = %v, want the agents %s and %s, then the manager %s", calls, rev.ID, rev2.ID, h.alice.ID)
+			}
+			left := h.count(`SELECT count(*) FROM users WHERE id IN (?, ?, ?) OR managed_by = ?`, h.alice.ID, rev.ID, rev2.ID, h.alice.ID) +
+				h.tokenCount(h.alice.ID) + h.tokenCount(rev.ID) + h.tokenCount(rev2.ID)
+			if left != 0 {
+				t.Errorf("%d rows of the manager, its agents and their tokens are left, want none", left)
+			}
+			if whoami != http.StatusUnauthorized {
+				t.Errorf("a token of a deleted agent answers %d, want 401", whoami)
+			}
+			if !reflect.DeepEqual(h.storedUser(bob.ID), bob) || !reflect.DeepEqual(h.storedUser(rev3.ID), rev3) ||
+				h.whoamiStatus(bobs) != http.StatusOK {
+				t.Errorf("another manager or its agent changed, or the agent's token stopped answering")
+			}
+		})
+	}
+}

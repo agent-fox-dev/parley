@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -549,5 +550,27 @@ func TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing(t *tes
 				t.Errorf("k1 revoked at %v, want not revoked", at)
 			}
 		})
+	}
+}
+
+func TestCallback_GivesAnIdentityNamedAsAnAgentTheNextFreeUsername(t *testing.T) {
+	t.Parallel()
+	h := newLoginHub(t, newIdentity("rev", "rev@example.com"))
+	agent := h.seedAgent(h.seedUser("alice"), "rev")
+
+	r := h.callback(loginBody)
+
+	if r.status != 200 {
+		t.Fatalf("status = %d, want 200; body %s", r.status, r.body)
+	}
+	u, _ := r.json["user"].(map[string]any)
+	if u["kind"] != identity.KindPerson || u["username"] != "rev-2" || u["id"] == agent.ID {
+		t.Errorf("user = %v, want a new person named rev-2", u)
+	}
+	if stored := h.storedUser(agent.ID); !reflect.DeepEqual(stored, agent) {
+		t.Errorf("the agent = %v, want it unchanged %v", stored, agent)
+	}
+	if n := h.count(`SELECT count(*) FROM api_keys WHERE user_id = ?`, agent.ID); n != 0 {
+		t.Errorf("the agent has %d API keys, want none", n)
 	}
 }

@@ -197,18 +197,41 @@ func TestAuthenticate_RefusesACredentialFromItsExpiryOn(t *testing.T) {
 func TestAuthenticate_RefusesTheCredentialsOfABlockedUserAndLeavesThemAsTheyAre(t *testing.T) {
 	t.Parallel()
 	h := newTestHub(t)
-	alice := h.seedUser("alice")
-	creds := map[string][2]string{}
-	for _, kind := range credentialKinds {
-		cred, id := h.seedCredential(kind, alice.ID)
-		creds[kind] = [2]string{cred, id}
-	}
-	h.setStatus(alice.ID, identity.StatusBlocked)
-	for kind, c := range creds {
-		checkRefusal(t, kind, h.get("/api/v1/test/whoami", "Bearer "+c[0]), http.StatusForbidden, "forbidden", "user is blocked")
-		if at := h.storedRevokedAt(kind, c[1]); at != nil {
-			t.Errorf("%s of a blocked user: revoked_at = %v, want null", kind, at)
-		}
+	for i, c := range []struct {
+		name string
+		// agent says the credential is an agent's token, and managerBlocked
+		// that the agent's manager is the one blocked.
+		agent, managerBlocked bool
+	}{
+		{"a blocked user", false, false},
+		{"a blocked agent", true, false},
+		{"an agent whose manager is blocked", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			person := h.seedUser("user" + strconv.Itoa(i))
+			holder, blocked, kinds := person, person, credentialKinds
+			if c.agent {
+				holder, kinds = h.seedAgent(person, "agent"+strconv.Itoa(i)), []string{"PAT"}
+				if !c.managerBlocked {
+					blocked = holder
+				}
+			}
+			creds := map[string][2]string{}
+			for _, kind := range kinds {
+				cred, id := h.seedCredential(kind, holder.ID)
+				creds[kind] = [2]string{cred, id}
+			}
+			h.setStatus(blocked.ID, identity.StatusBlocked)
+			for kind, cred := range creds {
+				checkRefusal(t, kind, h.get("/api/v1/test/whoami", "Bearer "+cred[0]), http.StatusForbidden, "forbidden", "user is blocked")
+				if at := h.storedRevokedAt(kind, cred[1]); at != nil {
+					t.Errorf("%s: revoked_at = %v, want null", kind, at)
+				}
+			}
+			if status := h.storedUser(holder.ID).Status; c.managerBlocked && status != identity.StatusActive {
+				t.Errorf("the status of the agent = %q, want it active while only its manager is blocked", status)
+			}
+		})
 	}
 }
 
@@ -269,26 +292,52 @@ func TestAuthenticate_AcceptsTheLiveCredentialsOfAUserUnblockedAgain(t *testing.
 	t.Parallel()
 	h := newTestHub(t)
 	alice := h.seedUser("alice")
+	rev := h.seedAgent(alice, "rev")
 	liveKey, _ := h.seedCredential("API key", alice.ID)
 	livePAT, _ := h.seedCredential("PAT", alice.ID)
+	agentPAT, agentPATID := h.seedCredential("PAT", rev.ID)
 	revokedKey, id := h.seedCredential("API key", alice.ID)
 	h.revoke(id)
 	expiredPAT, id := h.seedCredential("PAT", alice.ID)
 	h.expireAt(id, h.now())
-	check := func(blocked bool) {
-		for name, cred := range map[string]string{"live API key": liveKey, "live PAT": livePAT} {
-			r := h.get("/api/v1/test/whoami", "Bearer "+cred)
-			if blocked {
-				checkRefusal(t, name+" while blocked", r, http.StatusForbidden, "forbidden", "user is blocked")
+	revokedAgentPAT, id := h.seedCredential("PAT", rev.ID)
+	h.revoke(id)
+	expiredAgentPAT, id := h.seedCredential("PAT", rev.ID)
+	h.expireAt(id, h.now())
+	stored := h.storedPAT(agentPATID)
+	// check asks with every credential while the user, the user's agent or
+	// neither is blocked. The agent's token is refused in both cases.
+	check := func(when string, userBlocked, agentBlocked bool) {
+		for _, c := range []struct {
+			name, cred string
+			agent      bool
+		}{{"live API key", liveKey, false}, {"live PAT", livePAT, false}, {"live token of the agent", agentPAT, true}} {
+			r := h.get("/api/v1/test/whoami", "Bearer "+c.cred)
+			if userBlocked || c.agent && agentBlocked {
+				checkRefusal(t, c.name+" "+when, r, http.StatusForbidden, "forbidden", "user is blocked")
 			} else if r.status != http.StatusOK {
-				t.Errorf("%s after the unblock: answer = %d %s, want 200", name, r.status, r.body)
+				t.Errorf("%s %s: answer = %d %s, want 200", c.name, when, r.status, r.body)
 			}
 		}
-		checkRefusal(t, "revoked API key", h.get("/api/v1/test/whoami", "Bearer "+revokedKey), http.StatusUnauthorized, "unauthenticated", "credential revoked")
-		checkRefusal(t, "expired PAT", h.get("/api/v1/test/whoami", "Bearer "+expiredPAT), http.StatusUnauthorized, "unauthenticated", "credential expired")
+		for _, cred := range []string{revokedKey, revokedAgentPAT} {
+			checkRefusal(t, "revoked credential "+when, h.get("/api/v1/test/whoami", "Bearer "+cred), http.StatusUnauthorized, "unauthenticated", "credential revoked")
+		}
+		for _, cred := range []string{expiredPAT, expiredAgentPAT} {
+			checkRefusal(t, "expired token "+when, h.get("/api/v1/test/whoami", "Bearer "+cred), http.StatusUnauthorized, "unauthenticated", "credential expired")
+		}
 	}
 	h.setStatus(alice.ID, identity.StatusBlocked)
-	check(true)
+	check("while the user is blocked", true, false)
+	if status := h.storedUser(rev.ID).Status; status != identity.StatusActive {
+		t.Errorf("the status of the agent = %q, want it active while its manager is blocked", status)
+	}
 	h.setStatus(alice.ID, identity.StatusActive)
-	check(false)
+	check("after the unblock of the user", false, false)
+	h.setStatus(rev.ID, identity.StatusBlocked)
+	check("while the agent is blocked", false, true)
+	h.setStatus(rev.ID, identity.StatusActive)
+	check("after the unblock of the agent", false, false)
+	if after := h.storedPAT(agentPATID); !reflect.DeepEqual(after, stored) {
+		t.Errorf("the agent's token = %v, want it unchanged %v", after, stored)
+	}
 }

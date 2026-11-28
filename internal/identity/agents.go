@@ -201,6 +201,44 @@ func (s *Service) deleteAgent(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// deleteAgentsOf deletes, in tx, every agent the user managerID manages,
+// each as deleteAgent deletes one: the user removers are called with the
+// agent's id, then the agent goes with its tokens. The delete of a user
+// calls it before the user's own removers, in the same transaction, so
+// that an agent never outlives its manager and whoever keeps data for an
+// agent hears of every way it goes. An agent manages nobody, so one level
+// is all there is.
+func (s *Service) deleteAgentsOf(ctx context.Context, tx *sql.Tx, managerID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM users WHERE managed_by = ? ORDER BY created_at, id`, managerID)
+	if err != nil {
+		return fmt.Errorf("read the agents of a user: %w", err)
+	}
+	// The ids are collected and the rows closed before the next statement
+	// on the transaction.
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("read the agents of a user: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the agents of a user: %w", err)
+	}
+	for _, id := range ids {
+		if err := s.removeUserData(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := deleteUser(ctx, tx, id, s.deps.Now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // createAgent answers POST /user/agents: it creates an agent, in one
 // transaction, and answers 201 with its User object. An API key creates an
 // agent its own user manages, and may not name a manager, so that no caller
