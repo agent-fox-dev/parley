@@ -27,9 +27,10 @@ const maxMCPTools = 150
 const readSuffix = ":read"
 
 // mcpNeverServed are the groups parley mcp serves no command of, whatever
-// --groups says: they administer the hub or handle credentials, or they are
-// the CLI's own (help, version, mcp itself).
-var mcpNeverServed = []string{"admin", "keys", "tokens", "secrets", "login", "credential-helper", "help", "version", "mcp"}
+// --groups says: they administer the hub or handle credentials, they create
+// the agents that review and mint their tokens (agent), which no session of
+// a model may do, or they are the CLI's own (help, version, mcp itself).
+var mcpNeverServed = []string{"admin", "agent", "keys", "tokens", "secrets", "login", "credential-helper", "help", "version", "mcp"}
 
 // mcpOmittedFlags are the flags no tool has as a parameter: the endpoint and
 // the credential are the session's, a tool's result is always JSON, and a

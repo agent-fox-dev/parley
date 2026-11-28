@@ -109,7 +109,7 @@ func newTestHub(t *testing.T, opts ...hubOption) *testHub {
 	st, err := store.Open(ctx, store.Options{
 		DatabasePath:  filepath.Join(h.dataDir, "parley.db"),
 		WorkspaceRoot: filepath.Join(dir, "workspaces"),
-	}, []store.Step{identity.AdminSettingsStep, identity.SchemaStep, identity.PersonalOrgStep})
+	}, []store.Step{identity.AdminSettingsStep, identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -492,6 +492,18 @@ func (h *testHub) seedAlice() identity.User {
 		u, _, err = identity.CreateUserAndPersonalOrg(context.Background(), tx, identity.NewUser{
 			Username: "alice", Email: "a@x", FullName: "Custom", Provider: "github", ProviderID: "123", CreatedAt: h.now(),
 		}, identity.RoleAdmin)
+		return err
+	})
+	return u
+}
+
+// seedAgent stores an active agent named username that manager manages, as
+// the hub creates one: with no full name, no key and no token.
+func (h *testHub) seedAgent(manager identity.User, username string) identity.User {
+	h.t.Helper()
+	var u identity.User
+	h.tx(func(tx *sql.Tx) (err error) {
+		u, err = identity.CreateAgent(context.Background(), tx, manager.ID, username, "", h.now())
 		return err
 	})
 	return u

@@ -95,6 +95,12 @@ type MintRequest struct {
 // what a PAT caller holds 403 insufficient_scope, and neither stores
 // anything. The token expires the given number of
 // days after the whole second of now, or at req.ExpiresAt.
+//
+// A token of an agent holds only the scopes an agent may hold (agentScopes):
+// a request with another registered scope is 400 invalid_request naming the
+// first one. Whether the user is an agent is read from the store in tx, not
+// taken from caller, so that the rule holds for every caller, also one that
+// knows only the user's id.
 func MintPAT(ctx context.Context, tx *sql.Tx, caller Principal, req MintRequest, now time.Time) (string, PAT, error) {
 	if caller.User == nil {
 		return "", PAT{}, errors.New("a PAT is minted for a user, and the caller has none")
@@ -107,6 +113,9 @@ func MintPAT(ctx context.Context, tx *sql.Tx, caller Principal, req MintRequest,
 	}
 	perms, err := tokenPermissions(req.Permissions)
 	if err != nil {
+		return "", PAT{}, err
+	}
+	if err := checkAgentScopes(ctx, tx, caller.User.ID, perms); err != nil {
 		return "", PAT{}, err
 	}
 	paths, err := ValidatePaths(req.Paths)
@@ -127,6 +136,25 @@ func MintPAT(ctx context.Context, tx *sql.Tx, caller Principal, req MintRequest,
 	}
 	return StorePAT(ctx, tx, PATSpec{UserID: caller.User.ID, Name: req.Name, Permissions: perms, Paths: paths,
 		Workspace: req.Workspace, ExpiresAt: expiresAt, CreatedAt: now})
+}
+
+// checkAgentScopes refuses, for a user that the store read through q says
+// is an agent, the first scope of perms an agent's token may not hold. A
+// user the store does not have is not refused here: storing the token fails
+// for it.
+func checkAgentScopes(ctx context.Context, q Querier, userID string, perms []string) error {
+	var kind string
+	err := q.QueryRowContext(ctx, `SELECT kind FROM users WHERE id = ?`, userID).Scan(&kind)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the kind of user %s: %w", userID, err)
+	}
+	if kind != KindAgent {
+		return nil
+	}
+	if scope, ok := firstScopeBeyondAgent(perms); ok {
+		return server.InvalidRequest(fmt.Sprintf("permissions: an agent's token cannot hold %q", scope))
+	}
+	return nil
 }
 
 // tokenPermissions checks that requested holds at least one scope and only

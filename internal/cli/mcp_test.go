@@ -113,7 +113,7 @@ func commandsOf(cmds []commandHelp, keep func(group string, c commandHelp) bool)
 func reads(c commandHelp) bool { return c.Method != nil && *c.Method == http.MethodGet }
 
 // neverServedGroups are the groups parley mcp serves no command of.
-var neverServedGroups = []string{"admin", "keys", "tokens", "secrets", "login", "credential-helper", "help", "version", "mcp"}
+var neverServedGroups = []string{"admin", "agent", "keys", "tokens", "secrets", "login", "credential-helper", "help", "version", "mcp"}
 
 // nameableGroups are the groups of cmds that --groups may name, sorted.
 func nameableGroups(cmds []commandHelp) []string {
@@ -338,6 +338,17 @@ func TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal(t 
 		}
 	}
 	names := toolNames(tools)
+	// An agent's commands create a reviewer and mint its tokens, so none is
+	// a tool, the reading ones included. The help must hold them, or the
+	// loop over the tools proves nothing.
+	if !slices.ContainsFunc(cmds, func(c commandHelp) bool { return strings.HasPrefix(c.Name, "agent ") }) {
+		t.Error("the help holds no command of the group agent")
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "agent_") {
+			t.Errorf("%s is served", name)
+		}
+	}
 	for _, never := range []string{
 		"sandbox_shell", "events_tail", "mcp", "probe_secret", "probe_terminal", "probe_public", "probe_admin_purge",
 		// Each prints a secret the hub shows once.
@@ -367,7 +378,7 @@ func TestMCP_RefusesAGroupItNeverServes(t *testing.T) {
 						args = append(args, "--list")
 					}
 					code, stdout, stderr := runMCP(t, defaultOptions(), args...)
-					wantUsageError(t, code, stdout, stderr, group)
+					wantUsageError(t, code, stdout, stderr, "never serves", group)
 					if n := hub.requestCount(); n != 0 {
 						t.Errorf("%d requests were sent, want none", n)
 					}

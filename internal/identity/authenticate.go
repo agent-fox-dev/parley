@@ -135,11 +135,13 @@ func (s *Service) Authenticate(r *http.Request) (server.Caller, error) {
 // string of no known format; 401 "invalid credentials" for an unknown id, a
 // wrong secret or an admin-format token that is not the admin token; then,
 // for an API key or PAT whose secret matched, 401 "credential revoked", 401
-// "credential expired" from expires_at on, and 403 "user is blocked". The
-// state is reported only after the secret matched, so that the id of a
-// credential alone tells nothing about it. The credential and its user are
-// read from the store on every call, so that a revocation, a block or an
-// unblock holds from the next request on. Any other error is the store's.
+// "credential expired" from expires_at on, and 403 "user is blocked", which
+// is also the answer for an agent whose manager is blocked. The state is
+// reported only after the secret matched, so that the id of a credential
+// alone tells nothing about it. The credential, its user and an agent's
+// manager are read from the store on every call, so that a revocation, a
+// block or an unblock holds from the next request on. Any other error is
+// the store's.
 func (s *Service) VerifyCredential(ctx context.Context, credential string) (Principal, error) {
 	c, ok := parseCredential(credential)
 	if !ok {
@@ -220,7 +222,10 @@ func expired(expiresAt *time.Time, now time.Time) bool {
 }
 
 // withUser fills in the user the credential of p acts for, and refuses a
-// blocked user without changing the credential.
+// blocked user without changing the credential. An agent is refused in the
+// same words while its manager is blocked, so that it never acts for longer
+// than the person who answers for it; the agent's own status and its tokens
+// stay as they are, and pass again once the manager is unblocked.
 func (s *Service) withUser(ctx context.Context, p Principal, userID string) (Principal, error) {
 	u, err := UserByID(ctx, s.deps.Store.Main(), userID)
 	if err != nil {
@@ -228,6 +233,15 @@ func (s *Service) withUser(ctx context.Context, p Principal, userID string) (Pri
 	}
 	if u.Status == StatusBlocked {
 		return Principal{}, server.Forbidden("user is blocked")
+	}
+	if u.Kind == KindAgent {
+		manager, err := UserByID(ctx, s.deps.Store.Main(), u.ManagedBy)
+		if err != nil {
+			return Principal{}, err
+		}
+		if manager.Status == StatusBlocked {
+			return Principal{}, server.Forbidden("user is blocked")
+		}
 	}
 	p.User = &u
 	return p, nil

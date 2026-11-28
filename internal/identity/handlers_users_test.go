@@ -16,8 +16,8 @@ import (
 )
 
 // userMembers are the members of the User object.
-var userMembers = []string{"created_at", "email", "full_name", "id", "provider", "provider_id", "role", "status",
-	"updated_at", "username"}
+var userMembers = []string{"created_at", "email", "full_name", "id", "kind", "managed_by", "provider", "provider_id",
+	"role", "status", "updated_at", "username"}
 
 func TestCreateUser_CreatesAnActiveUserWithAPersonalOrg(t *testing.T) {
 	t.Parallel()

@@ -3,31 +3,660 @@
   "spec_id": "62",
   "spec_name": "agent_users_and_tokens",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-11-28T22:32:51Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_CreatesAnActiveAgentManagedByTheCaller",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_TheAdminTokenNamesTheManagerByASelector",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_ReplaysTheFirstAnswerAndCreatesNoSecondAgent",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesABadBodyOrManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesABadBodyOrManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesATakenUsername",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesASixthAgentOfOneManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestUserObject_ShowsTheKindAndTheManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            },
+            {
+              "test": "./internal/identity:TestCreateUser_CreatesAnActiveUserWithAPersonalOrg",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            },
+            {
+              "test": "./internal/identity:TestGetUser_AnswersAnActiveOrABlockedUser",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestListAgents_AnswersTheCallersAgentsNewestFirst",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestGetAgent_AnswersTheAgentActiveOrBlocked",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAgentRoutes_AnswerEveryUsernameThatIsNoAgentOfTheCallerAlike",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestDeleteAgent_DeletesTheAgentWithItsTokensAfterItsRemovers",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAgentRoutes_RefuseAPAT",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAgentRoutes_TheAdminTokenReadsAndDeletesAnyAgent",
+              "failed": {
+                "at": "2026-11-28T22:02:43Z",
+                "tree": "04aa2e43401cca2605a92db676ec42a087f0dbfb"
+              },
+              "passed": {
+                "at": "2026-11-28T22:06:35Z",
+                "tree": "a7f4c50b83d9e09fe8f4bc2cb0637fbb8eadc6e8"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "no_red": "The admin user routes resolve their target with UserBySelector and never look at the kind, so since task 1 (65ee1e9a) they do for an agent what they do for any user: listUsers, getUser, updateUser, setStatus, setRole(user), forSelectedUser(writeTokens/revokeToken), and the deleteUser handler, which calls removeUserData with the id it resolved and then deleteUser in one transaction. No production change is made for this criterion.",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAdminUserRoutes_TreatAnAgentAsAnyUser",
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestPromote_RefusesAnAgent",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAddMember_RefusesAnAgent",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAuthenticate_RefusesTheCredentialsOfABlockedUserAndLeavesThemAsTheyAre",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            },
+            {
+              "test": "./internal/identity:TestAuthenticate_AcceptsTheLiveCredentialsOfAUserUnblockedAgain",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestAuthenticate_RefusesTheCredentialsOfABlockedUserAndLeavesThemAsTheyAre",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            },
+            {
+              "test": "./internal/identity:TestAuthenticate_AcceptsTheLiveCredentialsOfAUserUnblockedAgain",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestDeleteUser_DeletesTheAgentsTheUserManagesAfterTheirRemovers",
+              "failed": {
+                "at": "2026-11-28T22:08:51Z",
+                "tree": "80da5236453d9945cb63fc7addc8c4de093410fd"
+              },
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.7",
+          "no_red": "freeUsername (internal/identity/login.go) counts every row of users with the username, agents included, and signIn finds a user only by UserByProvider with a configured provider name, which never equals an agent's stored provider ''. A first sign-in named as an agent therefore already gets <name>-2 and the agent is not touched; no production change is made.",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_GivesAnIdentityNamedAsAnAgentTheNextFreeUsername",
+              "passed": {
+                "at": "2026-11-28T22:12:30Z",
+                "tree": "a1a891bcf9ea2bfc9dee9552b335423dbc795658"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestMintAgentToken_MintsATokenOfTheAgentForItsManagerOrTheAdminToken",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            },
+            {
+              "test": "./internal/identity:TestMintAgentToken_ReplaysTheFirstAnswerWithoutTheTokenValue",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestMintAgentToken_RefusesAScopeAnAgentMayNotHoldOrAnInvalidBody",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            },
+            {
+              "test": "./internal/identity:TestMintPAT_HoldsAnAgentToItsScopesWhoeverMints",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestMintAgentToken_RefusesAScopeAnAgentMayNotHoldOrAnInvalidBody",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestListAgentTokens_AnswersEveryTokenOfTheAgentNewestFirst",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestRevokeAgentToken_RevokesATokenOfTheAgentOnceAndNoOtherToken",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestMintAgentToken_RefusesAnEleventhLiveToken",
+              "failed": {
+                "at": "2026-11-28T22:15:24Z",
+                "tree": "4257d7afcd3e1d7239b2d3dbb8d1fdd0f508d43a"
+              },
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.7",
+          "no_red": "No production change: every route under /user/tokens already declares tokens:manage, tokens:read or tokens:write (tokenRoutes, internal/identity/token_routes.go) and identity.ScopeCheck refuses a PAT without the declared scope before the handler; none of the six scopes an agent's token may hold satisfies them, so the test passes on the code as it was.",
+          "tests": [
+            {
+              "test": "./internal/identity:TestOwnTokenRoutes_RefuseATokenOfAnAgent",
+              "passed": {
+                "at": "2026-11-28T22:20:16Z",
+                "tree": "ac50575ee570926dd96a9c7373170ce0fa4946d4"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_SendOneRequestAndPrintTheAnswer",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_SendOneRequestAndPrintTheAnswer",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAgentTokenCreate_SendsTheTokenAndWarnsItsValueIsShownOnce",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAgentCommands_RefuseABadCommandLineAndSendNothing",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            },
+            {
+              "test": "./internal/cli:TestMCP_RefusesAGroupItNeverServes",
+              "failed": {
+                "at": "2026-11-28T22:22:05Z",
+                "tree": "7463ead78cf9a2d4303daf0f60d1ca2a1d52515d"
+              },
+              "passed": {
+                "at": "2026-11-28T22:26:38Z",
+                "tree": "347ccb9ff67f56de23d8801c598d71abb5a859fc"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 6,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the smoke test was written with task 5, where it was seen failing with: unknown command \"agent\" for \"parley\"; every component of the path has landed since",
+          "tests": [
+            {
+              "test": "./test/e2e:TestIdentity_ADeveloperGivesAReviewerAnIdentityAndEndsIt",
+              "passed": {
+                "at": "2026-11-28T22:32:49Z",
+                "tree": "06a1bb33c36a22365cd07efe08388adcb249befa"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the smoke test was written with task 5, where it was seen failing with: unknown command \"agent\" for \"parley\"; every component of the path has landed since",
+          "tests": [
+            {
+              "test": "./test/e2e:TestIdentity_AnAgentIsBlockedAndDeletedWithItsManager",
+              "passed": {
+                "at": "2026-11-28T22:32:49Z",
+                "tree": "06a1bb33c36a22365cd07efe08388adcb249befa"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

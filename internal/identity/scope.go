@@ -30,6 +30,25 @@ var registeredScopes = []string{
 	"sessions:read", "sessions:write",
 }
 
+// agentScopes are the scopes a token of an agent may hold: the reads a
+// reviewer needs and changes:approve, the one thing an agent does. Nothing
+// in the list writes, so that an agent can never author what it approves.
+// None of them is implied by another scope (see impliedBy), so a token
+// holding only these passes a check for nothing beyond them.
+var agentScopes = []string{"workspaces:read", "git:read", "changes:read", "audit:read", "sessions:read", "changes:approve"}
+
+// firstScopeBeyondAgent returns the first scope of requested, in its order,
+// that is registered and that a token of an agent may not hold. A scope that
+// is not registered is not reported: it is refused as such for every user.
+func firstScopeBeyondAgent(requested []string) (string, bool) {
+	for _, s := range requested {
+		if IsRegisteredScope(s) && !slices.Contains(agentScopes, s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
 // impliedBy maps a scope to the other scopes that satisfy a check for it:
 // R:write satisfies R:read wherever both are registered, keys:manage
 // satisfies keys:read, and tokens:manage satisfies tokens:write and

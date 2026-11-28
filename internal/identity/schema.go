@@ -94,3 +94,32 @@ CREATE UNIQUE INDEX orgs_personal_owner ON orgs (owner_id) WHERE personal = 1;`)
 		return err
 	},
 }
+
+// AgentUsersStep gives every user a kind, person or agent, and an agent the
+// user who manages it. It is a step of its own, after PersonalOrgStep, so
+// that a store whose users exist already gains the columns; there every
+// user is a person. A user is an agent exactly when it has a manager.
+// managed_by has no ON DELETE action on purpose: a delete of a manager that
+// left the agents behind fails, instead of removing agents whose removers
+// were never called.
+//
+// The step only adds columns. The users table declares the e-mail and the
+// provider identity NOT NULL and unique, which is what keeps two persons
+// apart, and SQLite can neither drop such a rule nor rebuild the table
+// inside a step without running the foreign keys' delete actions on every
+// key, token and membership. An agent has no e-mail and no provider
+// identity, so its row holds placeholders that are unique by construction:
+// its id as email and provider_id, and the empty provider. They never leave
+// the store: userColumns reads the three as empty strings for an agent.
+var AgentUsersStep = store.Step{
+	Name:   "identity_agent_users",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+ALTER TABLE users ADD COLUMN kind TEXT NOT NULL DEFAULT 'person' CHECK (kind IN ('person', 'agent'));
+ALTER TABLE users ADD COLUMN managed_by TEXT REFERENCES users (id)
+	CHECK ((kind = 'agent') = (managed_by IS NOT NULL));
+CREATE INDEX users_managed_by ON users (managed_by) WHERE managed_by IS NOT NULL;`)
+		return err
+	},
+}

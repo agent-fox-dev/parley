@@ -17,7 +17,7 @@ each section links to the part it drives.
 | [Getting started](#getting-started) | From nothing to a landed change: start a hub, sign in, register, fork, push, land, publish |
 | [Running the hub: `parleyd`](#running-the-hub-parleyd) | First start and the admin token, flags, start checks, backup and restore, logs, stopping, exit statuses |
 | [Using `parley`](#using-parley) | How it finds the hub and the credential, output, exit statuses, `--wait`, help, the git credential helper |
-| [`parley login` and your account](#parley-login-and-your-account) | Signing in, your API keys, access tokens for agents |
+| [`parley login` and your account](#parley-login-and-your-account) | Signing in, your API keys, access tokens for agents, the agents you manage |
 | [`parley admin`](#parley-admin) | Users, organizations, and other people's keys and tokens |
 | [`parley workspace`](#parley-workspace) | Registering a repository, sync, push to origin, archive, reclone, delete |
 | [`parley fork`](#parley-fork) | A task fork, its token and optionally its sandbox |
@@ -581,6 +581,13 @@ parley tokens create --name ci --permissions git:read,changes:write --expires 30
 | `parley tokens replace <token_id> --permissions <scopes>` | replace a PAT's scopes |
 | `parley tokens add <token_id> --permissions <scopes>` | add scopes to a PAT |
 | `parley tokens remove <token_id> --permissions <scopes>` | remove scopes from a PAT |
+| `parley agent create <username> [--full-name <name>]` | create an agent that you manage |
+| `parley agent list` | list the agents you manage, newest first |
+| `parley agent show <username>` | show one of the agents you manage |
+| `parley agent delete <username>` | delete one of the agents you manage, with its tokens |
+| `parley agent token create <username>` | mint a token for an agent you manage; its value is shown once |
+| `parley agent token list <username>` | list the tokens of an agent you manage |
+| `parley agent token revoke <username> <token_id>` | revoke a token of an agent you manage |
 
 `<org>` is an organization's id or slug.
 
@@ -641,6 +648,40 @@ A token left without scopes by `replace` or `remove` is revoked; the command
 says so on stderr. Which scopes exist, what a path limit covers and what a
 workspace-bound token may do are in
 [api.md](api.md#task-forks-and-workspace-tokens).
+
+### `parley agent`
+
+An agent is a user of its own that you create and manage, for a reviewer
+that approves changes: a second token of your own would approve as you.
+Its tokens can hold only read scopes and `changes:approve`, so it can never
+push what it approves. What an agent is, its limits and what happens to it
+when you are blocked or deleted are in
+[api.md](api.md#agents-users-that-only-review).
+
+```sh
+parley agent create sec-review --full-name "Security review"
+parley agent token create sec-review --name ci \
+  --permissions workspaces:read,git:read,changes:read,changes:approve,audit:read --expires 30
+parley agent token list sec-review
+parley agent delete sec-review                           # the agent and its tokens
+```
+
+`agent token create` prints the token once, with a warning on stderr; hand
+its `token` to the reviewer's program.
+
+| Flag | On | Effect |
+|---|---|---|
+| `--full-name <name>` | `create` | the agent's full name; sent only when given |
+| `--name <name>` | `token create` | required: a name to recognise the token by |
+| `--permissions <scopes>` | `token create` | required: scopes separated by commas, among `workspaces:read`, `git:read`, `changes:read`, `audit:read`, `sessions:read` and `changes:approve` |
+| `--paths <globs>` | `token create` | limit the token to files matching these globs, separated by commas; repeatable |
+| `--expires <days>` | `token create` | the lifetime in days; `90` when not given |
+
+There is no `--workspace`: a token of an agent is bound to no workspace.
+These commands need your API key (or the admin token); the hub answers a
+personal access token `403` `forbidden` on all of them. You manage at most
+5 agents, and an agent has at most 10 live tokens. An administrator blocks,
+unblocks or deletes anybody's agent with `parley admin users`.
 
 ## `parley admin`
 
@@ -1811,9 +1852,9 @@ is `expected_version`); the words after `--` are the array `command`.
 Some commands are never tools, to keep an agent away from what it should
 not hold or cannot use:
 
-- anything that needs an administrator, and the groups `admin`, `keys`,
-  `tokens`, `secrets`, `login`, `credential-helper`, `help`, `version` and
-  `mcp`, which cannot be named in `--groups`;
+- anything that needs an administrator, and the groups `admin`, `agent`,
+  `keys`, `tokens`, `secrets`, `login`, `credential-helper`, `help`,
+  `version` and `mcp`, which cannot be named in `--groups`;
 - commands that print a secret shown once: `webhook create`,
   `webhook rotate-secret`, `forge webhook set`. `fork create` is served,
   because an agent that forks needs the fork's token;

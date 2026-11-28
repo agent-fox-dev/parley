@@ -37,13 +37,24 @@ type userPosition struct {
 // after the position after when it is not nil, the blocked ones only when
 // includeBlocked is true.
 func listUsers(ctx context.Context, q RowsQuerier, includeBlocked bool, after *userPosition, limit int) ([]User, error) {
-	query := `SELECT id, username, email, full_name, role, status, provider, provider_id, created_at, updated_at
-FROM users WHERE 1 = 1`
-	var args []any
-	if !includeBlocked {
-		query += ` AND status = ?`
-		args = append(args, StatusActive)
+	if includeBlocked {
+		return usersWhere(ctx, q, `1 = 1`, nil, after, limit)
 	}
+	return usersWhere(ctx, q, `status = ?`, []any{StatusActive}, after, limit)
+}
+
+// listAgents returns up to limit of the agents the user managerID manages,
+// blocked ones included, in the order of the list of users, after the
+// position after when it is not nil.
+func listAgents(ctx context.Context, q RowsQuerier, managerID string, after *userPosition, limit int) ([]User, error) {
+	return usersWhere(ctx, q, `managed_by = ?`, []any{managerID}, after, limit)
+}
+
+// usersWhere returns up to limit of the users the condition where holds
+// for, with its arguments args, in the order of the list of users, after
+// the position after when it is not nil.
+func usersWhere(ctx context.Context, q RowsQuerier, where string, args []any, after *userPosition, limit int) ([]User, error) {
+	query := `SELECT ` + userColumns + ` FROM users WHERE ` + where
 	if after != nil {
 		query += ` AND (created_at < ? OR created_at = ? AND id < ?)`
 		args = append(args, after.CreatedAt, after.CreatedAt, after.ID)
@@ -56,13 +67,10 @@ FROM users WHERE 1 = 1`
 	defer rows.Close()
 	var users []User
 	for rows.Next() {
-		var u User
-		var created, updated int64
-		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.FullName, &u.Role, &u.Status, &u.Provider,
-			&u.ProviderID, &created, &updated); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, fmt.Errorf("list the users: %w", err)
 		}
-		u.CreatedAt, u.UpdatedAt = fromNanos(created), fromNanos(updated)
 		users = append(users, u)
 	}
 	if err := rows.Err(); err != nil {

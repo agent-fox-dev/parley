@@ -21,9 +21,10 @@ import (
 // ErrNotFound is returned by a lookup whose record does not exist.
 var ErrNotFound = errors.New("not found")
 
-// ErrConflict is what an error of CreateUserAndPersonalOrg is, errors.Is,
-// when the user or the personal org would break a uniqueness rule. Its
-// Error text says which rule, in fixed words.
+// ErrConflict is what an error of CreateUserAndPersonalOrg or CreateAgent
+// is, errors.Is, when the user or the personal org would break a uniqueness
+// rule or the manager's limit of agents. Its Error text says which rule, in
+// fixed words.
 var ErrConflict = errors.New("conflict")
 
 // conflictError is an ErrConflict with the rule it breaks.
@@ -32,31 +33,45 @@ type conflictError struct{ msg string }
 func (e conflictError) Error() string        { return e.msg }
 func (e conflictError) Is(target error) bool { return target == ErrConflict }
 
-// The roles and statuses of a user.
+// The roles, statuses and kinds of a user.
 const (
 	RoleUser      = "user"
 	RoleAdmin     = "admin"
 	StatusActive  = "active"
 	StatusBlocked = "blocked"
+	KindPerson    = "person"
+	KindAgent     = "agent"
 )
 
-// User is a person who signs in through an identity provider. It marshals
-// to JSON as the REST API's User object.
+// User is a user of the hub: a person, who signs in through an identity
+// provider, or an agent, which a person manages and which has no e-mail and
+// no provider identity. It marshals to JSON as the REST API's User object.
 type User struct {
-	ID         string
-	Username   string
+	ID       string
+	Username string
+	// Email, Provider and ProviderID are "" for an agent.
 	Email      string
 	FullName   string
 	Role       string
 	Status     string
 	Provider   string
 	ProviderID string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Kind is KindPerson or KindAgent.
+	Kind string
+	// ManagedBy is the id of the person who manages an agent, "" for a
+	// person.
+	ManagedBy string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-// MarshalJSON writes u as the REST API's User object.
+// MarshalJSON writes u as the REST API's User object, managed_by null for a
+// person.
 func (u User) MarshalJSON() ([]byte, error) {
+	var managedBy *string
+	if u.ManagedBy != "" {
+		managedBy = &u.ManagedBy
+	}
 	return json.Marshal(struct {
 		ID         string       `json:"id"`
 		Username   string       `json:"username"`
@@ -66,9 +81,11 @@ func (u User) MarshalJSON() ([]byte, error) {
 		Status     string       `json:"status"`
 		Provider   string       `json:"provider"`
 		ProviderID string       `json:"provider_id"`
+		Kind       string       `json:"kind"`
+		ManagedBy  *string      `json:"managed_by"`
 		CreatedAt  timefmt.Time `json:"created_at"`
 		UpdatedAt  timefmt.Time `json:"updated_at"`
-	}{u.ID, u.Username, u.Email, u.FullName, u.Role, u.Status, u.Provider, u.ProviderID,
+	}{u.ID, u.Username, u.Email, u.FullName, u.Role, u.Status, u.Provider, u.ProviderID, u.Kind, managedBy,
 		timefmt.Time(u.CreatedAt), timefmt.Time(u.UpdatedAt)})
 }
 
@@ -298,14 +315,30 @@ func UserByProvider(ctx context.Context, q Querier, provider, providerID string)
 // userWhere returns the user the condition where, with the arguments args,
 // selects.
 func userWhere(ctx context.Context, q Querier, where string, args ...any) (User, error) {
-	var u User
-	var created, updated int64
-	err := q.QueryRowContext(ctx, `SELECT id, username, email, full_name, role, status, provider, provider_id, created_at, updated_at
-FROM users WHERE `+where, args...).Scan(&u.ID, &u.Username, &u.Email, &u.FullName, &u.Role, &u.Status, &u.Provider,
-		&u.ProviderID, &created, &updated)
+	u, err := scanUser(q.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE `+where, args...))
 	if err != nil {
 		return User{}, lookupErr("user", err)
 	}
+	return u, nil
+}
+
+// userColumns are the columns of the users table that scanUser reads, in
+// its order. An agent's e-mail and provider id are read as empty strings:
+// what its row stores there are the placeholders of AgentUsersStep, which no
+// read shows.
+const userColumns = `id, username, CASE kind WHEN 'agent' THEN '' ELSE email END, full_name, role, status, provider,
+CASE kind WHEN 'agent' THEN '' ELSE provider_id END, kind, managed_by, created_at, updated_at`
+
+// scanUser reads a user from a row of userColumns.
+func scanUser(row interface{ Scan(dest ...any) error }) (User, error) {
+	var u User
+	var managedBy sql.NullString
+	var created, updated int64
+	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.FullName, &u.Role, &u.Status, &u.Provider, &u.ProviderID,
+		&u.Kind, &managedBy, &created, &updated); err != nil {
+		return User{}, err
+	}
+	u.ManagedBy = managedBy.String
 	u.CreatedAt, u.UpdatedAt = fromNanos(created), fromNanos(updated)
 	return u, nil
 }
@@ -402,7 +435,7 @@ func utc(t *time.Time) *time.Time {
 // personal org tries after its derived one.
 const slugSuffixes = 10
 
-// CreateUserAndPersonalOrg creates, in tx, the active user nu with the role
+// CreateUserAndPersonalOrg creates, in tx, the active person nu with the role
 // role, the user's personal org and the user's membership of it. The org is
 // active, named after the username, owned by the user and marked personal
 // (see PersonalOrg); its slug is
@@ -435,7 +468,7 @@ func CreateUserAndPersonalOrg(ctx context.Context, tx *sql.Tx, nu NewUser, role 
 	now := nu.CreatedAt.UTC()
 	u := User{
 		ID: uuid.NewV4().String(), Username: nu.Username, Email: nu.Email, FullName: nu.FullName, Role: role,
-		Status: StatusActive, Provider: nu.Provider, ProviderID: nu.ProviderID, CreatedAt: now, UpdatedAt: now,
+		Status: StatusActive, Provider: nu.Provider, ProviderID: nu.ProviderID, Kind: KindPerson, CreatedAt: now, UpdatedAt: now,
 	}
 	orgSlug, err := freeSlug(ctx, tx, slug(u.Username, u.ID))
 	if err != nil {

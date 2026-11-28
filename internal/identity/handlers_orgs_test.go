@@ -418,3 +418,18 @@ func TestDeleteOrg_DeletesTheOrgAndItsMembershipsAndKeepsTheUsers(t *testing.T) 
 		})
 	}
 }
+
+func TestAddMember_RefusesAnAgent(t *testing.T) {
+	t.Parallel()
+	h, acme, _ := newMembersHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	before := h.membershipsOf(acme)
+	for _, selector := range []string{"rev", rev.ID} {
+		r := h.callUnchanged(t, http.MethodPut, "/api/v1/orgs/acme/members/"+selector, h.admin, nil)
+		checkRefusal(t, "PUT /orgs/acme/members/"+selector, r, http.StatusConflict, "conflict",
+			"an agent cannot be a member of an org")
+	}
+	if after := h.membershipsOf(acme); !reflect.DeepEqual(after, before) {
+		t.Errorf("memberships of acme = %v, want them unchanged %v", after, before)
+	}
+}

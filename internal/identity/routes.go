@@ -22,6 +22,7 @@ func (s *Service) Routes() []server.Route {
 	}
 	routes = append(routes, s.userRoutes()...)
 	routes = append(routes, s.ownUserRoutes()...)
+	routes = append(routes, s.agentRoutes()...)
 	routes = append(routes, s.keyRoutes()...)
 	routes = append(routes, s.tokenRoutes()...)
 	routes = append(routes, s.adminCredentialRoutes()...)
