@@ -3,11 +3,163 @@
   "spec_id": "62",
   "spec_name": "agent_users_and_tokens",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-11-28T22:00:45Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_CreatesAnActiveAgentManagedByTheCaller",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_TheAdminTokenNamesTheManagerByASelector",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_ReplaysTheFirstAnswerAndCreatesNoSecondAgent",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesABadBodyOrManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesABadBodyOrManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesATakenUsername",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCreateAgent_RefusesASixthAgentOfOneManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestUserObject_ShowsTheKindAndTheManager",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            },
+            {
+              "test": "./internal/identity:TestCreateUser_CreatesAnActiveUserWithAPersonalOrg",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            },
+            {
+              "test": "./internal/identity:TestGetUser_AnswersAnActiveOrABlockedUser",
+              "failed": {
+                "at": "2026-11-28T21:56:18Z",
+                "tree": "2e246f1822b038867b8f3f7a92403e25d8a40400"
+              },
+              "passed": {
+                "at": "2026-11-28T22:00:44Z",
+                "tree": "51638c7000ded92d8cd5174de2e09e0bf892a30d"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

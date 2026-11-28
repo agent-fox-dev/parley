@@ -24,6 +24,7 @@ func composeIdentity(c *Composition) {
 	c.identity = svc
 	c.AddSchemaStep(identity.SchemaStep)
 	c.AddSchemaStep(identity.PersonalOrgStep)
+	c.AddSchemaStep(identity.AgentUsersStep)
 	c.AddStartHook("identity", func(_ context.Context, rt *Runtime) error {
 		svc.Bind(identity.Deps{
 			Store:       rt.Store,

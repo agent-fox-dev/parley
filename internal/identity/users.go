@@ -37,8 +37,7 @@ type userPosition struct {
 // after the position after when it is not nil, the blocked ones only when
 // includeBlocked is true.
 func listUsers(ctx context.Context, q RowsQuerier, includeBlocked bool, after *userPosition, limit int) ([]User, error) {
-	query := `SELECT id, username, email, full_name, role, status, provider, provider_id, created_at, updated_at
-FROM users WHERE 1 = 1`
+	query := `SELECT ` + userColumns + ` FROM users WHERE 1 = 1`
 	var args []any
 	if !includeBlocked {
 		query += ` AND status = ?`
@@ -56,13 +55,10 @@ FROM users WHERE 1 = 1`
 	defer rows.Close()
 	var users []User
 	for rows.Next() {
-		var u User
-		var created, updated int64
-		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.FullName, &u.Role, &u.Status, &u.Provider,
-			&u.ProviderID, &created, &updated); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, fmt.Errorf("list the users: %w", err)
 		}
-		u.CreatedAt, u.UpdatedAt = fromNanos(created), fromNanos(updated)
 		users = append(users, u)
 	}
 	if err := rows.Err(); err != nil {
