@@ -137,7 +137,8 @@ func (s *Service) getOrg(w http.ResponseWriter, r *http.Request) error {
 // createOrg answers POST /orgs: it creates an active org with the body's
 // name, trimmed, slug, url (default "") and owner_id (default none), and
 // no membership, and answers 201 with the Org object. A name or a slug
-// another org has is 409 conflict.
+// another org has is 409 conflict, and so is an owner_id that names an
+// agent: an agent has no part in an org, as a member or as its owner.
 func (s *Service) createOrg(w http.ResponseWriter, r *http.Request) error {
 	var body map[string]json.RawMessage
 	if err := server.DecodeJSON(r, &body); err != nil {
@@ -172,12 +173,15 @@ func (s *Service) createOrg(w http.ResponseWriter, r *http.Request) error {
 	var o Org
 	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		if hasOwner {
-			_, err := UserByID(ctx, tx, ownerID)
+			owner, err := UserByID(ctx, tx, ownerID)
 			if errors.Is(err, ErrNotFound) {
 				return server.InvalidRequest("owner_id is not the id of a user")
 			}
 			if err != nil {
 				return err
+			}
+			if owner.Kind == KindAgent {
+				return server.Conflict("an agent cannot be the owner of an org")
 			}
 		}
 		var err error

@@ -433,3 +433,16 @@ func TestAddMember_RefusesAnAgent(t *testing.T) {
 		t.Errorf("memberships of acme = %v, want them unchanged %v", after, before)
 	}
 }
+
+func TestCreateOrg_RefusesAnAgentAsOwner(t *testing.T) {
+	t.Parallel()
+	h := newTeamHub(t)
+	rev := h.seedAgent(h.alice, "rev")
+	body := map[string]any{"name": "Acme", "slug": "acme", "owner_id": rev.ID}
+	r := h.callUnchanged(t, http.MethodPost, "/api/v1/orgs", h.admin, body)
+	checkRefusal(t, "POST /orgs with an agent as owner_id", r, http.StatusConflict, "conflict",
+		"an agent cannot be the owner of an org")
+	if o := h.get("/api/v1/orgs/acme", h.admin); o.status != http.StatusNotFound {
+		t.Errorf("GET /orgs/acme = %d %s, want 404", o.status, o.body)
+	}
+}
