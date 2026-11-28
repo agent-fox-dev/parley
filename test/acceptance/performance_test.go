@@ -214,6 +214,8 @@ func measureLandThroughput(t *testing.T, hub *harness.Hub, demo *harness.Workspa
 	wg.Wait()
 	if landed.Load() < 60 {
 		t.Errorf("%d changes landed on main within one minute, want at least 60", landed.Load())
+	} else {
+		t.Logf("%d changes landed on main within one minute", landed.Load())
 	}
 }
 
@@ -242,5 +244,7 @@ func measureEventDelay(t *testing.T, hub *harness.Hub, key string) {
 	}
 	if worst >= time.Second {
 		t.Errorf("an event reached the live subscriber %v after the 201 of the request that caused it, want under 1 s", worst)
+	} else {
+		t.Logf("event to a live subscriber: at most %v after the 201", worst)
 	}
 }
