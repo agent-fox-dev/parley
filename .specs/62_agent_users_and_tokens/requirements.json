@@ -1,0 +1,528 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "62",
+  "spec_name": "agent_users_and_tokens",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Creating an agent",
+      "rationale": "A developer who is not the hub's operator must be able to give a reviewer an identity of its own.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a caller with an API key requests POST /user/agents with a body {\"username\", \"full_name\"?} whose username no user and no org name has",
+          "action": "create, in one transaction, an active user of kind agent with the role user, managed by the caller's user, with no e-mail, no provider identity, no API key, no personal org and no membership, and answer with its user object",
+          "contract": "HTTP 201 with the user object: kind == \"agent\", managed_by == the caller's user id, username and full_name as given (full_name \"\" when absent), role == \"user\", status == \"active\", email == \"\", provider == \"\", provider_id == \"\"",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub with the person alice and an API key of hers"
+            ],
+            "pseudocode": "in a new internal/identity/agents_test.go, with newAliceHub and the helpers of internal/identity/testhub_test.go: r = POST /api/v1/user/agents {username: \"sec-review\", full_name: \"Security review\"} with alice's key; r.status == 201; the body's kind, managed_by, username, full_name, role, status, email, provider and provider_id are as the contract says; the stored user equals the body; count of api_keys, pats, memberships of the agent's id == 0; no org is named sec-review; a second agent created without full_name has full_name \"\" and is stored beside the first (two agents with no e-mail and no provider identity do not collide)"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the admin token requests POST /user/agents with managed_by set to a user selector (id, e-mail or username) of a person",
+          "action": "create the agent managed by that person",
+          "contract": "HTTP 201 with the user object whose managed_by is the id of the person the selector names",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go, a table over managed_by {alice's id, alice's e-mail, alice's username}, each with a fresh username: r = POST /api/v1/user/agents with the admin token; r.status == 201; r.managed_by == alice.ID; GET /api/v1/user/agents with alice's key lists the agent"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "event_driven",
+          "condition": "POST /user/agents is sent again with the Idempotency-Key and the body of a request that created an agent",
+          "action": "answer with the first answer and create no second agent",
+          "contract": "HTTP 201 with the body of the first answer; the manager still has one agent of that username",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go, beside the way TestCreateToken_ReplaysTheFirstAnswerWithoutTheTokenValue of token_routes_test.go sends a key: post twice with Idempotency-Key k and the same body; both answers are 201 with equal bodies; count of users with kind agent == 1"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "the body of POST /user/agents is not a JSON object, has no username, an empty username, a username that is not a string, or a full_name that is not a string",
+          "action": "refuse the request and create nothing",
+          "contract": "HTTP 400 with error_type invalid_request; the users table is unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go, a table over the bodies {not an object, {}, {username: \"\"}, {username: 7}, {username: \"a\", full_name: 7}, {username: \"a\", full_name: null}} sent with alice's key, and over the rows of REQ-1.5: status == 400; error_type == invalid_request; h.snapshot() is unchanged (callUnchanged)"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "the admin token sends POST /user/agents without managed_by, with a managed_by that is not a string, that names no user or that names an agent, or an API key sends a body with the member managed_by",
+          "action": "refuse the request and create nothing",
+          "contract": "HTTP 400 with error_type invalid_request; the users table is unchanged",
+          "check": {
+            "same_as": "REQ-1.4"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "the username of POST /user/agents is the username of a user, person or agent, of any manager, or the name of an org",
+          "action": "refuse the request and create nothing",
+          "contract": "HTTP 409 with error_type conflict; the users table is unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the persons alice and bob, an agent rev of bob, and an org named platform"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go, a table over the usernames {\"bob\" (a person), \"rev\" (another manager's agent), \"platform\" (an org's name), \"alice\" (the caller, whose personal org has the name too)} posted with alice's key: status == 409; error_type == conflict; snapshot unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "unwanted",
+          "condition": "the manager of the new agent, the caller or the person the admin token names, already manages 5 agents, blocked ones included",
+          "action": "refuse the request and create nothing",
+          "contract": "HTTP 409 with error_type conflict and a message that holds the number 5; the manager still manages 5 agents",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go: alice creates agents a1..a5 (201 each), one of which the admin then blocks; a table over the sixth request {alice's key, the admin token with managed_by alice}: status == 409; error_type == conflict; the message contains \"5\"; alice manages 5 agents; bob, who manages none, still creates one (201); after alice deletes a1 she creates another (201)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Reading, listing and deleting agents",
+      "rationale": "A manager has to see and end the identities they created, and nobody else's.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "for any user object the hub answers, show the members kind and managed_by: \"person\" and null for a person, \"agent\" and the manager's id for an agent",
+          "contract": "every user object of POST /users, GET /users, GET /users/:id, PATCH /users/:id, the promote, demote, block and unblock routes, GET /user, and the user of the caller object has kind and managed_by; a user created by POST /users or by a sign-in has kind \"person\" and managed_by null",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the person alice, created through POST /users, a person created by a sign-in, and an agent rev of alice"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go, a table over the routes that answer a user object {POST /users, GET /users (each item), GET /users/:id, PATCH /users/:id, POST /users/:id/block, POST /users/:id/unblock, POST /users/:id/demote, GET /user with a key}: for a person kind == \"person\" and the member managed_by is present and null; for rev on the admin routes kind == \"agent\" and managed_by == alice.ID. The existing object comparisons of handlers_users_test.go (TestCreateUser_CreatesAnActiveUserWithAPersonalOrg, TestGetUser_AnswersAnActiveOrABlockedUser) gain the two members"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a caller with an API key requests GET /user/agents",
+          "action": "answer, in the list envelope and with the paging of every list, the user objects of the agents the caller's user manages and no others, newest first: created_at descending, then id descending",
+          "contract": "HTTP 200 with the list envelope whose items are user objects of kind agent with managed_by == the caller's user id; a caller who manages none gets an empty items list",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages three agents created at three instants, bob manages one"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go: GET /api/v1/user/agents with alice's key lists her three, newest first, and not bob's; walking it with limit=2 (h.walkBy) gives the same three in two requests; carol, who manages none, gets items == []"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a caller with an API key requests GET /user/agents/:username for an agent the caller's user manages",
+          "action": "answer with the agent's user object",
+          "contract": "HTTP 200 with the user object the create answered, status blocked when the agent is blocked",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go: created = POST /user/agents; GET /api/v1/user/agents/sec-review with alice's key == created; after the admin blocks the agent the same read answers 200 with status \"blocked\""
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "unwanted",
+          "condition": "the :username of GET or DELETE /user/agents/:username, or of a route under /user/agents/:username/tokens, names no user, names a person, or names an agent the calling API key's user does not manage",
+          "action": "answer all three alike and change nothing",
+          "contract": "HTTP 404 with error_type not_found and the message \"agent not found\", byte for byte the same for the three cases",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice and bob; bob manages the agent rev, which has one token"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go, a table over {GET /user/agents/U, DELETE /user/agents/U, POST /user/agents/U/tokens with a valid body, GET /user/agents/U/tokens, DELETE /user/agents/U/tokens/<rev's token id>} × U in {\"nobody\", \"bob\", \"rev\"} with alice's key: status == 404; error_type == not_found; message == \"agent not found\"; the three bodies of one route are equal once the request id is removed; snapshot unchanged"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "the manager requests DELETE /user/agents/:username with an API key",
+          "action": "delete, in one store transaction, the agent with its tokens after calling every registered user remover with the agent's id, and keep the manager and the manager's other agents",
+          "contract": "HTTP 204 with no body; the agent's tokens are answered 401 from the next request on; a remover's error rolls the whole delete back and is answered 500 internal",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev, with two tokens, and rev2; a recording user remover is registered on the hub's identity service, as newOwnedHub of internal/identity/removers_test.go registers one"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go: DELETE /api/v1/user/agents/rev with alice's key == 204; no user rev; count(pats of rev) == 0; the remover was called once, with rev's id, inside a transaction in which the user still existed; a request with one of rev's tokens == 401; alice and rev2 are stored unchanged; GET /user/agents/rev == 404. With a remover that fails: the delete == 500, error_type internal, and rev and its tokens are stored unchanged"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "unwanted",
+          "condition": "a PAT, of the manager, of an agent or of anyone else and with any scopes, calls any route under /user/agents",
+          "action": "refuse the request before the body is read and before any agent is looked up",
+          "contract": "HTTP 403 with error_type forbidden, the same for an existing and a missing :username and for a valid and an invalid body; nothing is changed",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev; a PAT of alice holding every registered scope, and a token of rev"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go, a table over the seven routes {POST /user/agents, GET /user/agents, GET and DELETE /user/agents/U, POST and GET /user/agents/U/tokens, DELETE /user/agents/U/tokens/T} × credential {alice's PAT, rev's token} × U in {\"rev\", \"nobody\"}, the POSTs once with a valid body and once with \"not json\": status == 403; error_type == forbidden; snapshot unchanged"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "event_driven",
+          "condition": "the admin token calls GET or DELETE /user/agents/:username, or GET /user/agents",
+          "action": "answer the read and the delete for an agent of any manager as the manager is answered, and refuse the list, which has no manager to list for",
+          "contract": "GET /user/agents/:username 200 with the user object and DELETE 204 for any agent, 404 \"agent not found\" for a missing username and for a person; GET /user/agents 403 with error_type forbidden",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go, with the admin token: GET /user/agents/rev == 200 with bob's agent; GET /user/agents/bob == 404; GET /user/agents/nobody == 404; GET /user/agents == 403 forbidden; DELETE /user/agents/rev == 204 and the agent is gone"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Agents under the admin routes and under their manager",
+      "rationale": "An agent must never outlive, outrank or act for longer than the person who answers for it.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "an admin calls an admin user route (GET /users, GET /users/:id, PATCH /users/:id, block, unblock, demote, DELETE /users/:id, GET /users/:id/tokens, DELETE /users/:id/tokens/:token_id) with a selector, id or username, of an agent",
+          "action": "do for the agent what the route does for any user; the list includes agents, and the delete calls the user removers with the agent's id and deletes the agent with its tokens in one transaction",
+          "contract": "the route's own answer: 200 with the user object (demote answers the unchanged object, an agent's role being user already), 200 with the tokens, 204 for the delete",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev, which has a token"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go, with the admin token: GET /users lists rev beside the persons; GET /users/rev and GET /users/<rev's id> answer it; PATCH /users/rev {full_name: \"R\"} stores the name; block then unblock store the status; demote answers the stored object and writes nothing; GET /users/rev/tokens lists its token; DELETE /users/rev == 204, rev and its tokens are gone, the recording user remover was called with rev's id, and alice is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "an admin requests POST /users/:id/promote for an agent",
+          "action": "refuse the promotion and leave the agent's role user",
+          "contract": "HTTP 409 with error_type conflict; the stored agent is unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agents_test.go: h.callUnchanged(POST /api/v1/users/rev/promote, admin token) == 409 conflict; h.storedUser(rev).Role == \"user\""
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "unwanted",
+          "condition": "an admin requests PUT /orgs/:id/members/:user_id with a user selector of an agent",
+          "action": "refuse the membership and store none",
+          "contract": "HTTP 409 with error_type conflict; the org's memberships are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/handlers_orgs_test.go beside TestAddMember_CreatesTheMembershipAtTheTimeOfTheRequest, with newMembersHub and an agent of one of its users: PUT /api/v1/orgs/<org>/members/rev with the admin token == 409 conflict; h.membershipsOf(org) is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "state_driven",
+          "condition": "an agent is blocked",
+          "action": "refuse every request that presents one of the agent's tokens, and accept them again once the agent is unblocked, without changing the tokens",
+          "contract": "HTTP 403 with error_type forbidden while blocked; the token's stored record is unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/authenticate_test.go, a row for an agent's token in the tables of TestAuthenticate_RefusesTheCredentialsOfABlockedUserAndLeavesThemAsTheyAre and TestAuthenticate_AcceptsTheLiveCredentialsOfAUserUnblockedAgain, and the row {the manager is blocked} of REQ-3.5 beside it"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "state_driven",
+          "condition": "the manager of an agent is blocked",
+          "action": "refuse every request that presents one of the agent's tokens as a blocked user's is refused, leaving the agent's own status and its tokens as they are, and accept the tokens again from the first request after the manager is unblocked",
+          "contract": "HTTP 403 with error_type forbidden while the manager is blocked; the agent's user object still shows status \"active\"; after the unblock the same token authenticates",
+          "check": {
+            "same_as": "REQ-3.4"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "event_driven",
+          "condition": "a person who manages agents is deleted through DELETE /users/:id",
+          "action": "delete, in the transaction of that delete, every agent the person manages with its tokens, calling the user removers with the id of each agent as well as with the person's",
+          "contract": "HTTP 204; no user has the deleted person as managed_by; the agents' tokens are answered 401; when a remover fails for an agent's id, the delete is answered 500 and the person, the agents and their tokens are stored unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev and rev2, each with a token; bob manages rev3; a recording user remover is registered"
+            ],
+            "pseudocode": "in internal/identity/agents_test.go: DELETE /api/v1/users/alice with the admin token == 204; alice, rev and rev2 and their tokens are gone; the remover was called with the ids of rev, rev2 and alice, each once; rev3 and bob are unchanged; a token of rev == 401. With a remover that fails for rev2's id: the delete == 500 and h.snapshot() is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.7",
+          "pattern": "event_driven",
+          "condition": "an identity signs in for the first time whose provider username equals the username of an agent",
+          "action": "create a person for the identity under the next free username and leave the agent as it is, so that no sign-in resolves to an agent",
+          "contract": "the sign-in answers as a first login does, with a user of kind person whose username is <name>-2; the agent's record is unchanged and gains no API key",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/login_test.go, with newLoginHub and an agent named rev seeded: h.callback for newIdentity(\"rev\", \"rev@example.com\") succeeds; the created user has kind person and username \"rev-2\"; the agent rev is stored unchanged; count(api_keys of rev) == 0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "An agent's tokens",
+      "rationale": "An agent that can write nothing cannot certify its own push, so its tokens are limited where they are minted.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "the manager with an API key, or the admin token, requests POST /user/agents/:username/tokens with the body of POST /user/tokens (name, permissions, expires, paths) whose permissions are among workspaces:read, git:read, changes:read, audit:read, sessions:read and changes:approve",
+          "action": "mint a PAT whose user is the agent, not bound to a workspace, validated as POST /user/tokens validates, and answer with the token object and the token's value, which no other answer shows",
+          "contract": "HTTP 201 with the token object (user_id == the agent's id, workspace == null, permissions, paths, expires_at as POST /user/tokens gives them) and the member token; a request with that value authenticates as the agent; a replay with the same Idempotency-Key answers the token object without the member token",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "alice manages rev"
+            ],
+            "pseudocode": "in a new internal/identity/agent_tokens_test.go, with tokenBody of testhub_test.go: a table over the caller {alice's key, the admin token}: r = POST /api/v1/user/agents/rev/tokens {name: \"ci\", permissions: all six allowed scopes, expires: 30}; r.status == 201; r.user_id == rev.ID; r.workspace == null; r.token is a PAT value; h.storedPAT(r.token_id).UserID == rev.ID; the principal VerifyCredential gives for r.token has Type pat and User.ID == rev.ID; GET /user/agents/rev/tokens does not show the value. Sent twice with one Idempotency-Key: the second answer is 201 without the member token and one token is stored"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "permissions of POST /user/agents/:username/tokens holds a registered scope other than the six an agent may hold",
+          "action": "refuse the request, naming the first such scope in request order, and mint nothing",
+          "contract": "HTTP 400 with error_type invalid_request and a message that contains the scope's name; the agent's tokens are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agent_tokens_test.go, a table over every registered scope outside the six (identity.RegisteredScopes() minus the six), each sent alone and once after an allowed scope, with alice's key and with the admin token: status == 400; error_type == invalid_request; the message contains the scope; h.tokenCount(rev.ID) == 0. And the rows of REQ-4.3"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "unwanted",
+          "condition": "the body of POST /user/agents/:username/tokens is one POST /user/tokens refuses: no name or one over 255 characters, no permissions or an empty list, a scope that is not registered, paths that are not valid, or an expires that is not 0, 30, 60 or 90",
+          "action": "refuse the request as POST /user/tokens does and mint nothing",
+          "contract": "HTTP 400 with error_type invalid_request; the agent's tokens are unchanged",
+          "check": {
+            "same_as": "REQ-4.2"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "event_driven",
+          "condition": "the manager with an API key, or the admin token, requests GET /user/agents/:username/tokens",
+          "action": "answer, in the list envelope, every token of the agent, revoked and expired ones included, newest first as GET /user/tokens lists",
+          "contract": "HTTP 200 with the list envelope of token objects, none with the member token",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "rev has a live token, a revoked one and an expired one; alice has a PAT of her own"
+            ],
+            "pseudocode": "in internal/identity/agent_tokens_test.go: GET /api/v1/user/agents/rev/tokens with alice's key lists rev's three tokens newest first, with revoked_at and expires_at as stored, and not alice's own PAT; no item has a member token; GET /api/v1/user/tokens with alice's key does not list rev's tokens"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "event_driven",
+          "condition": "the manager with an API key, or the admin token, requests DELETE /user/agents/:username/tokens/:token_id",
+          "action": "revoke the agent's token now, an expired one included, and answer with the token object; answer a token that is revoked already as it is; answer a token_id that is not a token of this agent as a missing one",
+          "contract": "HTTP 200 with the token object whose revoked_at is set, unchanged on a second call; the token is answered 401 from the next request on; a token_id of another user or of no token is HTTP 404 with error_type not_found",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agent_tokens_test.go, as TestRevokeToken_SetsRevokedAtAndTheTokenStopsAuthenticating and TestRevokeToken_AnswersARevokedTokenUnchanged of token_routes_test.go do for the caller's own: DELETE …/agents/rev/tokens/T == 200 with revoked_at == now; a request with the token == 401; after h.advance, a second DELETE == 200 with the same revoked_at; DELETE …/agents/rev/tokens/<id of alice's own PAT> == 404 and that PAT is unchanged; DELETE …/agents/rev/tokens/unknown == 404"
+          }
+        },
+        {
+          "id": "REQ-4.6",
+          "pattern": "unwanted",
+          "condition": "the agent already has 10 tokens that are neither revoked nor expired when POST /user/agents/:username/tokens arrives",
+          "action": "refuse the request and mint nothing",
+          "contract": "HTTP 409 with error_type conflict and a message that holds the number 10; the agent's tokens are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agent_tokens_test.go: mint 10 tokens for rev (201 each); the 11th == 409 conflict, message contains \"10\", h.tokenCount(rev.ID) == 10; revoke one, then a mint == 201; with 10 live again, h.advance past the expiry of one minted with expires 30, then a mint == 201"
+          }
+        },
+        {
+          "id": "REQ-4.7",
+          "pattern": "ubiquitous",
+          "action": "for any token of an agent, answer every route under /user/tokens as a PAT without tokens:read and tokens:manage is answered, so that an agent's token neither lists, mints, changes nor revokes a token",
+          "contract": "HTTP 403 with error_type insufficient_scope for POST, GET /user/tokens, GET and DELETE /user/tokens/:token_id and PUT, PATCH and DELETE /user/tokens/:token_id/permissions; nothing is changed",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/agent_tokens_test.go, with a token of rev holding all six allowed scopes, a table over the seven routes of /user/tokens, addressed at the token's own id and with valid bodies: status == 403; error_type == insufficient_scope; snapshot unchanged"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "The parley agent commands",
+      "rationale": "A developer sets a reviewer up from the shell, and no MCP session may create or widen one.",
+      "system": "parley CLI",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "a user runs parley agent create <username> [--full-name <name>], parley agent list, parley agent show <username> or parley agent delete <username>",
+          "action": "send one request to the route the command names, with the username as one path segment and full_name in the body only when the flag is given, and print the hub's answer as every declared command does",
+          "contract": "create sends POST /api/v1/user/agents with {\"username\": …} or {\"username\": …, \"full_name\": …}; list GET /api/v1/user/agents; show GET /api/v1/user/agents/<username>; delete DELETE /api/v1/user/agents/<username>; exit code 0 and the answer on stdout",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in a new internal/cli/agent_test.go, a table run through wantSends as TestAdminUsersCommands_SendOneRequestAndPrintTheAnswer of admin_users_test.go does: {agent create sec-review -> POST /api/v1/user/agents body {\"username\":\"sec-review\"}; with --full-name \"Security review\" -> the body gains full_name; agent list -> GET /api/v1/user/agents; agent show sec-review -> GET /api/v1/user/agents/sec-review; agent show \"a/b\" -> the raw path /api/v1/user/agents/a%2Fb; agent delete sec-review -> DELETE …/sec-review} and the rows of REQ-5.2"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "a user runs parley agent token create <username> --name <name> --permissions <scopes> [--paths <globs>] [--expires <days>], parley agent token list <username> or parley agent token revoke <username> <token_id>",
+          "action": "send one request to the agent's token route, building the body of create as parley tokens create builds it, without a workspace, and print the hub's answer; create warns on stderr that the token's value is shown this once",
+          "contract": "create sends POST /api/v1/user/agents/<username>/tokens with {\"name\", \"permissions\": [..], \"expires\"} and \"paths\" only when --paths is given; list GET the same path; revoke DELETE /api/v1/user/agents/<username>/tokens/<token_id>; exit code 0",
+          "check": {
+            "same_as": "REQ-5.1"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "unwanted",
+          "condition": "a parley agent command is run with a missing or surplus argument, parley agent token create without --name or --permissions, or with the flag --workspace",
+          "action": "end with a usage error before any setting is resolved and send no request",
+          "contract": "the exit code and the stderr message of a usage error, as for every declared command; no request reaches the hub",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/agent_test.go, rows as those of TestIdentityCommands_RefuseABadCommandLineAndSendNothing of admin_users_test.go: {agent create; agent create a b; agent show; agent delete; agent token create rev --name ci; agent token create rev --permissions git:read; agent token create rev --name ci --permissions git:read --workspace demo; agent token list; agent token revoke rev}: a usage error and no request sent"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "ubiquitous",
+          "action": "for any selection of groups, never serve a command of the group agent as a tool of parley mcp, and refuse a --groups value that names agent as it refuses keys and tokens",
+          "contract": "parley mcp --list shows no tool whose name begins with agent_; parley mcp --groups agent ends with the refusal of a group it never serves, before it serves",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/mcp_test.go: neverServedGroups gains \"agent\", so that TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal and TestMCP_RefusesAGroupItNeverServes cover it; the first also asserts that no tool name begins with \"agent_\" with every nameable group selected"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A developer gives a reviewer an identity and ends it",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "runs parley agent create sec-review with the API key of their login"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "sends POST /user/agents with the username and prints the user object"
+        },
+        {
+          "actor": "parleyd",
+          "action": "creates the user of kind agent managed by the developer, without an e-mail, an identity, a key or an org"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley agent token create sec-review --name ci --permissions changes:read,changes:approve,git:read,audit:read,workspaces:read"
+        },
+        {
+          "actor": "parleyd",
+          "action": "mints a PAT whose user is the agent and answers its value once"
+        },
+        {
+          "actor": "agent",
+          "action": "lists the workspaces with the token and receives an empty list, then tries to mint a token and is refused"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley agent delete sec-review"
+        },
+        {
+          "actor": "parleyd",
+          "action": "deletes the agent with its tokens, so that the token no longer authenticates"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service with a real store"
+        ],
+        "setup": [
+          "the hub of startIdentityHub in test/e2e/identity_test.go, the person alice created by the operator and an API key issued for her with issueKey"
+        ],
+        "end_state": [
+          "parley agent create printed a user object with kind agent and managed_by alice's id, and parley agent list printed that one agent",
+          "parley agent token create printed a token whose user_id is the agent's id",
+          "with that token parley workspace list exited 0 with no item, and parley tokens create exited with the error type insufficient_scope",
+          "after parley agent delete, parley agent list printed no item and a call with the token ended with the error type unauthenticated"
+        ],
+        "pseudocode": "a new test in test/e2e/identity_test.go, TestIdentity_ADeveloperGivesAReviewerAnIdentityAndEndsIt, with identityHub.must and identityHub.cli: created = must(key, agent create sec-review).json; created.kind == \"agent\"; tok = must(key, agent token create sec-review --name ci --permissions …).json.token; itemValues(must(tok, workspace list), \"slug\") == []; cli(tok, tokens create --name x --permissions git:read).errorType == \"insufficient_scope\"; must(key, agent delete sec-review); itemValues(must(key, agent list), \"username\") == []; cli(tok, workspace list).errorType == \"unauthenticated\""
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "The operator blocks and deletes a manager",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "creates the agent sec-review and mints a token for it"
+        },
+        {
+          "actor": "operator",
+          "action": "runs parley admin users block alice with the admin token"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers the agent's token 403 while its manager is blocked, and accepts it again after parley admin users unblock alice"
+        },
+        {
+          "actor": "operator",
+          "action": "runs parley admin users delete alice"
+        },
+        {
+          "actor": "parleyd",
+          "action": "deletes alice and, in the same transaction, the agent with its token"
+        },
+        {
+          "actor": "operator",
+          "action": "runs parley admin users list and finds neither"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity service with a real store"
+        ],
+        "setup": [
+          "the hub of startIdentityHub in test/e2e/identity_test.go with the person alice, her agent sec-review and a token of the agent"
+        ],
+        "end_state": [
+          "while alice was blocked a call with the agent's token ended with the error type forbidden, and after the unblock it exited 0",
+          "after the delete of alice, parley admin users list --include-blocked names neither alice nor sec-review and the agent's token ends with the error type unauthenticated"
+        ],
+        "pseudocode": "a new test in test/e2e/identity_test.go, TestIdentity_AnAgentIsBlockedAndDeletedWithItsManager: must(admin, admin users block alice); cli(tok, workspace list).errorType == \"forbidden\"; must(admin, admin users unblock alice); must(tok, workspace list); must(admin, admin users delete alice); usernames = itemValues(must(admin, admin users list --include-blocked), \"username\"); neither \"alice\" nor \"sec-review\" in usernames; cli(tok, workspace list).errorType == \"unauthenticated\""
+      }
+    }
+  ]
+}
