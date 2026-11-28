@@ -1,13 +1,10 @@
 package openshell_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -264,6 +261,22 @@ func TestClient_CreatesASandboxOnlyWithWhatTheSDKCanCarry(t *testing.T) {
 		{
 			name: "neither a working directory nor rules",
 			spec: carried(func(s *runtime.SandboxSpec) { s.WorkDir, s.Policy = "", runtime.Policy{} }),
+		},
+		{
+			// The gateway reaches a private address only when the endpoint
+			// lists it.
+			name: "a rule for connections to an address",
+			spec: carried(func(s *runtime.SandboxSpec) {
+				s.Policy = runtime.Policy{Added: []runtime.Rule{{Name: "db", Body: json.RawMessage(`{"endpoints":[{"host":"10.1.2.3","port":5432}]}`)}}}
+			}),
+			policy: &v1.SandboxPolicy{
+				Version: 1, Filesystem: filesystem, Landlock: &v1.LandlockPolicy{Compatibility: "best_effort"},
+				NetworkPolicies: map[string]v1.NetworkPolicyRule{"db": {
+					Name:      "db",
+					Endpoints: []v1.PolicyNetworkEndpoint{{Host: "10.1.2.3", Port: 5432, AllowedIPs: []string{"10.1.2.3"}}},
+					Binaries:  []v1.PolicyNetworkBinary{{Path: "/**"}},
+				}},
+			},
 		},
 		{
 			name: "a base policy document",
@@ -553,35 +566,6 @@ func TestClient_DeliversAStreamsOutputAndExitCode(t *testing.T) {
 		t.Errorf("SDK command = %q", gotCommand)
 	}
 	_, err = c.ExecStream(t.Context(), "none", runtime.ExecRequest{Command: []string{"true"}})
-	wantOneKind(t, err, runtime.ErrNotFound)
-}
-
-func TestClient_TransfersAFileByteForByteThroughATemporaryFile(t *testing.T) {
-	t.Parallel()
-	s := newGateway()
-	files := newFilesStub()
-	s.files = files
-	c := openshell.NewWithClient(s, "parley", openshell.Deps{})
-	ctx := t.Context()
-	data := []byte("line one\nline two\x00\xff\n")
-	require(t, c.Upload(ctx, "sb-1", "/w/a", 0o640, bytes.NewReader(data)), "Upload")
-	if got := files.modes["parley/sb-1/w/a"]; got != 0o640 {
-		t.Errorf("uploaded mode = %v, want 0640", got)
-	}
-	rc, err := c.Download(ctx, "sb-1", "/w/a")
-	require(t, err, "Download")
-	got, err := io.ReadAll(rc)
-	require(t, err, "reading the download")
-	require(t, rc.Close(), "closing the download")
-	if !bytes.Equal(got, data) {
-		t.Errorf("Download = %q, want %q", got, data)
-	}
-	for _, local := range files.locals {
-		if _, err := os.Stat(local); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("temporary file %s is left behind: %v", local, err)
-		}
-	}
-	_, err = c.Download(ctx, "sb-1", "/w/none")
 	wantOneKind(t, err, runtime.ErrNotFound)
 }
 

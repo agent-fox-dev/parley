@@ -599,18 +599,7 @@ func TestConventions_EveryListPagesTheSameWay(t *testing.T) {
 			t.Errorf("GET %s: the scenario has no listing for this list route", r.path)
 			continue
 		}
-		if l.empty == "" {
-			continue
-		}
-		credential := l.credential
-		if l.emptyCredential != "" {
-			credential = l.emptyCredential
-		}
-		empty := hub.Call(http.MethodGet, l.empty, credential, nil)
-		cursor, hasCursor := empty.Body["next_cursor"]
-		if empty.Status != http.StatusOK || len(empty.Items()) != 0 || !hasCursor || cursor != nil || empty.Body["items"] == nil {
-			t.Errorf("GET %s on a parent without items: %d %s, want items [] and next_cursor null", l.empty, empty.Status, empty.Raw)
-		}
+		assertEmptyList(t, hub, l)
 	}
 	s.seedThree()
 	after := s.listings()
@@ -628,56 +617,82 @@ func TestConventions_EveryListPagesTheSameWay(t *testing.T) {
 		if !ok {
 			continue
 		}
-		all := hub.Call(http.MethodGet, l.path, l.credential, nil)
-		want := members(all.Body, "items", l.id)
-		if all.Status != http.StatusOK || len(want) < 3 {
-			t.Errorf("GET %s: %d with %d items, want 200 with at least three: %s", l.path, all.Status, len(want), all.Raw)
-			continue
-		}
-		if slices.Contains(want, "") || len(slices.Compact(sorted(want))) != len(want) {
-			t.Errorf("GET %s: the items' %s are %v, want each one set and distinct", l.path, l.id, want)
-			continue
-		}
-		var seen []string
-		cursor := ""
-		for page := 0; page <= len(want); page++ {
-			p := hub.Call(http.MethodGet, withQuery(l.path, "limit=1"+cursor), l.credential, nil)
-			if _, ok := p.Body["next_cursor"]; !ok {
-				t.Errorf("GET %s page %d with limit=1: %d %s, want a next_cursor member", l.path, page+1, p.Status, p.Raw)
-				break
-			}
-			if r.feed && p.Status == http.StatusOK && len(p.Items()) == 0 && p.Body["next_cursor"] == nil && len(seen) == len(want) {
-				break // the empty page that ends a walk of the event log
-			}
-			if p.Status != http.StatusOK || len(p.Items()) != 1 {
-				t.Errorf("GET %s page %d with limit=1: %d %s, want one item", l.path, page+1, p.Status, p.Raw)
-				break
-			}
-			seen = append(seen, members(p.Body, "items", l.id)...)
-			next, isString := p.Body["next_cursor"].(string)
-			if !isString {
-				break
-			}
-			cursor = "&cursor=" + next
-		}
-		if !slices.Equal(seen, want) {
-			t.Errorf("GET %s with limit=1 to the end gave %v, want each item once in the list's order %v", l.path, seen, want)
-		}
-		maxLimit := 200
-		if r.maxLimit != 0 {
-			maxLimit = r.maxLimit
-		}
-		for _, bad := range []string{"limit=0", fmt.Sprint("limit=", maxLimit+1)} {
-			assertEnvelope(t, "GET "+l.path+" with "+bad, hub.Call(http.MethodGet, withQuery(l.path, bad), l.credential, nil),
-				http.StatusBadRequest, "invalid_request")
-		}
 		other := foreign["/api/v1/user/tokens"]
 		if r.path == "/api/v1/user/tokens" {
 			other = foreign["/api/v1/workspaces/:slug/claims"]
 		}
-		assertEnvelope(t, "GET "+l.path+" with another list's cursor", hub.Call(http.MethodGet, withQuery(l.path, "cursor="+other), l.credential, nil),
+		assertPages(t, hub, r, l, other)
+	}
+}
+
+// assertEmptyList reads the list l on its parent without items, which
+// answers items [] and next_cursor null.
+func assertEmptyList(t *testing.T, hub *harness.Hub, l listing) {
+	t.Helper()
+	if l.empty == "" {
+		return
+	}
+	credential := l.credential
+	if l.emptyCredential != "" {
+		credential = l.emptyCredential
+	}
+	empty := hub.Call(http.MethodGet, l.empty, credential, nil)
+	cursor, hasCursor := empty.Body["next_cursor"]
+	if empty.Status != http.StatusOK || len(empty.Items()) != 0 || !hasCursor || cursor != nil || empty.Body["items"] == nil {
+		t.Errorf("GET %s on a parent without items: %d %s, want items [] and next_cursor null", l.empty, empty.Status, empty.Raw)
+	}
+}
+
+// assertPages walks the list l of the row r, whose parent has at least
+// three items, one item a page to its end, and sends it the limits it
+// refuses and other, the cursor of another list.
+func assertPages(t *testing.T, hub *harness.Hub, r route, l listing, other string) {
+	t.Helper()
+	all := hub.Call(http.MethodGet, l.path, l.credential, nil)
+	want := members(all.Body, "items", l.id)
+	if all.Status != http.StatusOK || len(want) < 3 {
+		t.Errorf("GET %s: %d with %d items, want 200 with at least three: %s", l.path, all.Status, len(want), all.Raw)
+		return
+	}
+	if slices.Contains(want, "") || len(slices.Compact(sorted(want))) != len(want) {
+		t.Errorf("GET %s: the items' %s are %v, want each one set and distinct", l.path, l.id, want)
+		return
+	}
+	var seen []string
+	cursor := ""
+	for page := 0; page <= len(want); page++ {
+		p := hub.Call(http.MethodGet, withQuery(l.path, "limit=1"+cursor), l.credential, nil)
+		if _, ok := p.Body["next_cursor"]; !ok {
+			t.Errorf("GET %s page %d with limit=1: %d %s, want a next_cursor member", l.path, page+1, p.Status, p.Raw)
+			break
+		}
+		if r.feed && p.Status == http.StatusOK && len(p.Items()) == 0 && p.Body["next_cursor"] == nil && len(seen) == len(want) {
+			break // the empty page that ends a walk of the event log
+		}
+		if p.Status != http.StatusOK || len(p.Items()) != 1 {
+			t.Errorf("GET %s page %d with limit=1: %d %s, want one item", l.path, page+1, p.Status, p.Raw)
+			break
+		}
+		seen = append(seen, members(p.Body, "items", l.id)...)
+		next, isString := p.Body["next_cursor"].(string)
+		if !isString {
+			break
+		}
+		cursor = "&cursor=" + next
+	}
+	if !slices.Equal(seen, want) {
+		t.Errorf("GET %s with limit=1 to the end gave %v, want each item once in the list's order %v", l.path, seen, want)
+	}
+	maxLimit := 200
+	if r.maxLimit != 0 {
+		maxLimit = r.maxLimit
+	}
+	for _, bad := range []string{"limit=0", fmt.Sprint("limit=", maxLimit+1)} {
+		assertEnvelope(t, "GET "+l.path+" with "+bad, hub.Call(http.MethodGet, withQuery(l.path, bad), l.credential, nil),
 			http.StatusBadRequest, "invalid_request")
 	}
+	assertEnvelope(t, "GET "+l.path+" with another list's cursor", hub.Call(http.MethodGet, withQuery(l.path, "cursor="+other), l.credential, nil),
+		http.StatusBadRequest, "invalid_request")
 }
 
 // creation is how the idempotency scenario sends a create route.
@@ -831,43 +846,51 @@ func TestConventions_EveryCreatingPostHonoursIdempotencyKey(t *testing.T) {
 			t.Errorf("POST %s: the scenario has no body for this create route", r.path)
 			continue
 		}
-		post := func(body any, key string) harness.Response {
-			return hub.Call(http.MethodPost, c.path, c.credential, body, "Idempotency-Key", key)
+		assertIdempotent(t, hub, r, c)
+	}
+}
+
+// assertIdempotent sends the create c of the row r twice with one
+// Idempotency-Key, which creates one resource and answers the first answer
+// again, then with another body and with keys the hub refuses.
+func assertIdempotent(t *testing.T, hub *harness.Hub, r route, c creation) {
+	t.Helper()
+	post := func(body any, key string) harness.Response {
+		return hub.Call(http.MethodPost, c.path, c.credential, body, "Idempotency-Key", key)
+	}
+	what := "POST " + c.path
+	key := "idem-" + strings.ReplaceAll(r.path, "/", "-")
+	first := http.StatusCreated
+	if r.status != 0 {
+		first = r.status
+	}
+	n0 := c.count()
+	r1 := post(c.body, key)
+	if r1.Status != first {
+		t.Errorf("%s: answer %d, want %d: %s", what, r1.Status, first, r1.Raw)
+		return
+	}
+	r2 := post(c.body, key)
+	if r2.Status != http.StatusOK {
+		t.Errorf("%s again with the same key and body: answer %d, want 200: %s", what, r2.Status, r2.Raw)
+	} else if want := without(r1.Body, r.showOnce); !reflect.DeepEqual(r2.Body, want) {
+		t.Errorf("%s again with the same key and body answered\n%s\nwant the first answer without %v:\n%s", what, r2.Raw, r.showOnce, r1.Raw)
+	}
+	for _, p := range r.showOnce {
+		if harness.Field(r1.Body, p) == nil {
+			t.Errorf("%s: the first answer has no %s to show once: %s", what, p, r1.Raw)
 		}
-		what := "POST " + c.path
-		key := "idem-" + strings.ReplaceAll(r.path, "/", "-")
-		first := http.StatusCreated
-		if r.status != 0 {
-			first = r.status
-		}
-		n0 := c.count()
-		r1 := post(c.body, key)
-		if r1.Status != first {
-			t.Errorf("%s: answer %d, want %d: %s", what, r1.Status, first, r1.Raw)
-			continue
-		}
-		r2 := post(c.body, key)
-		if r2.Status != http.StatusOK {
-			t.Errorf("%s again with the same key and body: answer %d, want 200: %s", what, r2.Status, r2.Raw)
-		} else if want := without(r1.Body, r.showOnce); !reflect.DeepEqual(r2.Body, want) {
-			t.Errorf("%s again with the same key and body answered\n%s\nwant the first answer without %v:\n%s", what, r2.Raw, r.showOnce, r1.Raw)
-		}
-		for _, p := range r.showOnce {
-			if harness.Field(r1.Body, p) == nil {
-				t.Errorf("%s: the first answer has no %s to show once: %s", what, p, r1.Raw)
-			}
-		}
-		if n := c.count(); n != n0+1 {
-			t.Errorf("%s twice with one key: %d resources, want %d", what, n, n0+1)
-		}
-		assertEnvelope(t, what+" with the same key and another body", post(map[string]any{"different": true}, key),
-			http.StatusConflict, "conflict")
-		for _, bad := range []string{"", strings.Repeat("k", 256)} {
-			assertEnvelope(t, fmt.Sprintf("%s with a key of %d characters", what, len(bad)), post(c.body, bad),
-				http.StatusBadRequest, "invalid_request")
-		}
-		if n := c.count(); n != n0+1 {
-			t.Errorf("%s with refused keys: %d resources, want %d", what, n, n0+1)
-		}
+	}
+	if n := c.count(); n != n0+1 {
+		t.Errorf("%s twice with one key: %d resources, want %d", what, n, n0+1)
+	}
+	assertEnvelope(t, what+" with the same key and another body", post(map[string]any{"different": true}, key),
+		http.StatusConflict, "conflict")
+	for _, bad := range []string{"", strings.Repeat("k", 256)} {
+		assertEnvelope(t, fmt.Sprintf("%s with a key of %d characters", what, len(bad)), post(c.body, bad),
+			http.StatusBadRequest, "invalid_request")
+	}
+	if n := c.count(); n != n0+1 {
+		t.Errorf("%s with refused keys: %d resources, want %d", what, n, n0+1)
 	}
 }

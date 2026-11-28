@@ -39,6 +39,11 @@ type route struct {
 	outside string
 }
 
+// gatewaySwept is why the sandbox rows are outside the paging and
+// idempotency scenarios, whose hubs have no gateway: the sandbox scenario
+// of the same two conventions sweeps them against a gateway.
+const gatewaySwept = "needs an OpenShell gateway, where TestSandbox_ListsPageAndTheCreateHonoursIdempotencyKey sweeps it"
+
 // routes are the routes of the index under /api/v1.
 var routes = []route{
 	{method: "GET", path: "/api/v1/auth/providers", public: true, list: true, outside: "the configuration names at most two providers, github and google, so three items cannot exist"},
@@ -207,26 +212,26 @@ var routes = []route{
 	{method: "PUT", path: "/api/v1/workspaces/:slug/forge/webhook", seed: "workspace"},
 	{method: "DELETE", path: "/api/v1/workspaces/:slug/forge/webhook", seed: "workspace"},
 	{method: "GET", path: "/api/v1/workspaces/:slug/forge/deliveries", list: true, seed: "workspace"},
-	{method: "GET", path: "/api/v1/sandbox-profiles", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
-	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes", create: true, seed: "gateway", outside: "needs an OpenShell gateway"},
-	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
+	{method: "GET", path: "/api/v1/sandbox-profiles", list: true, seed: "gateway", outside: "the list is one page by design and reads no limit and no cursor"},
+	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes", create: true, seed: "gateway", outside: gatewaySwept},
+	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes", list: true, seed: "gateway", outside: gatewaySwept},
 	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id", seed: "gateway"},
 	{method: "PATCH", path: "/api/v1/workspaces/:slug/sandboxes/:id", seed: "gateway"},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/exec", seed: "gateway"},
 	{method: "PUT", path: "/api/v1/workspaces/:slug/sandboxes/:id/files", seed: "gateway"},
 	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/files", seed: "gateway"},
-	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/logs", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
+	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/logs", list: true, seed: "gateway", outside: gatewaySwept},
 	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/attach", seed: "gateway"},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/checkpoint", seed: "gateway"},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/stop", seed: "gateway"},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/start", seed: "gateway"},
 	{method: "DELETE", path: "/api/v1/workspaces/:slug/sandboxes/:id", seed: "gateway"},
-	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/proposals", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
+	{method: "GET", path: "/api/v1/workspaces/:slug/sandboxes/:id/proposals", list: true, seed: "gateway", outside: gatewaySwept},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/proposals/:proposal_id/approve", seed: "gateway"},
 	{method: "POST", path: "/api/v1/workspaces/:slug/sandboxes/:id/proposals/:proposal_id/reject", seed: "gateway"},
-	{method: "GET", path: "/api/v1/workspaces/:slug/sandbox-rules", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
+	{method: "GET", path: "/api/v1/workspaces/:slug/sandbox-rules", list: true, seed: "gateway", outside: gatewaySwept},
 	{method: "DELETE", path: "/api/v1/workspaces/:slug/sandbox-rules/:rule_id", seed: "gateway"},
-	{method: "GET", path: "/api/v1/sandboxes", list: true, seed: "gateway", outside: "needs an OpenShell gateway"},
+	{method: "GET", path: "/api/v1/sandboxes", list: true, seed: "gateway", outside: gatewaySwept},
 	{method: "POST", path: "/api/v1/sessions", create: true},
 	{method: "GET", path: "/api/v1/sessions", list: true},
 	{method: "GET", path: "/api/v1/sessions/:id", seed: "session"},

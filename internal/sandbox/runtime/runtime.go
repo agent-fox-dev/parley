@@ -27,9 +27,9 @@ import (
 
 // Client is the runtime client: every operation the hub performs on the
 // sandbox runtime, in the client's OpenShell workspace. Packages call these
-// operations by these names and add none; an implementation whose runtime
-// lacks one answers it with an error of kind ErrUnsupported and does not
-// imitate it with other calls.
+// operations by these names and add none; an implementation that cannot
+// carry one out answers it with an error of kind ErrUnsupported, and never
+// with a result that is not the operation's own.
 type Client interface {
 	// Release reads the gateway's health and its release.
 	Release(ctx context.Context) (Release, error)
@@ -96,7 +96,8 @@ type Client interface {
 	// WatchSandboxes delivers the changes of the workspace's sandboxes until
 	// the caller's context ends.
 	WatchSandboxes(ctx context.Context) (SandboxWatch, error)
-	// RunMain starts the main process of a sandbox from a command.
+	// RunMain starts the main process of a sandbox from a command, the one
+	// the sandbox was created with as SandboxSpec.Main.
 	RunMain(ctx context.Context, sandbox string, command []string) error
 
 	// Exec runs a command in a sandbox and collects its exit code, stdout
@@ -272,7 +273,12 @@ type SandboxSpec struct {
 	Memory string
 	GPU    int
 	// WorkDir is the sandbox's working directory.
-	WorkDir   string
+	WorkDir string
+	// Main is the command RunMain will start as the main process, empty for
+	// a sandbox without one. A runtime that takes the main process when it
+	// creates the sandbox takes it from here and holds it back until
+	// RunMain.
+	Main      []string
 	Env       map[string]string
 	Policy    Policy
 	Providers []string

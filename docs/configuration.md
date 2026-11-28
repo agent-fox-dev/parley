@@ -458,8 +458,12 @@ every sandbox route answers `404` `sandboxes_disabled`. See
    ```
 
 2. **Define at least one profile**, the template of a sandbox. The
-   profile's image must hold `git` and a writable working directory
-   `/workspace`; `containers/sandbox/Dockerfile` builds a reference image.
+   profile's image must hold `git`, a POSIX shell with its usual utilities
+   (`sh`, `printf`, `cat`, `tail`, `head`, `wc`, `date`, `sleep`, `mkdir`,
+   `chmod`, `rm`), which the hub runs a main command, its logs, uploads and
+   checkpoints with,
+   and a writable working directory `/workspace`;
+   `containers/sandbox/Dockerfile` builds a reference image.
 
    ```toml
    [[sandbox.profiles]]

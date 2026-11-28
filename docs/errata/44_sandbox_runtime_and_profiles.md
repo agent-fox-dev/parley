@@ -115,14 +115,18 @@ implementation in `internal/sandbox/runtime/openshell` follows the SDK:
 - There is no call for `ValidatePolicy` (no validation without a sandbox),
   `GetPolicy` (the SDK holds a typed policy and cannot return the base
   document a sandbox was created with), `WatchSandboxes` (the SDK watches
-  one named sandbox, not a workspace), `RunMain`, `MakeDir`, `Stat`, `Walk`
-  and `Logs` (the SDK's logs are the gateway's and the supervisor's log
-  lines, which carry neither the main process's output by stream nor the
-  policy log's decisions; v0.1.9 adds `SandboxLogsWatch`, which follows
-  them, and the client does not use it yet), and none for `Exec` and
-  `ExecStream` with input on stdin. They answer `unsupported` without
-  calling the SDK. Closing the SDK client makes the operations that call it
-  fail as `unavailable`; these keep answering `unsupported`.
+  one named sandbox, not a workspace), `MakeDir`, `Stat` and `Walk`. They
+  answer `unsupported` without calling the SDK. Closing the SDK client
+  makes the operations that call it fail as `unavailable`; these keep
+  answering `unsupported`.
+- The SDK's file transfer (`Files().Upload`, `Download`) has no transport
+  in the release: both answer `ErrTransportNotAvailable` before any call to
+  the gateway, so the client does not call them.
+- There is no call either for a main process started after creation
+  (`RunMain`), for its output or the policy log (`Logs`), or for a
+  command's input on stdin. The gateway can still do these and move a
+  file, and the client does them with commands inside the sandbox: see
+  "What the client does inside the sandbox" below.
 - The SDK's in-memory client (`fake.NewClient`) answers provider profiles,
   exec, file transfer, logs, sandbox configuration and policy drafts as not
   implemented, so over it those operations of the client are `unsupported`
@@ -183,6 +187,100 @@ what it sends, so that the hub's own values stay as they are:
   A rule left with neither endpoints nor binaries, such as a credential's,
   which names its provider only, allows nothing and is not sent.
 
+- **A rule reaches a private address only when it lists it.** The gateway
+  refuses a connection to a private address unless the endpoint that
+  allows it lists the address (`allowed_ips`), whatever the endpoint's
+  host says, and the rule it proposes after a denial lists none. So an
+  approved proposal for a service addressed by its IP address, and the
+  workspace rule made of it, allowed nothing. An endpoint for connections
+  (one without a protocol) whose host is an IP address is sent with that
+  address listed, and `ApproveProposal` adds the approved rule again under
+  its name, which replaces it, with its addresses listed. The hub's own
+  rule and other `rest` endpoints are sent as before: the gateway refuses
+  an endpoint that differs in its addresses from a provider profile's
+  endpoint for the same host and port. A rule that names a host by a name
+  that resolves to a private address still allows nothing. The sandbox
+  loads a changed policy when it next polls for it, about ten seconds
+  after an approval.
+
+## What the client does inside the sandbox (design decision 19 amended again)
+
+Design decision 19 had the client answer `unsupported` for every operation
+the SDK has no call for and never imitate one with other calls. With SDK
+v0.1.9 that left a sandbox without a main process, its output, the policy
+log's denials and checkpoints (issue #278). The decision is amended: where
+the gateway can carry an operation out and the result is the operation's
+own, the client does it with commands it runs in the sandbox
+(`internal/sandbox/runtime/openshell/inside.go`, `logs.go`). The rule that
+stands is the other half of the decision: no sandbox runs with less than it
+was asked for, and an operation the client cannot carry out is
+`unsupported`. The interface's comment (`runtime.Client`) says so, and
+[ADR 13](../adr/13-do-inside-the-sandbox-what-the-openshell-sdk-has-no-call-for.md)
+records the decision.
+
+- **The main process.** The gateway takes a sandbox's main process as the
+  command it is created with, and starts it at once, before the hub has
+  checked the workspace out. `runtime.SandboxSpec` therefore carries the
+  main command (`Main`), which the provisioning sets, and the client
+  creates the sandbox with a gate as its command: a shell script that waits
+  in the sandbox until `RunMain` releases it and then becomes the command,
+  in the working directory, with its output appended to two files.
+  `RunMain` writes the release. It is `unsupported` for a sandbox created
+  without a main command, or with another one. The gateway's own record of
+  the main process (its exit code, its restart) is the workload's, since
+  the gate replaces itself with it. A sandbox whose main process ends
+  stops being ready at the gateway: no command runs in it afterwards.
+- **The main process's output.** `Logs` of the process source runs a
+  script in the sandbox that prints what was appended to the two output
+  files since given byte offsets, once or every second. Every time it
+  prints, it notes the time and the files' sizes in an index file; a line
+  has the time of the first note that covers its last byte, so a line read
+  again, as after a restart of the hub, has the time it had, and the hub's
+  rule for taking a log up again (the lines of the last stored second are
+  left out by count) holds. A line the hub was not running for gets the
+  time it is first read at, not the time it was written. The gateway does
+  not stop a command whose stream the client closed, so a following reader
+  ends itself when a later one has taken its place. The output files are
+  not rotated. The output of the last second before a main process ends
+  may be lost, since the sandbox takes no command after it.
+- **The policy log.** `Logs` of the policy source reads the log lines the
+  gateway keeps of the sandbox (`Sandboxes().GetLogs`, and
+  `SandboxLogsWatch().WatchLogs` to follow them) and delivers the
+  supervisor's decisions among them: `NET:OPEN … ALLOWED|DENIED <program>
+  -> <host>:<port>` for a connection and `HTTP:<method> … ALLOWED|DENIED
+  <method> <url>` for a request on an inspected connection, which names no
+  program. No line names the provider of a credentialed request, so
+  `LogEntry.Provider` stays empty. The gateway keeps a bounded number of
+  lines; a read asks for the last 10,000. A followed log cut to its last
+  entries (`Follow` with `Tail`) is `unsupported`; the hub never asks for
+  one.
+- **Upload, and input on stdin.** `Upload` writes the file with commands:
+  the bytes travel as arguments of `printf`, letters and digits as they
+  are and every other byte as an octal escape, 48 KiB of the file a
+  command, since the gateway refuses an argument over 32,768 bytes and a
+  command over 262,144. It creates the parent directories and sets the
+  mode with `chmod`. That is one command, some 30 ms, per 48 KiB: enough
+  for a checkpoint's bundle, which a restore uploads, and slow for
+  hundreds of megabytes. `Exec` and `ExecStream` with input write the input
+  to a file of the client's directory the same way and run the command
+  with the file as its standard input; the file is removed as soon as it
+  is open.
+- **Download.** `Download` checks that the path is a file (`test -f`) and
+  streams what `cat` prints, which the gateway carries byte for byte. It
+  ends with an error, not with the end of the file, when the command fails
+  or the stream breaks.
+
+The client's files are in `/tmp/.parley` in the sandbox
+(`openshell.DefaultSandboxDir`; `Deps.SandboxDir` names another, which the
+tests use). The workload can read and change them: they hold nothing it
+could not print or read itself.
+
+These need more of the image than the contract of PRD §13.9 asks: a POSIX
+`sh` with `printf`, `cat`, `tail`, `head`, `wc`, `date`, `sleep`, `mkdir`,
+`chmod` and `rm`, for a sandbox with a main command, for a checkpoint and
+its restore, for an upload and for an exec with input. The reference
+sandbox image has them.
+
 ## The working directory (design decision 19 amended)
 
 Design decision 19 had the client refuse a request with a part the SDK
@@ -204,18 +302,19 @@ the image contract's check (`image.CheckContract`) runs its `git init` in
 it. This goes beyond the image contract of PRD §13.9, which asks for `git`
 only.
 
-The rest of design decision 19 stands: `CreateSandbox` with a base document
+What stands of design decision 19: `CreateSandbox` with a base document
 (the SDK takes typed policy rules, not a document) and `StartSandbox` with
 a policy value or an environment are `unsupported` without an SDK call,
 and a rule body with a member the SDK's network rule has no field for is
 `unsupported`. With SDK v0.1.9 no sandbox can be created with a base
-policy, none started again with its policy and environment, and none given
-a main process (`RunMain`), its output or its policy log's denials
-(`Logs`), or a checkpoint (its exec sends input on stdin). A caller
+policy, and none started again with its policy and environment. A caller
 (package 45 for creation, 47 for start) gets `unsupported` and gives its
 own answer, `502 sandbox_runtime_error` or a failed sandbox. A profile that
 names a `policy` file cannot start against this implementation anyway
-(`ValidatePolicy` is unsupported).
+(`ValidatePolicy` is unsupported). Of the file routes of package 46, the
+upload of one file works against a real gateway; the upload of a tar
+stream needs `MakeDir`, and every download asks `Stat` first, which are
+`unsupported`.
 
 The SDK reports nothing of a sandbox's working directory, which counts as
 present while the sandbox exists.
@@ -224,9 +323,11 @@ present while the sandbox exists.
 
 The contract (`runtimetest.RunContract`) runs against the implementation
 over the test gateway, with what the SDK's in-memory client does not
-implement (exec, file transfer, policy drafts) added in the package's tests:
-commands run as processes of the host, and files and draft chunks are kept
-in memory. The gateway holds the provider profile `anthropic`, with one
+implement (exec, policy drafts) added in the package's tests: commands run
+as processes of the host, with the contract's directory `/w` in a directory
+of the test, and draft chunks are kept in memory. The contract's two tests
+of the main process are skipped, since their sandboxes are created without
+a main command. The gateway holds the provider profile `anthropic`, with one
 credential, which the contract's providers name, as a gateway that ships it
 does; a profile the client installs is reported in scope `workspace`, as
 the gateway reports it. Only the policy value test creates its sandbox in
@@ -234,8 +335,13 @@ the gateway reports it. Only the policy value test creates its sandbox in
 that as `unsupported`, so the test is skipped, as is the start of the stop
 and start test, which carries a policy value, and every assertion about an
 operation the SDK lacks. Every other test creates its sandbox without
-either (`plainSpec`) and runs here: exec, the exec stream, the terminal,
-upload and download, providers, provider profiles and proposals included.
+either (`plainSpec`) and runs here: exec, with input too, the exec stream,
+the terminal, providers, provider profiles and proposals included. What the
+client does inside a sandbox is tested with the implementation, with the
+gate, the readers and the input file run by the host's shell: the main
+process held until `RunMain`, its output followed and read again with the
+same times, the policy log read from log lines, a command's input and a
+file's upload and download.
 The backend sets `EndpointsWithoutScheme` (see above). What the client
 sends of a profile, a provider, a sandbox's policy and name, and its
 refusals without an SDK call, are tested with the implementation.
@@ -245,7 +351,7 @@ are checked with SDK errors given to the client and, for the refused
 connection, a real SDK client to a closed loopback port. The validation of
 a rejected policy is checked through `CreateSandbox`, and the missing path
 of `Stat` as an operation the SDK lacks. A stream's freedom from the
-30-second bound is checked with `ExecStream`, because `Logs` is unsupported.
+30-second bound is checked with `ExecStream`.
 What the gateway itself takes is checked by the acceptance suite's sandbox
 scenarios against a real gateway (errata 55).
 

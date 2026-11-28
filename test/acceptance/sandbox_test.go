@@ -514,3 +514,113 @@ func sandboxOutlivesHubRestart(t *testing.T) {
 		t.Errorf("the main process's ticks have a gap of %d s, want at most 5: the hub's restart stopped it", gap)
 	}
 }
+
+func TestSandbox_ListsPageAndTheCreateHonoursIdempotencyKey(t *testing.T) {
+	harness.Require(t, harness.Gateway)
+	t.Parallel()
+	hub, cast := gatewayHub(t, "", "default")
+	key, admin := cast.OwnerKey, hub.AdminToken
+	fork := hub.Fork(key, "demo", nil, nil).Slug
+	sandboxes, rules := "/api/v1/workspaces/"+fork+"/sandboxes", "/api/v1/workspaces/demo/sandbox-rules"
+
+	// The lists that are empty only before the first sandbox.
+	for _, l := range []listing{
+		{empty: "/api/v1/sandboxes", credential: admin},
+		{empty: sandboxes, credential: key},
+		{empty: rules, credential: key},
+	} {
+		assertEmptyList(t, hub, l)
+	}
+
+	// Three sandboxes on the fork; the first prints three lines and asks
+	// for three hosts no rule allows, the second does neither.
+	s1 := hub.Sandbox(key, fork, map[string]any{
+		"profile": "default", "command": []string{"sh", "-c", "echo one; echo two; echo three; exec sleep 86400"},
+	})
+	s2 := hub.Sandbox(key, fork, map[string]any{"profile": "default"})
+	hub.Sandbox(key, fork, map[string]any{"profile": "default"})
+	for range 3 {
+		target, _ := harness.Page(t)
+		if code := curl(s1, target); code == 0 {
+			t.Fatalf("sandbox %s reached %s with no rule allowing it", s1.ID, target)
+		}
+	}
+	open := func() []map[string]any {
+		var open []map[string]any
+		for _, p := range hub.Get(key, s1.Path("/proposals")).Items() {
+			if p["state"] == "open" {
+				open = append(open, p)
+			}
+		}
+		return open
+	}
+	harness.EventuallyWithin(t, time.Minute, "three open proposals of sandbox "+s1.ID, func() bool { return len(open()) >= 3 })
+	logs := s1.Path("/logs?source=process")
+	harness.Eventually(t, "the three lines of the main process of sandbox "+s1.ID, func() bool {
+		return len(hub.Get(key, logs).Items()) >= 3
+	})
+
+	lists := map[string]func() listing{
+		"/api/v1/sandboxes":                  func() listing { return listing{path: "/api/v1/sandboxes", credential: admin, id: "id"} },
+		"/api/v1/workspaces/:slug/sandboxes": func() listing { return listing{path: sandboxes, credential: key, id: "id"} },
+		"/api/v1/workspaces/:slug/sandboxes/:id/logs": func() listing {
+			return listing{path: logs, empty: s2.Path("/logs?source=process"), credential: key, id: "line"}
+		},
+		"/api/v1/workspaces/:slug/sandboxes/:id/proposals": func() listing {
+			return listing{path: s1.Path("/proposals"), empty: s2.Path("/proposals"), credential: key, id: "id"}
+		},
+		// Approved for the workspace, the three proposals are demo's rules.
+		"/api/v1/workspaces/:slug/sandbox-rules": func() listing {
+			for _, p := range open() {
+				hub.Call(http.MethodPost, s1.Path("/proposals/"+harness.Str(p["id"])+"/approve"), key,
+					map[string]any{"scope": "workspace", "acknowledge_findings": true}).Want(t, http.StatusOK)
+			}
+			return listing{path: rules, credential: key, id: "id"}
+		},
+	}
+	// A cursor of another list for each: the hub's list gets the fork's.
+	cursorOf := func(path, credential string) string {
+		c := harness.Str(hub.Get(credential, withQuery(path, "limit=1")).Body["next_cursor"])
+		if c == "" {
+			t.Fatalf("GET %s?limit=1 gave no cursor to send to the other lists", path)
+		}
+		return c
+	}
+	ofHub, ofFork := cursorOf("/api/v1/sandboxes", admin), cursorOf(sandboxes, key)
+
+	swept := 0
+	for _, r := range routes {
+		if r.outside != gatewaySwept {
+			continue
+		}
+		swept++
+		if r.create {
+			assertIdempotent(t, hub, r, creation{
+				path: sandboxes, credential: key, body: map[string]any{"profile": "default"},
+				count: func() int { return len(walk(t, hub, key, sandboxes)) },
+			})
+			continue
+		}
+		list, ok := lists[r.path]
+		if !ok {
+			t.Errorf("GET %s: the scenario has no listing for this list route", r.path)
+			continue
+		}
+		l := list()
+		assertEmptyList(t, hub, l)
+		other := ofHub
+		if r.path == "/api/v1/sandboxes" {
+			other = ofFork
+		}
+		assertPages(t, hub, r, l, other)
+	}
+	if swept == 0 {
+		t.Fatal("the route table has no sandbox row to sweep")
+	}
+	// The sandbox the idempotent create made is deleted with the others.
+	for _, obj := range walk(t, hub, key, sandboxes) {
+		if state := obj["state"]; state == "provisioning" || state == "ready" {
+			hub.AdoptSandbox(key, fork, obj)
+		}
+	}
+}

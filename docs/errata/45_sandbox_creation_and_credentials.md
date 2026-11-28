@@ -119,15 +119,16 @@ number of `s`, `m`, `h` or `d`, so those values are usage errors; the tests
 poll through the CLI's own test seam and use `1s`. The behaviour of the
 waiting is the one the package specifies.
 
-## Against a real gateway, a sandbox runs without its main process
+## The main command is given at creation
 
-The provisioning creates the runtime's sandbox for the working directory
-`/workspace` with the profile's base document, and starts the main process
-with `RunMain`. The OpenShell implementation creates the sandbox with the
-directory writable and runs every command in it, which the image must hold
-([erratum 44](44_sandbox_runtime_and_profiles.md), design decision 19
-amended), but answers a base document and `RunMain` `unsupported` with SDK
-v0.1.9. Against a real gateway, a sandbox of a profile without a `policy`
-file and without a `command` is provisioned and becomes ready; one with
-either ends `failed` with `provision_failed`. The behaviour is tested
-against the in-memory runtime.
+The provisioning creates the runtime's sandbox, checks the workspace out
+and then starts the main process with `RunMain`. OpenShell takes the main
+process's command when it creates the sandbox, so the provisioning also
+gives the command to `CreateSandbox` (`runtime.SandboxSpec.Main`), and the
+OpenShell implementation holds the process back until `RunMain`
+([erratum 44](44_sandbox_runtime_and_profiles.md), "What the client does
+inside the sandbox"). The order of the steps is the package's.
+
+Against a real gateway, with SDK v0.1.9, a sandbox of a profile with a
+`policy` file still ends `failed` with `provision_failed`: the
+implementation answers a base document `unsupported`.

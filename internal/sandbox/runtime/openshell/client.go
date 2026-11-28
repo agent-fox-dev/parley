@@ -3,13 +3,21 @@
 // production package of the hub that imports the SDK.
 //
 // Every operation acts in the client's OpenShell workspace, which it passes
-// to every SDK call. An operation the SDK has no call for answers with an
-// error of kind runtime.ErrUnsupported and is not imitated with other calls:
-// ValidatePolicy, GetPolicy, WatchSandboxes, RunMain, MakeDir, Stat, Walk and
-// Logs, and Exec and ExecStream with input on stdin. A request with a part
-// the SDK cannot carry is unsupported too, so that no part is silently
-// dropped (CreateSandbox with a base document, StartSandbox with a policy
-// value or an environment).
+// to every SDK call. An operation neither the SDK nor a command in the
+// sandbox can carry out answers with an error of kind
+// runtime.ErrUnsupported: ValidatePolicy, GetPolicy, WatchSandboxes, MakeDir,
+// Stat and Walk. A request with a part the SDK cannot carry is unsupported
+// too, so that no part is silently dropped (CreateSandbox with a base
+// document, StartSandbox with a policy value or an environment).
+//
+// What the SDK has no call for and the gateway can still do, the client does
+// with commands inside the sandbox (inside.go, logs.go): the main process,
+// which the gateway takes at creation, waits behind a gate until RunMain;
+// its output goes to files that Logs reads, and the policy log is read from
+// the gateway's log lines of the sandbox; the input of Exec and ExecStream
+// travels through a file; Upload and Download, for which the SDK has no
+// transport, write a file from the arguments of printf and print it. These
+// need a POSIX shell in the sandbox's image.
 //
 // The SDK has no working directory at creation: a sandbox is created with
 // its working directory writable in its filesystem policy, and every
@@ -27,8 +35,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,6 +63,10 @@ type Deps struct {
 	// Dial builds the SDK client from its configuration. Nil is
 	// v1.NewClient; a test passes the SDK's in-memory client.
 	Dial func(v1.Config) (v1.ClientInterface, error)
+	// SandboxDir is the directory inside a sandbox where the client keeps
+	// the main process's gate and output and a command's input. Empty is
+	// DefaultSandboxDir.
+	SandboxDir string
 }
 
 // New returns the runtime client of a checked [sandbox] section: it
@@ -93,12 +104,17 @@ func NewWithClient(ci v1.ClientInterface, workspace string, deps Deps) runtime.C
 	if deps.Scrubber == nil {
 		deps.Scrubber = scrub.New()
 	}
-	return &client{sdk: ci, ws: workspace, scrub: deps.Scrubber, reach: runtime.NewReachability(deps.Recorder)}
+	if deps.SandboxDir == "" {
+		deps.SandboxDir = DefaultSandboxDir
+	}
+	return &client{sdk: ci, ws: workspace, dir: deps.SandboxDir, scrub: deps.Scrubber, reach: runtime.NewReachability(deps.Recorder)}
 }
 
 type client struct {
-	sdk   v1.ClientInterface
-	ws    string
+	sdk v1.ClientInterface
+	ws  string
+	// dir is the client's directory inside a sandbox.
+	dir   string
 	scrub *scrub.Scrubber
 	reach *runtime.Reachability
 }
@@ -485,9 +501,45 @@ func (c *client) ApproveProposal(ctx context.Context, sandbox, id string) error 
 		if err != nil {
 			return err
 		}
-		_, err = c.sdk.Policy().ApproveDraftChunk(ctx, c.ws, runtimeName(sandbox), id, ch.ReviewToken)
+		if _, err = c.sdk.Policy().ApproveDraftChunk(ctx, c.ws, runtimeName(sandbox), id, ch.ReviewToken); err != nil {
+			return err
+		}
+		// The gateway adds the rule as it proposed it, which reaches no
+		// address the rule names (addressed): the rule is added again
+		// under its name, which replaces it, with its addresses allowed.
+		if ch.ProposedRule == nil {
+			return nil
+		}
+		rule := *ch.ProposedRule
+		rule.Endpoints = slices.Clone(rule.Endpoints)
+		if !addressed(rule.Endpoints) {
+			return nil
+		}
+		_, err = c.sdk.Config().Update(ctx, c.ws, &v1.ConfigUpdate{
+			Name:            runtimeName(sandbox),
+			MergeOperations: []v1.PolicyMergeOperation{{AddRule: &v1.AddNetworkRule{RuleName: ch.RuleName, Rule: rule}}},
+		})
 		return err
 	})
+}
+
+// addressed lists, on every endpoint for connections whose host is an IP
+// address and that lists no allowed addresses, that address as allowed, and
+// reports whether it changed an endpoint. The gateway lets a connection
+// reach a private address only when the endpoint lists it, whatever its
+// host says, so without this a rule that names such an address would allow
+// nothing. An endpoint with a protocol is left as it is: the gateway
+// refuses one that differs in its addresses from a provider profile's
+// endpoint for the same host, as the hub's own rule would.
+func addressed(endpoints []v1.PolicyNetworkEndpoint) bool {
+	changed := false
+	for i, ep := range endpoints {
+		if ep.Protocol == "" && len(ep.AllowedIPs) == 0 && net.ParseIP(ep.Host) != nil {
+			endpoints[i].AllowedIPs = []string{ep.Host}
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (c *client) RejectProposal(ctx context.Context, sandbox, id, reason string) error {
@@ -574,9 +626,11 @@ type endpointDoc struct {
 
 // networkRule decodes a rule's body into the SDK's network rule, refusing
 // any member it has no field for. An endpoint with a scheme is an HTTP
-// endpoint (httpEndpoints) for each path glob it lists. The providers are
-// not sent: the SDK's rule has no field for them, and the gateway lets an
-// attached provider's credential reach only the endpoints of its profile.
+// endpoint (httpEndpoints) for each path glob it lists, and one whose host
+// is an IP address lists that address as allowed (addressed). The providers
+// are not sent: the SDK's rule has no field for them, and the gateway lets
+// an attached provider's credential reach only the endpoints of its
+// profile.
 func networkRule(op string, rule runtime.Rule) (v1.NetworkPolicyRule, error) {
 	refuse := func(err error) (v1.NetworkPolicyRule, error) {
 		return v1.NetworkPolicyRule{}, unsupported(op, "policy rule "+rule.Name+" is not a network rule the SDK can carry: "+err.Error())
@@ -611,6 +665,7 @@ func networkRule(op string, rule runtime.Rule) (v1.NetworkPolicyRule, error) {
 			r.Endpoints = append(r.Endpoints, httpEndpoints(ep.Host, ep.Port, ep.Paths)...)
 		}
 	}
+	addressed(r.Endpoints)
 	return r, nil
 }
 
@@ -624,11 +679,13 @@ func strictDecode(raw []byte, v any) error {
 
 // CreateSandbox creates the sandbox with its image, resources, environment,
 // providers, labels and a policy (sdkPolicy) in which its working directory
-// is writable and which holds the rules of its policy value. The SDK has no
-// working directory at creation: the image holds the directory, and the
-// commands run in it name it (see the package comment). The SDK takes no
-// policy document, so a request with one is unsupported and does not reach
-// the SDK: a sandbox must not run without the policy it was asked for.
+// is writable and which holds the rules of its policy value. A main command
+// becomes the gateway's main process behind a gate, which RunMain releases
+// (gateScript). The SDK has no working directory at creation: the image
+// holds the directory, and the commands run in it name it (see the package
+// comment). The SDK takes no policy document, so a request with one is
+// unsupported and does not reach the SDK: a sandbox must not run without
+// the policy it was asked for.
 func (c *client) CreateSandbox(ctx context.Context, spec runtime.SandboxSpec) (runtime.SandboxStatus, error) {
 	if len(spec.Policy.Base) > 0 {
 		return runtime.SandboxStatus{}, c.reach.Observe(unsupported(runtime.OpCreateSandbox, "the SDK takes no base policy document at creation"))
@@ -639,6 +696,9 @@ func (c *client) CreateSandbox(ctx context.Context, spec runtime.SandboxSpec) (r
 			return runtime.SandboxStatus{}, err
 		}
 		sp := &v1.SandboxSpec{Environment: cloneMap(spec.Env), Providers: slices.Clone(spec.Providers), Policy: policy}
+		if len(spec.Main) > 0 {
+			sp.Command = c.gated(spec.WorkDir, spec.Main)
+		}
 		if spec.Image != "" || spec.CPU != "" || spec.Memory != "" {
 			sp.Template = &v1.SandboxTemplate{Image: spec.Image}
 			limits := map[string]any{}
@@ -743,12 +803,6 @@ func (c *client) WatchSandboxes(context.Context) (runtime.SandboxWatch, error) {
 	return nil, c.reach.Observe(unsupported(runtime.OpWatchSandboxes, "the SDK watches one named sandbox, not a workspace"))
 }
 
-// RunMain is unsupported: the SDK has no call that starts a main process
-// after creation.
-func (c *client) RunMain(context.Context, string, []string) error {
-	return c.reach.Observe(unsupported(runtime.OpRunMain, "the SDK has no call that starts a main process after creation"))
-}
-
 // gatewayName is a sandbox name the gateway takes: lowercase letters,
 // digits and hyphens, at most 19 of them.
 var gatewayName = regexp.MustCompile(`^[a-z0-9-]{1,19}$`)
@@ -806,13 +860,15 @@ func state(s v1.SandboxStatus) runtime.State {
 // Exec.
 
 // Exec runs a command and collects its output. The SDK's run takes no
-// input, so a request with stdin is unsupported.
+// input: the input of a request that has some is written to a file of the
+// sandbox, which the command reads (inputFile).
 func (c *client) Exec(ctx context.Context, sandbox string, req runtime.ExecRequest) (runtime.ExecResult, error) {
-	if len(req.Stdin) > 0 {
-		return runtime.ExecResult{}, c.reach.Observe(unsupported(runtime.OpExec, "the SDK's run takes no input"))
-	}
 	return call(c, ctx, runtime.OpExec, func(ctx context.Context) (runtime.ExecResult, error) {
-		r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), req.Command, execOptions(req))
+		command, err := c.command(ctx, runtime.OpExec, sandbox, req)
+		if err != nil {
+			return runtime.ExecResult{}, err
+		}
+		r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), command, execOptions(req))
 		if err != nil {
 			return runtime.ExecResult{}, err
 		}
@@ -821,17 +877,33 @@ func (c *client) Exec(ctx context.Context, sandbox string, req runtime.ExecReque
 }
 
 // ExecStream runs a command and delivers its output as it comes, until the
-// command or the caller's context ends. The SDK's stream takes no input, so
-// a request with stdin is unsupported.
+// command or the caller's context ends. Its input travels as Exec's does.
 func (c *client) ExecStream(ctx context.Context, sandbox string, req runtime.ExecRequest) (runtime.ExecStream, error) {
-	if len(req.Stdin) > 0 {
-		return nil, c.reach.Observe(unsupported(runtime.OpExecStream, "the SDK's stream takes no input"))
+	command, err := call(c, ctx, runtime.OpExecStream, func(ctx context.Context) ([]string, error) {
+		return c.command(ctx, runtime.OpExecStream, sandbox, req)
+	})
+	if err != nil {
+		return nil, err
 	}
-	s, err := c.sdk.Exec().Stream(ctx, c.ws, runtimeName(sandbox), req.Command, execOptions(req))
+	s, err := c.sdk.Exec().Stream(ctx, c.ws, runtimeName(sandbox), command, execOptions(req))
 	if err := c.result(ctx, runtime.OpExecStream, err); err != nil {
 		return nil, err
 	}
 	return &execStream{c: c, ctx: ctx, s: s}, nil
+}
+
+// command is the command the SDK runs for a request: the request's own, or,
+// when the request has input, one that gives it that input from a file the
+// client wrote.
+func (c *client) command(ctx context.Context, op, sandbox string, req runtime.ExecRequest) ([]string, error) {
+	if len(req.Stdin) == 0 {
+		return req.Command, nil
+	}
+	file, err := c.inputFile(ctx, op, sandbox, req.Stdin)
+	if err != nil {
+		return nil, err
+	}
+	return withInput(file, req.Command), nil
 }
 
 func (c *client) ExecInteractive(ctx context.Context, sandbox string, req runtime.ExecRequest, size runtime.TerminalSize) (runtime.Terminal, error) {
@@ -925,61 +997,7 @@ func (t *terminal) ExitCode() (int, error) {
 
 func (t *terminal) Close() error { return t.s.Close() }
 
-// Files.
-
-// Upload writes r to a temporary file with mode and uploads it, because the
-// SDK uploads from a local path.
-func (c *client) Upload(ctx context.Context, sandbox, path string, mode fs.FileMode, r io.Reader) error {
-	dir, err := os.MkdirTemp("", "parley-upload-")
-	if err != nil {
-		return c.result(ctx, runtime.OpUpload, err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	local := filepath.Join(dir, "file")
-	f, err := os.OpenFile(local, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode.Perm())
-	if err != nil {
-		return c.result(ctx, runtime.OpUpload, err)
-	}
-	_, err = io.Copy(f, r)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return c.result(ctx, runtime.OpUpload, err)
-	}
-	return c.result(ctx, runtime.OpUpload, c.sdk.Files().Upload(ctx, c.ws, runtimeName(sandbox), local, path))
-}
-
-// Download downloads a file to a temporary file, because the SDK downloads
-// to a local path, and returns it; closing it removes it.
-func (c *client) Download(ctx context.Context, sandbox, path string) (io.ReadCloser, error) {
-	dir, err := os.MkdirTemp("", "parley-download-")
-	if err != nil {
-		return nil, c.result(ctx, runtime.OpDownload, err)
-	}
-	local := filepath.Join(dir, "file")
-	if err := c.sdk.Files().Download(ctx, c.ws, runtimeName(sandbox), path, local); err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, c.result(ctx, runtime.OpDownload, err)
-	}
-	f, err := os.Open(local)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, c.result(ctx, runtime.OpDownload, err)
-	}
-	return &tempFile{File: f, dir: dir}, c.result(ctx, runtime.OpDownload, nil)
-}
-
-type tempFile struct {
-	*os.File
-	dir string
-}
-
-func (t *tempFile) Close() error {
-	err := t.File.Close()
-	_ = os.RemoveAll(t.dir)
-	return err
-}
+// Files. Upload and Download are in inside.go.
 
 // MakeDir is unsupported: the SDK has no call that creates a directory.
 func (c *client) MakeDir(context.Context, string, string, fs.FileMode) error {
@@ -994,15 +1012,6 @@ func (c *client) Stat(context.Context, string, string) (runtime.FileInfo, error)
 // Walk is unsupported: the SDK has no call that lists a directory.
 func (c *client) Walk(context.Context, string, string) ([]runtime.FileInfo, error) {
 	return nil, c.reach.Observe(unsupported(runtime.OpWalk, "the SDK has no call that lists a directory"))
-}
-
-// Logs.
-
-// Logs is unsupported: the SDK's sandbox logs are the gateway's and the
-// supervisor's log lines, which carry neither the main process's output by
-// stream nor the policy log's decisions, and they cannot be followed.
-func (c *client) Logs(context.Context, string, runtime.LogQuery) (runtime.LogStream, error) {
-	return nil, c.reach.Observe(unsupported(runtime.OpLogs, "the SDK has no call that reads the main process's output or the policy log"))
 }
 
 func cloneMap(m map[string]string) map[string]string {

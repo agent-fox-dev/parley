@@ -492,7 +492,7 @@ func (p *provisioning) steps(ctx context.Context) error {
 	err = p.withPolicy(ctx, func(policy runtime.Policy) error {
 		_, err := p.client.CreateSandbox(ctx, runtime.SandboxSpec{
 			Name: id, Image: p.rec.Image, CPU: p.rec.CPU, Memory: p.rec.Memory, GPU: p.rec.GPU, WorkDir: WorkDir,
-			Env: env, Policy: policy, Providers: slices.Clone(p.providers), Labels: map[string]string{LabelSandbox: id},
+			Main: slices.Clone(p.rec.Command), Env: env, Policy: policy, Providers: slices.Clone(p.providers), Labels: map[string]string{LabelSandbox: id},
 		})
 		return err
 	})
