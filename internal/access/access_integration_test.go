@@ -205,14 +205,13 @@ func TestHub_ShowsAnAgentExactlyTheWorkspacesItIsAssignedToAndTheirForks(t *test
 	}
 
 	err := h.Store.Tx(ctx, func(tx *sql.Tx) error {
-		removed, err := access.DeleteAssignment(ctx, tx, "acme", rev)
-		if err == nil && !removed {
-			t.Error("the assignment to remove was not stored")
-		}
-		return err
+		return access.DeleteAssignment(ctx, tx, "acme", rev)
 	})
 	if err != nil {
 		t.Fatalf("remove the assignment: %v", err)
+	}
+	if _, found, err := access.AssignmentOf(ctx, h.Store.Main(), "acme", rev); err != nil || found {
+		t.Errorf("the removed assignment is found = %v (%v), want not found", found, err)
 	}
 	if set := h.readable(t, rev); set.All || len(set.Entries) != 0 {
 		t.Errorf("the agent's readable set after the removal = %+v, want empty", set)

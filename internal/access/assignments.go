@@ -161,17 +161,13 @@ func CountAssignments(ctx context.Context, q Querier, slug string) (int, error) 
 }
 
 // DeleteAssignment removes, in tx, the assignment of the user userID to the
-// workspace slug, and reports whether there was one.
-func DeleteAssignment(ctx context.Context, tx *sql.Tx, slug, userID string) (bool, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE workspace_slug = ? AND user_id = ?`, slug, userID)
-	if err != nil {
-		return false, fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
+// workspace slug. One that is not stored is no error: the caller has read
+// the assignment it removes.
+func DeleteAssignment(ctx context.Context, tx *sql.Tx, slug, userID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE workspace_slug = ? AND user_id = ?`, slug, userID); err != nil {
+		return fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
-	}
-	return n > 0, nil
+	return nil
 }
 
 // Assignments is what the rule asks about the assignments of agents to
@@ -488,7 +484,7 @@ WHERE a.workspace_slug = ? AND u.username = ?`, rec.Slug, username).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("read the assignment of %q to %q: %w", username, rec.Slug, err)
 		}
-		if _, err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
+		if err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
 			return err
 		}
 		if err := s.emitAssignment(ctx, tx, UnassignEventType, rec.Slug, by, username, id); err != nil {
