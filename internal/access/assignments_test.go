@@ -470,3 +470,44 @@ func TestAssignmentRoutes_ChangeNothingWhenTheEventCannotBeWritten(t *testing.T)
 		t.Errorf("the assignments after the failures count %d (%v), amy's kept = %t, want hers alone", n, err, found)
 	}
 }
+
+func TestAgentDelete_KeepsTheAgentAndItsAssignmentsWhenTheEventCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	h := newGuardHub(t)
+	h.identityRoutes()
+	h.ids.RegisterUserRemover(h.svc.RemoveUserAssignments)
+	ctx := context.Background()
+	alice, org := h.user("alice")
+	h.user("bob")
+	rev := h.agent(alice, "rev")
+	seed(t, h.st, repo("acme", alice, org, access.StatusReady))
+	kept := access.Assignment{WorkspaceSlug: "acme", UserID: rev, AssignedBy: alice, CreatedAt: time.Now()}
+	if err := h.st.Tx(ctx, func(tx *sql.Tx) error { return access.InsertAssignment(ctx, tx, kept) }); err != nil {
+		t.Fatalf("store an assignment: %v", err)
+	}
+	h.events.err = errors.New("the event log is full")
+	admin := h.admin()
+
+	// Each way an agent goes: alone, and with its manager.
+	for _, username := range []string{"rev", "alice"} {
+		a := h.do(http.MethodDelete, "/users/"+username, admin)
+		if a.status != http.StatusInternalServerError || decode(t, a).Error.ErrorType != "internal" {
+			t.Errorf("DELETE /users/%s = %d %s, want 500 internal", username, a.status, a.body)
+		}
+		if _, err := identity.UserByUsername(ctx, h.st.Main(), "rev"); err != nil {
+			t.Errorf("after the refused delete of %s the agent is read with %v, want it kept", username, err)
+		}
+		if _, found, err := access.AssignmentOf(ctx, h.st.Main(), "acme", rev); err != nil || !found {
+			t.Errorf("after the refused delete of %s the assignment is found = %t (%v), want it kept", username, found, err)
+		}
+	}
+
+	// A user with no assignment has no event to write, and goes.
+	tried := len(h.events.all())
+	if a := h.do(http.MethodDelete, "/users/bob", admin); a.status != http.StatusNoContent {
+		t.Errorf("DELETE /users/bob, who is assigned to nothing = %d %s, want 204", a.status, a.body)
+	}
+	if n := len(h.events.all()); n != tried {
+		t.Errorf("the delete of a user who is assigned to nothing tried %d events, want none", n-tried)
+	}
+}

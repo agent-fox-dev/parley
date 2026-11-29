@@ -21,9 +21,11 @@ import (
 // and to the assignments.
 // It also refuses, at the start, a route that is public and declares a
 // workspace need, since no access check would run on it.
-// No remover is registered on the identity service: a workspace outlives
-// its owner's and its org's deletion, and a deleted org grants nothing
-// because its memberships go with it.
+// The removal of a user's assignments is registered on the identity service
+// as a user remover (ADR 03), so that an agent's assignments go with the
+// agent, however it is deleted. No other remover is registered there: a
+// workspace outlives its owner's and its org's deletion, and a deleted org
+// grants nothing because its memberships go with it.
 // The service is kept on the composition, so that the event component
 // decides with the same rule and the same memberships.
 //
@@ -60,6 +62,9 @@ func composeAccess(c *Composition) {
 	for _, r := range slices.Concat(svc.TokenRoutes(), svc.AssignmentRoutes()) {
 		c.AddRoute(r)
 	}
+	// The method is read at composition and the service bound at the start:
+	// it reaches its store and emitter when a delete calls it.
+	c.identity.RegisterUserRemover(svc.RemoveUserAssignments)
 	c.addRouteRule(refusePublicNeed)
 	c.AddMaintenanceTask("token_binding_sweep", func(ctx context.Context, _ *Runtime) error {
 		_, err := svc.SweepBindings(ctx)

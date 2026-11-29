@@ -47,9 +47,13 @@ const (
 	UnassignEventType = "parley.workspace.agent_unassign"
 )
 
-// actorAdminToken is the actor type of the admin token, as the event
-// component names it. This package cannot import the component for it.
-const actorAdminToken = "admin_token"
+// actorAdminToken and actorSystem are the actor types of the admin token
+// and of the hub acting on its own, as the event component names them. This
+// package cannot import the component for them.
+const (
+	actorAdminToken = "admin_token"
+	actorSystem     = "system"
+)
 
 // assignmentEvent is the event eventType, AssignEventType or
 // UnassignEventType, of the agent agentID, whose username is username, on

@@ -451,3 +451,47 @@ func (s *Service) emitAssignment(ctx context.Context, tx *sql.Tx, eventType, slu
 	}
 	return nil
 }
+
+// RemoveWorkspaceAssignments removes, in tx, every assignment to the
+// workspace slug. It is the remover of the assignments on the workspace
+// teardown (ADR 07): the rows go in the transaction that deletes the
+// workspace, so a workspace registered again with the slug has nobody
+// assigned. It writes no event: the events of a deleted workspace have no
+// reader, and the delete's own event says what happened. The teardown calls
+// it for a removed task fork too, which has no assignment.
+func RemoveWorkspaceAssignments(ctx context.Context, tx *sql.Tx, slug string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE workspace_slug = ?`, slug); err != nil {
+		return fmt.Errorf("delete the assignments to %q: %w", slug, err)
+	}
+	return nil
+}
+
+// RemoveUserAssignments removes, in tx, every assignment of the user id and
+// records one UnassignEventType for each workspace it was assigned to, with
+// the system as the actor, so that the owner of a workspace learns from its
+// events that a reviewer is gone. It is the remover of the assignments on
+// the delete of a user (ADR 03), which calls it before the user's row goes,
+// so the agent's username is still read here; an event that cannot be
+// written fails the delete. The delete of a person calls it too, and a user
+// with no assignment is left without a read of the users and without an
+// event. The assignments a deleted user made are kept, as a workspace keeps
+// its owner's id.
+func (s *Service) RemoveUserAssignments(ctx context.Context, tx *sql.Tx, id string) error {
+	slugs, err := storeAssignments{q: tx}.AssignedSlugs(ctx, id)
+	if err != nil || len(slugs) == 0 {
+		return err
+	}
+	var username string
+	if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, id).Scan(&username); err != nil {
+		return fmt.Errorf("read the username of the assigned user %q: %w", id, err)
+	}
+	for _, slug := range slugs {
+		if err := s.emitAssignment(ctx, tx, UnassignEventType, slug, assignmentActor{kind: actorSystem}, username, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE user_id = ?`, id); err != nil {
+		return fmt.Errorf("delete the assignments of %q: %w", id, err)
+	}
+	return nil
+}

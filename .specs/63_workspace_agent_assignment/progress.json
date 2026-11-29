@@ -3,7 +3,7 @@
   "spec_id": "63",
   "spec_name": "workspace_agent_assignment",
   "schema_version": 3,
-  "updated_at": "2026-11-29T00:49:46Z",
+  "updated_at": "2026-11-29T00:59:43Z",
   "tasks": [
     {
       "id": 1,
@@ -395,7 +395,52 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/hub:TestAccess_RemovesTheAssignmentsOfADeletedWorkspaceAndWritesNoEventForThem",
+              "failed": {
+                "at": "2026-11-29T00:52:04Z",
+                "tree": "b04435a8801a72431d7be2eb85e919bc15bcd97e"
+              },
+              "passed": {
+                "at": "2026-11-29T00:59:39Z",
+                "tree": "90ce9797120ec30a39a61e6d799fc138c4818a1c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/hub:TestAccess_RemovesTheAssignmentsOfADeletedAgentAndTellsEachWorkspace",
+              "failed": {
+                "at": "2026-11-29T00:52:04Z",
+                "tree": "b04435a8801a72431d7be2eb85e919bc15bcd97e"
+              },
+              "passed": {
+                "at": "2026-11-29T00:59:39Z",
+                "tree": "90ce9797120ec30a39a61e6d799fc138c4818a1c"
+              }
+            },
+            {
+              "test": "./internal/access:TestAgentDelete_KeepsTheAgentAndItsAssignmentsWhenTheEventCannotBeWritten",
+              "failed": {
+                "at": "2026-11-29T00:52:04Z",
+                "tree": "b04435a8801a72431d7be2eb85e919bc15bcd97e"
+              },
+              "passed": {
+                "at": "2026-11-29T00:59:39Z",
+                "tree": "90ce9797120ec30a39a61e6d799fc138c4818a1c"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
