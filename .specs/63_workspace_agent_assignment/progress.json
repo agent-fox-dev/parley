@@ -3,7 +3,7 @@
   "spec_id": "63",
   "spec_name": "workspace_agent_assignment",
   "schema_version": 3,
-  "updated_at": "2026-11-29T00:59:43Z",
+  "updated_at": "2026-11-29T01:11:22Z",
   "tasks": [
     {
       "id": 1,
@@ -444,7 +444,41 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestWorkspaceRetire_SendsTheRouteOnceAndPrintsTheAnswer",
+              "failed": {
+                "at": "2026-11-29T01:00:52Z",
+                "tree": "9f67c80f5a9d578fd9ec46bc1e6d5e648a13f4c7"
+              },
+              "passed": {
+                "at": "2026-11-29T01:11:20Z",
+                "tree": "93ab478e015db120a3aa03ea18e09d06df082b2b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestWorkspace_RefusesABadCommandLineBeforeAnyRequest",
+              "failed": {
+                "at": "2026-11-29T01:00:52Z",
+                "tree": "9f67c80f5a9d578fd9ec46bc1e6d5e648a13f4c7"
+              },
+              "passed": {
+                "at": "2026-11-29T01:11:20Z",
+                "tree": "93ab478e015db120a3aa03ea18e09d06df082b2b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,

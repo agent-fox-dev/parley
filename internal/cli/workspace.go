@@ -119,10 +119,52 @@ func newWorkspaceCommand() *cobra.Command {
 		Args:        []argSpec{slugArg},
 		Auth:        authUser,
 	})
-	return group("workspace", "Register, list, read, change, sync, push, archive, reactivate, reclone and delete the workspaces of the hub, and show a carry-patch workspace's patch status",
+	return group("workspace", "Register, list, read, change, sync, push, archive, reactivate, reclone and delete the workspaces of the hub, show a carry-patch workspace's patch status, and assign the agents that may read a workspace",
 		create, list, get, newWorkspaceUpdateCommand(), newWorkspaceSyncCommand(), newWorkspacePushCommand(),
 		newWorkspaceArchiveCommand(), newWorkspaceReactivateCommand(), newWorkspaceRecloneCommand(), newWorkspaceDeleteCommand(),
-		newWorkspacePatchStatusCommand())
+		newWorkspacePatchStatusCommand(), newWorkspaceAgentCommand())
+}
+
+// newWorkspaceAgentCommand builds parley workspace agent: the agents a
+// workspace's owner lets read the workspace and its task forks. The agent
+// need not be one the caller manages.
+func newWorkspaceAgentCommand() *cobra.Command {
+	const path = "/workspaces/:slug/agents/:username"
+	return group("agent", "Assign, list and remove the agents that may read a workspace and its task forks",
+		declare(command{
+			Name:        "add",
+			Description: "Assign an agent to a workspace you own, so that it reads the workspace and its task forks",
+			Method:      http.MethodPut,
+			Path:        path,
+			Args:        []argSpec{slugArg, agentArg},
+			Auth:        authUser,
+		}),
+		declare(command{
+			Name:        "remove",
+			Description: "Remove an agent's assignment to a workspace you own; the agent no longer reads it",
+			Method:      http.MethodDelete,
+			Path:        path,
+			Args:        []argSpec{slugArg, agentArg},
+			Auth:        authUser,
+			// The hub answers a removal with no body, so the command prints a
+			// document that names the assignment removed.
+			Confirm: func(c *call) any {
+				return struct {
+					Status   string `json:"status"`
+					Slug     string `json:"slug"`
+					Username string `json:"username"`
+				}{"removed", c.args[slugArg.Name], c.args[agentArg.Name]}
+			},
+		}),
+		declare(command{
+			Name:        "list",
+			Description: "List the agents assigned to a workspace, by username",
+			Method:      http.MethodGet,
+			Path:        "/workspaces/:slug/agents",
+			Args:        []argSpec{slugArg},
+			Auth:        authUser,
+		}),
+	)
 }
 
 // safetyCopyRequestTimeout bounds the requests of parley workspace archive
