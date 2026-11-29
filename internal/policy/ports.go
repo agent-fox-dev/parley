@@ -16,12 +16,20 @@ type EventWriter interface {
 	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
 }
 
-// Users is what the validator asks about the users a document names: whether
-// a user record with exactly that username exists, whatever its status. A
-// failure of the lookup is returned as an error, never as false, so that a
-// document is not refused for an unknown user the store could not read.
+// Users is what the validator asks about the users a document names, each
+// by exactly the username and whatever the user's status: whether a user
+// record exists, whether the user is an agent, and whether the user is an
+// agent assigned to a workspace. A failure of a lookup is returned as an
+// error, never as false, so that a document is not refused for a user or
+// an assignment the store could not read.
 type Users interface {
 	UserExists(ctx context.Context, username string) (bool, error)
+	// IsAgent reports whether the user username is an agent; it is false
+	// when nobody has the username.
+	IsAgent(ctx context.Context, username string) (bool, error)
+	// AssignedAgent reports whether username is that of an agent assigned
+	// to the workspace slug.
+	AssignedAgent(ctx context.Context, slug, username string) (bool, error)
 }
 
 // Querier is what a read goes through: the store's *sql.DB or the caller's

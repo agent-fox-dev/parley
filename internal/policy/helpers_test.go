@@ -138,6 +138,16 @@ func (w *world) addWorkspace(t *testing.T, slug, owner string) string {
 	return dir
 }
 
+// agent creates the agent username, managed by manager, assigns it to api,
+// and returns its id and a token of it holding changes:read and
+// changes:approve.
+func (w *world) agent(t *testing.T, manager, username string) (id, token string) {
+	t.Helper()
+	id = w.CreateAgent(t, manager, username)
+	w.AssignAgent(t, "api", id, w.dana)
+	return id, w.IssuePAT(t, identity.PATSpec{UserID: id, Permissions: []string{"changes:read", "changes:approve"}})
+}
+
 // commit writes to the repository at dir a commit on top of from (a
 // commit id or a branch), or a root commit for from "", that sets each
 // file of files to its content and then runs the fast-import file

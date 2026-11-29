@@ -104,7 +104,7 @@ func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
 			return server.InvalidRequest("request body must be one JSON object")
 		}
 	}
-	doc, err := Validate(ctx, raw, c.deps.Users)
+	doc, err := Validate(ctx, raw, slug, c.deps.Users)
 	if inv := (*InvalidPolicyError)(nil); errors.As(err, &inv) {
 		return inv.APIError()
 	}
@@ -191,7 +191,7 @@ func (c *Component) evaluatePolicy(w http.ResponseWriter, r *http.Request) error
 	doc := &stored.Document
 	if raw, given := body["policy"]; given {
 		// The candidate's size is the length of its JSON text as sent.
-		candidate, err := Validate(ctx, raw, c.deps.Users)
+		candidate, err := Validate(ctx, raw, slug, c.deps.Users)
 		if inv := (*InvalidPolicyError)(nil); errors.As(err, &inv) {
 			return inv.APIError()
 		}

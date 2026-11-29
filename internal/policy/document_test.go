@@ -1,32 +1,76 @@
 package policy_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
 
-// knownUsers answers the validator's user lookup from a fixed set of
-// usernames; err, when set, is the lookup's own failure.
+// knownUsers answers the validator's lookups from fixed sets of usernames:
+// names are the persons, agents the agents, and assigned the agents assigned
+// to each workspace. err, when set, is the failure of every lookup, and
+// agentErr that of the lookups of agents and assignments only.
 type knownUsers struct {
-	names map[string]bool
-	err   error
+	names    map[string]bool
+	agents   map[string]bool
+	assigned map[string]map[string]bool
+	err      error
+	agentErr error
 }
 
 func (u knownUsers) UserExists(_ context.Context, username string) (bool, error) {
 	if u.err != nil {
 		return false, u.err
 	}
-	return u.names[username], nil
+	return u.names[username] || u.agents[username], nil
 }
 
-var users = knownUsers{names: map[string]bool{"dana": true, "blocked-bob": true}}
+func (u knownUsers) IsAgent(_ context.Context, username string) (bool, error) {
+	if err := cmp.Or(u.err, u.agentErr); err != nil {
+		return false, err
+	}
+	return u.agents[username], nil
+}
+
+func (u knownUsers) AssignedAgent(_ context.Context, workspace, username string) (bool, error) {
+	if err := cmp.Or(u.err, u.agentErr); err != nil {
+		return false, err
+	}
+	return u.agents[username] && u.assigned[workspace][username], nil
+}
+
+// users are the persons dana and blocked-bob and the agents rev, sec and a0
+// to a10, assigned to api, loose, assigned to no workspace, and away,
+// assigned to web only.
+var users = func() knownUsers {
+	u := knownUsers{
+		names:    map[string]bool{"dana": true, "blocked-bob": true},
+		agents:   map[string]bool{"rev": true, "sec": true, "loose": true, "away": true},
+		assigned: map[string]map[string]bool{"api": {"rev": true, "sec": true}, "web": {"away": true}},
+	}
+	for i := range 11 {
+		name := "a" + strconv.Itoa(i)
+		u.agents[name], u.assigned["api"][name] = true, true
+	}
+	return u
+}()
+
+// agentList is the JSON list of the agents a0 to a(n-1).
+func agentList(n int) string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = `"a` + strconv.Itoa(i) + `"`
+	}
+	return "[" + strings.Join(names, ", ") + "]"
+}
 
 // threeRules is a document with a rule for docs, one for billing limited to
 // some targets, and one that blocks secrets.
@@ -42,12 +86,13 @@ const threeRules = `{
 
 // owner is the requirement every absent member leaves.
 func owner() policy.Require {
-	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}}
+	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
 }
 
+// validate validates raw as a document for the workspace api.
 func validate(t *testing.T, raw string) (*policy.Document, error) {
 	t.Helper()
-	return policy.Validate(context.Background(), []byte(raw), users)
+	return policy.Validate(context.Background(), []byte(raw), "api", users)
 }
 
 func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
@@ -62,8 +107,8 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
 		{"three rules", threeRules, policy.Document{Default: owner(), Rules: []policy.Rule{
 			{Name: "docs", Paths: []string{"docs/**", "**/*.md"}, Exclude: []string{"docs/internal/**"}, Require: owner()},
 			{Name: "billing", Paths: []string{"billing/**"}, Exclude: []string{}, Targets: []string{"main", "release/*"},
-				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true}},
-			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true}},
+				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}}},
+			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}}},
 		}}},
 		{"rule of name, paths and an empty require", `{"rules": [{"name": "a", "paths": ["a/**"], "require": {}}]}`,
 			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a/**"}, Exclude: []string{}, Require: owner()}}}},
@@ -71,9 +116,22 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
 			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
 		{"ten approvals and a name of 63 characters", `{"rules": [{"name": "` + long + `", "paths": ["a"], "require": {"approvals": 10, "approvers": ["member"]}}]}`,
 			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: long, Paths: []string{"a"}, Exclude: []string{},
-				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}}}}}},
+				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}}}}}},
 		{"path glob of 255 characters", `{"rules": [{"name": "a", "paths": ["` + glob + `"], "require": {}}]}`,
 			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{glob}, Exclude: []string{}, Require: owner()}}}},
+		{"a requirement that names no agent", `{"default": {"approvals": 1}, "rules": [{"name": "a", "paths": ["a"], "require": {"checks": ["test"]}}]}`,
+			policy.Document{Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
+				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}}}}}},
+		{"no agents and fresh_agents false, as written", `{"default": {"agents": [], "fresh_agents": false}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": [], "fresh_agents": false}}]}`,
+			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
+		{"agents in the order given, and fresh_agents", `{"default": {"agents": ["rev"]}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": ["sec", "rev"], "fresh_agents": true}}]}`,
+			policy.Document{Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}}}},
+		{"ten agents", `{"default": {"agents": ` + agentList(10) + `}}`,
+			policy.Document{Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{},
+				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}}, Rules: []policy.Rule{}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -190,6 +248,23 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
 		{"checks a string", `"checks": "test"`, "checks"},
 		{"fresh_checks a string", `"fresh_checks": "yes"`, "fresh_checks"},
 		{"block a number", `"block": 1`, "block"},
+		{"agents a string", `"agents": "rev"`, "agents"},
+		{"agents an object", `"agents": {}`, "agents"},
+		{"agents null", `"agents": null`, "agents"},
+		{"eleven agents", `"agents": ` + agentList(11), "agents"},
+		{"eleven agents, one of them not a string", `"agents": [3, "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"]`, "agents"},
+		{"agent not a string", `"agents": ["rev", 3]`, "agents[1]"},
+		{"agent named twice", `"agents": ["rev", "sec", "rev"]`, "agents[2]"},
+		{"agent nobody is", `"agents": ["rev", "nobody"]`, "agents[1]"},
+		{"agent that is a person", `"agents": ["dana"]`, "agents[0]"},
+		{"agent that is not assigned", `"agents": ["loose"]`, "agents[0]"},
+		{"agent assigned to another workspace only", `"agents": ["away"]`, "agents[0]"},
+		{"agent in another letter case", `"agents": ["REV"]`, "agents[0]"},
+		{"agent with the user: prefix", `"agents": ["user:rev"]`, "agents[0]"},
+		{"fresh_agents a string", `"fresh_agents": "yes"`, "fresh_agents"},
+		{"fresh_agents null", `"fresh_agents": null`, "fresh_agents"},
+		{"approver that is an agent", `"approvers": ["owner", "user:rev"]`, "approvers[1]"},
+		{"approver that is an agent of no workspace", `"approvers": ["user:loose"]`, "approvers[0]"},
 	}
 	for _, r := range requirements {
 		rows = append(rows,
@@ -219,10 +294,30 @@ func TestValidate_RefusesAnApproverWhoIsNoUser(t *testing.T) {
 	}
 
 	failure := errors.New("disk I/O error")
-	nf, err = policy.Validate(context.Background(), []byte(billing), knownUsers{err: failure})
+	nf, err = policy.Validate(context.Background(), []byte(billing), "api", knownUsers{err: failure})
 	var invalid *policy.InvalidPolicyError
 	if nf != nil || !errors.Is(err, failure) || errors.As(err, &invalid) {
 		t.Fatalf("with a failing lookup: %v, %v; want the lookup's failure", nf, err)
+	}
+}
+
+func TestValidate_FailsWhenAnAgentOrAnAssignmentCannotBeLookedUp(t *testing.T) {
+	failure := errors.New("disk I/O error")
+	failing := users
+	failing.agentErr = failure
+	for name, raw := range map[string]string{
+		"a required agent":            `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["rev"]}}]}`,
+		"a required agent in default": `{"default": {"agents": ["rev"]}}`,
+		"a required agent nobody is":  `{"default": {"agents": ["nobody"]}}`,
+		"an approver named as a user": `{"default": {"approvers": ["user:dana"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			nf, err := policy.Validate(context.Background(), []byte(raw), "api", failing)
+			var invalid *policy.InvalidPolicyError
+			if nf != nil || !errors.Is(err, failure) || errors.As(err, &invalid) {
+				t.Fatalf("= %v, %v; want the lookup's failure and no refusal of the document", nf, err)
+			}
+		})
 	}
 }
 
@@ -266,6 +361,8 @@ func TestValidate_ReportsTheFirstViolation(t *testing.T) {
 		{"name before paths", `{"rules": [{"name": "X", "paths": [], "require": {}}]}`, at("X", 0, "name")},
 		{"exclude before require", inRule(`"exclude": ["/a"], "require": {"approvals": 11}`), at("r", 0, "exclude[0]")},
 		{"approvers before checks", `{"default": {"checks": ["A"], "approvers": []}}`, inDefault("approvers")},
+		{"block before agents", `{"default": {"agents": "rev", "block": 1}}`, inDefault("block")},
+		{"agents before fresh_agents", `{"default": {"fresh_agents": 1, "agents": "rev"}}`, inDefault("agents")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
