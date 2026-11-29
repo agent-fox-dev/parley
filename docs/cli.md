@@ -1122,7 +1122,10 @@ parley change land demo 12 --wait
 A workspace's policy can require approvals and passing checks before a
 change lands (see [`parley land` and `parley policy`](#parley-land-and-parley-policy)).
 A reviewer, human or agent, records a verdict; a CI job or a test agent
-reports a check. Both attach to a version of the change, the latest unless
+reports a check. A review agent that the policy names in `agents` approves
+with its own token (`parley change approve` under `--api-key` or
+`PARLEY_API_KEY` set to the agent's token); its verdict counts for its own
+entry of the requirement and never as a person's approval. Both attach to a version of the change, the latest unless
 `--version` names another.
 
 ```sh
@@ -1255,7 +1258,33 @@ paths = ["billing/**"]
 [rules.require]
 approvals = 1
 checks = ["test"]
+
+[[rules]]
+name = "deploy"
+paths = ["deploy/**"]
+
+[rules.require]
+agents = ["sec-review"]
 ```
+
+The rule `deploy` needs the approval of the review agent `sec-review`. The
+hub refuses a policy that names an agent which is not assigned to the
+workspace, so set a reviewer up in this order:
+
+```sh
+parley agent create sec-review
+parley agent token create sec-review --name ci \
+  --permissions changes:read,changes:approve,git:read,workspaces:read
+parley workspace agent add demo sec-review
+parley policy set demo --file policy.toml
+```
+
+`fresh_agents = true` in a requirement counts only a verdict the agent gave
+on the version itself, not one carried over a rebase. Removing the agent
+from the workspace (`parley workspace agent remove`) leaves the policy as
+it is: changes that need the agent wait again, and the owner lands one with
+`parley change land --override <reason>` or takes the name out of the
+policy.
 
 Two safeguards protect a policy from accidents. An empty file or an empty
 stdin is refused, because the empty policy lets every change land and a

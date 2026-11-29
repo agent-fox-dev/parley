@@ -1293,7 +1293,10 @@ is `204` with no body, and the agent's tokens are answered `401`
 `unauthenticated` from the next request on. Each workspace the agent was
 assigned to gets one `parley.workspace.agent_unassign` event with the actor
 `system` (see
-[Agents assigned to a workspace](#agents-assigned-to-a-workspace)). You and
+[Agents assigned to a workspace](#agents-assigned-to-a-workspace)), and its
+draft and open changes are evaluated again in the same transaction, as when
+an assignment is removed: a policy that names the agent keeps the name and
+shows the agent `pending`. You and
 your other agents are
 untouched. The admin token deletes the agent of any manager. The errors are
 those of the read.
@@ -1546,7 +1549,8 @@ body. Afterwards the user's former keys and tokens are answered `401`
 `unauthenticated`, like credentials that never existed. A deleted agent,
 the user's own agents included, leaves the workspaces it was assigned to,
 each with one `parley.workspace.agent_unassign` event whose actor is
-`system`. The delete is
+`system`, and the draft and open changes of each of those workspaces are
+evaluated again in the same transaction. The delete is
 atomic: if any part of it fails, nothing was removed and you can retry.
 
 | Error | When |
@@ -2155,8 +2159,13 @@ is deleted. `created_at` is the instant of the first `PUT`.
 **`PUT /api/v1/workspaces/{slug}/agents/{username}`** assigns the agent
 with exactly that username. It takes no body, needs write access to the
 workspace (its owner, or the admin token) and answers `201` with the
-assignment. Repeating it answers `200` with the stored assignment
-unchanged, whoever calls, and writes nothing. After the shared checks the
+assignment. In the same transaction every draft and open change of the
+workspace, those from its task forks included, is evaluated again
+([The landing of a change](#the-landing-of-a-change)), so a verdict the
+agent already gave counts at once where the policy names it, and a change
+that became landable has its `parley.change.ready`; the policy document is
+not changed. Repeating it answers `200` with the stored assignment
+unchanged, whoever calls, and writes and evaluates nothing. After the shared checks the
 refusals come in this order, so an answer tells nothing of an agent to a
 caller who may not assign:
 
@@ -2179,7 +2188,14 @@ assignment and nothing else: the agent, its tokens and its other
 assignments stay. It needs what `PUT` needs, answers `204` with no body,
 and works on an archived workspace, so that you can shut a reviewer out of
 a workspace you archived. From the next request on the workspace answers
-the agent `404` `not_found`, as a slug that does not exist. A bound PAT is
+the agent `404` `not_found`, as a slug that does not exist. In the same
+transaction every draft and open change of the workspace is evaluated
+again: a requirement that names the agent shows it `pending`, and a landing
+that was `ready` on its approval is `pending`. The policy document is not
+changed and still names the agent; land with an `override`, assign the
+agent again, or take the name out of the policy. If a change cannot be
+evaluated, the request fails `500` `internal` and the assignment is as
+before; the same holds for `PUT`. A bound PAT is
 `403` `token_bound`, a task fork `400` `invalid_request`, and an agent that
 is not assigned, a person and a username nobody has are all `404`
 `not_found` with the message `assignment not found`.
@@ -5268,7 +5284,8 @@ outcome.
   until the change below has landed, and is then landed in turn.
 - The attempt runs with the rights of the user who set the flag, checked at
   that moment: the user must still exist, not be blocked, and be the owner
-  or (while `land.by_author` is on) the author. A flag set with a
+  or (while `land.by_author` is on) the author. An agent that set the flag
+  must also have a manager who is not blocked, as for its tokens. A flag set with a
   [path-limited token](#path-limits) holds every file of the change to that
   token's paths. When the check fails, the hub clears the flag and writes
   `parley.change.land_fail` with `reason` `not_permitted`.
@@ -5429,6 +5446,14 @@ with different content starts with no approvals. A version that only moved
 version) keeps the approvals, which the hub carries over, and its check
 results still apply unless the rule asks for `fresh_checks`.
 
+A rule can also need the verdict of a named **review agent**
+([an agent](#agents-users-that-only-review) assigned to the workspace), in
+`agents`. That is a requirement of its own, apart from `approvals`: an
+agent's verdict counts only where a rule names that agent and never as a
+person's approval, and a person's approval never stands in for the agent's.
+So a rule can say "one person and the security agent", and assigning a
+reviewer to a workspace satisfies no rule that was written for people.
+
 ### How policy is written and evaluated
 
 The policy is one JSON document: ordered `rules` and a `default`. For
@@ -5445,7 +5470,9 @@ example:
      "require": {"approvals": 1, "approvers": ["owner", "user:dana"],
                  "checks": ["test", "billing-e2e"], "fresh_checks": true}},
     {"name": "secrets", "paths": ["deploy/secrets/**"],
-     "require": {"block": true}}
+     "require": {"block": true}},
+    {"name": "deploy", "paths": ["deploy/**"],
+     "require": {"approvals": 1, "agents": ["sec-review"]}}
   ]
 }
 ```
@@ -5455,7 +5482,15 @@ except under `docs/internal/`. A file under `billing/`, in a change into
 `main` or a `release/*` branch, needs one approval from the workspace owner
 or the user `dana`, and the checks `test` and `billing-e2e` passed on
 exactly the version being landed. Nothing under `deploy/secrets/` lands
-through a change. Every other file needs the `test` check.
+through a change. Any other file under `deploy/` needs one approval from
+the owner and the approval of the agent `sec-review`. Every other file
+needs the `test` check.
+
+A document can name only an agent that is assigned to the workspace when
+the document is written, so the order of setting up a reviewer is: create
+the agent (`POST /api/v1/user/agents`), assign it
+(`PUT /api/v1/workspaces/{slug}/agents/{username}`), then name it in the
+policy.
 
 Each file of a change (the files that differ between the base and the head
 of its current version, a renamed file under both paths) selects the
@@ -5481,6 +5516,13 @@ commits.
 | `checks` | names of checks that must be `passed`: lower-case letters, digits, `_`, `.` and `-`, at most 63 characters; default none |
 | `fresh_checks` | `true` counts only results reported on the version itself, not on an earlier patch-equivalent one; default `false` |
 | `block` | `true`: a change touching a matching file cannot land; default `false` |
+| `agents` | usernames of agents that must each approve: at most 10, none twice, each the exact username of an agent assigned to the workspace when the document is written; default none |
+| `fresh_agents` | `true` counts only an agent's verdict given on the version itself, not one carried from an earlier patch-equivalent version; default `false` |
+
+The usernames in `agents` are checked when the document is written, and not
+again: an agent that is later unassigned or deleted stays in the text, and
+its requirement stays unsatisfied until you assign the agent again or take
+the name out. A `user:<username>` entry of `approvers` cannot name an agent.
 
 The document is at most 65,536 bytes. Every replacement is a new
 `revision`, numbered from 1; the hub keeps the 50 newest. A workspace that
@@ -5498,7 +5540,7 @@ a `reason` when a structural cause blocks it.
 | `status` | Meaning |
 |---|---|
 | `ready` | every requirement is satisfied, or there is none |
-| `pending` | a requirement lacks approvals or a passed check, or has an outstanding rejection. It can become `ready`, and the owner may land over it with an `override` |
+| `pending` | a requirement lacks approvals, a passed check or the approval of a required agent, or has an outstanding rejection, an agent's included. It can become `ready`, and the owner may land over it with an `override` |
 | `blocked` | a requirement has `block`, the change is a draft (`reason` `draft`), or the change cannot land as it is (`reason` `target_not_found`, `nothing_to_land`, `unrelated_history` or `merge_commits`). No approval or override lifts it |
 
 Each requirement says what is missing:
@@ -5510,18 +5552,33 @@ Each requirement says what is missing:
 | `approvals` | `required`, `counted` (the approvals on this version that count) and `approvers` |
 | `checks` | each check with its `status`: `passed`, `failed` or `pending` (no result yet) |
 | `block` | the rule's `block` |
-| `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding and every check passed |
+| `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding, every check passed and every agent approved |
+| `agents` | each agent the rule names, in the rule's order, as `{"username", "status"}`; `[]` for a rule that names none |
+
+An agent's `status` is `approved` or `rejected` after the verdict the agent
+has on this version, and `pending` when it has none. A verdict carried from
+a patch-equivalent version gives the status too, unless the rule has
+`fresh_agents`: then the entry is `pending` until the agent gives a verdict
+on the version itself. An entry is also `pending`, whatever verdicts were
+given, while its username names no agent assigned to the workspace: the
+agent was unassigned or deleted. A verdict belongs to the agent that gave
+it, so an agent created later under the same username starts `pending`. A
+requirement held back only by its agents, a rejection included, leaves the
+landing `pending`, never `blocked`. A landing stored before the hub knew
+`agents` shows the member from its next evaluation on; read an absent
+member as `[]`.
 
 The hub evaluates the landing again whenever its inputs change: a new
 version, a retarget, a move between draft and open, a restore, an approval
-given or withdrawn, a check reported, a replacement of the policy, and once
+given or withdrawn, a check reported, a replacement of the policy, an agent
+assigned to the workspace, unassigned from it or deleted, and once
 more at the moment of a land. When an open change becomes landable (`ready`
 and `mergeable` `clean`) the hub writes one `parley.change.ready` event,
 which is what [automatic landing](#automatic-landing) and waiting agents
 react to. A land of a change that is not `ready` ends `blocked` and is
 answered `409` `policy_blocked`; the attempt's `blocked.requirements` is
-this same list, so the answer itself says which approval or check is
-missing.
+this same list, so the answer itself says which approval, check or agent
+is missing.
 
 ### Worked example: from pending to landed
 
@@ -5540,12 +5597,12 @@ Under the document above, stored as revision 1:
 {"policy_revision":1,"status":"pending","requirements":[
  {"rule":"docs","paths":["docs/a.md"],
   "approvals":{"required":0,"counted":0,"approvers":["owner"]},
-  "checks":[],"block":false,"satisfied":true},
+  "checks":[],"block":false,"satisfied":true,"agents":[]},
  {"rule":"billing","paths":["billing/a.go"],
   "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"]},
   "checks":[{"name":"test","status":"pending"},
             {"name":"billing-e2e","status":"pending"}],
-  "block":false,"satisfied":false}]}
+  "block":false,"satisfied":false,"agents":[]}]}
 ```
 
 Once the change is open as `demo#1`, the CI runner reports its result with
@@ -5596,16 +5653,20 @@ included.
 ```json
 {"revision":2,
  "default":{"approvals":0,"approvers":["owner"],"checks":[],
-            "fresh_checks":false,"block":false},
+            "fresh_checks":false,"block":false,
+            "agents":[],"fresh_agents":false},
  "rules":[{"name":"all","paths":["**"],"exclude":[],
    "require":{"approvals":2,"approvers":["owner"],"checks":[],
-              "fresh_checks":false,"block":false}}],
+              "fresh_checks":false,"block":false,
+              "agents":[],"fresh_agents":false}}],
  "updated_at":"2026-11-16T10:00:03Z",
  "updated_by":{"actor_type":"admin_token","actor_id":null,"username":null}}
 ```
 
 The document comes back in normal form: every requirement member present
-with its default, `targets` only on a rule that gave it. `updated_at` and
+with its default, `targets` only on a rule that gave it. A revision stored
+before the hub knew `agents` and `fresh_agents` reads with `[]` and `false`
+at its unchanged revision. `updated_at` and
 `updated_by` are `null` at revision 0. The header `ETag` carries the
 revision in double quotes; send it back as `If-Match` when you replace the
 policy. `?revision=N` answers an earlier revision while it is kept, `404`
@@ -5628,7 +5689,7 @@ one `parley.policy.update` event.
 
 | Error | When |
 |---|---|
-| `400` `invalid_policy` | the document breaks a rule of the format. `error.details` names the first violation: `rule` (the rule's name, `default`, or `null` for the document as a whole), `index` (the rule's zero-based position) and `field` (for example `require.approvals` or `approvers[0]`) |
+| `400` `invalid_policy` | the document breaks a rule of the format. `error.details` names the first violation: `rule` (the rule's name, `default`, or `null` for the document as a whole), `index` (the rule's zero-based position) and `field` (for example `require.approvals` or `approvers[0]`; a field of a rule's requirement starts with `require.`, one of `default` does not). For agents: `agents` when it is not a list or has more than 10 entries; `agents[i]` for an entry that is not a string, repeats an earlier one, or is not the exact username of an agent assigned to `{slug}` (a username nobody has, a person, an agent that is not assigned here, another letter case: all the same answer); `fresh_agents` when it is not a boolean; `approvers[i]` for a `user:` entry that names an agent |
 | `400` `not_supported_on_fork` | `{slug}` is a task fork: set the policy of its parent |
 | `412` `revision_mismatch` | the policy was replaced since the revision in `If-Match`: read it again, merge, and retry |
 | `409` `workspace_archived` | the workspace is archived |
@@ -5652,12 +5713,15 @@ The body has exactly one of `paths` and `change`:
 The answer is `policy_revision` (the stored revision, also when a candidate
 was evaluated), and the `status` and `requirements` of
 [a landing](#the-landing-of-a-change) as they would be with no approval and
-no check result: every `counted` is `0` and every check `pending`. It does
+no check result: every `counted` is `0`, every check `pending` and every
+named agent `pending`. It does
 not consider the state of the change, so a draft is not `blocked` for being
 a draft.
 
 Errors: `400` `invalid_request` for a malformed body, `400` `invalid_policy`
-for a bad candidate (with `details` as for `PUT`), `404` `change_not_found`
+for a bad candidate (with `details` as for `PUT`: a candidate is held to the
+same rules, the agents it names must be assigned to `{slug}`, so on a task
+fork, which has no assignments, a candidate can name none), `404` `change_not_found`
 for a change that does not exist or that a fork-bound token may not see.
 
 ### `POST /api/v1/workspaces/{slug}/changes/{number}/approvals`
@@ -5688,6 +5752,16 @@ Whether a verdict **counts** toward a requirement is decided by two rules:
 A counted `reject` keeps its requirement unsatisfied until its author
 replaces or withdraws it, or a version with different content arrives.
 
+The verdict of an **agent** follows another rule. It counts toward no
+approver form: it is never part of `approvals.counted`, whether the form is
+`owner`, `member` or a `user:` entry stored before its username became an
+agent's, and its `reject` is no outstanding rejection there. It gives the
+status of the agent's own entry in the `agents` of each requirement whose
+rule names the agent, and nothing else. A person's verdict changes no entry
+of `agents`. An agent gives, replaces and withdraws its verdict with these
+same routes; its token needs `changes:approve`, and `changes:read` to read
+the change it judges.
+
 You have one verdict per version: the first is answered `201`, a later one
 replaces it and is answered `200`. A verdict on an earlier version that the
 current one is patch-equivalent to is carried forward to the current
@@ -5704,7 +5778,10 @@ version. The hub writes `parley.change.approve` or `parley.change.reject`.
 
 `counts_for` lists the rules of the change's requirements this verdict
 counts toward, `[]` when it counts for none or is not on the current
-version. `carried_from` is the version the verdict was first given on, for
+version. For an agent's verdict they are the rules whose `agents` entry for
+that agent takes its status from this verdict: none for a copy carried
+under `fresh_agents`, and none while the agent is not assigned or no rule
+names it. `carried_from` is the version the verdict was first given on, for
 a copy carried to a patch-equivalent version; else `null`.
 
 Errors: `404` `change_not_found`; `404` `not_found` for a version the

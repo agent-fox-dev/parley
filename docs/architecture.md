@@ -469,7 +469,14 @@ of a repository it cannot see. Assignments are removed in the transaction
 that deletes their workspace
 ([ADR 07](adr/07-register-the-teardown-collaborators-on-the-workspace-service.md))
 or their agent (ADR 03, below); the second writes an event to each
-workspace the agent leaves.
+workspace the agent leaves. A package whose data depends on who is assigned
+registers an **assignment observer** on the access service while the hub is
+composed (the pattern of
+[ADR 08](adr/08-register-the-push-collaborators-on-the-ref-writer.md)); the
+observers are called with the transaction and the workspace's slug after a
+first assignment is stored, after one is removed, and once per workspace
+when a deleted agent's assignments go, and an observer's error fails the
+transaction. The landing policy registers the one observer there is.
 
 A caller with level none gets `404 not_found`, with exactly the answer an
 unknown slug gets, on every surface. This is deliberate: a `403` would
@@ -992,17 +999,28 @@ ordered rules, replaced as a whole by the owner and numbered by revision
 
 For each file a change touches, the first rule whose paths and target
 branches match is selected, else `default`. Each selected rule is one
-**requirement**: so many counted approvals, these checks passed, or a
+**requirement**: so many counted approvals, these checks passed, the
+approval of each agent the rule names in `agents`, or a
 block. The result is stored on the change as `landing`, with status
 `ready`, `pending` or `blocked`, and re-evaluated on every version,
-verdict, check report and policy update. `POST …/policy/evaluate` previews
+verdict, check report and policy update. A policy update re-evaluates every
+draft and open change of the workspace in its transaction
+(`ReevaluateWorkspace`, `internal/policy/reevaluate.go`), and the same pass
+runs, as an assignment observer of the access service, when an agent is
+assigned to the workspace, unassigned from it or deleted. `POST …/policy/evaluate` previews
 what a set of paths or a change would need, without writing anything.
 
 Approvals and checks attach to a **version**, so evidence refers to exact
 commits. An **approval** is a user's verdict on a version. It counts when
 the user is among the rule's approvers and the verdict was not given with
 a credential that created any version of the change: a person approving
-their agent's work counts, an agent approving its own push does not. A
+their agent's work counts, an agent approving its own push does not. The
+verdict of a user of kind agent counts toward no approver form; it gives
+the status of that agent's entry in the `agents` of a requirement whose
+rule names it, resolved at each evaluation to the agent of exactly that
+username assigned to the change's workspace and matched by user id, so
+that a later agent of the same username inherits nothing. With
+`fresh_agents` a carried copy gives no status. A
 **check** is a named result reported by an external runner; the hub runs
 no builds. Both carry over to a patch-equivalent version, so a rebase or
 restack does not discard review.
