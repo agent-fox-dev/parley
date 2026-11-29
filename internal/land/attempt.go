@@ -128,10 +128,6 @@ func (a Attempt) MarshalJSON() ([]byte, error) {
 	if commits == nil {
 		commits = []Commit{}
 	}
-	var finishedAt *timefmt.Time
-	if a.FinishedAt != nil {
-		finishedAt = new(timefmt.Time(*a.FinishedAt))
-	}
 	return json.Marshal(struct {
 		ID             string                  `json:"id"`
 		Workspace      string                  `json:"workspace_slug"`
@@ -157,7 +153,7 @@ func (a Attempt) MarshalJSON() ([]byte, error) {
 	}{
 		a.ID, a.Workspace, a.TargetBranch, a.Numbers(), a.Status, a.Trigger, a.Strategy, a.Attempts, a.OntoSHA, a.LandedSHA,
 		a.Noop, commits, a.Conflict, a.Blocked, a.Error, a.Override, a.PolicyRevision, a.RequestedBy, a.SessionID,
-		timefmt.Time(a.CreatedAt), finishedAt,
+		timefmt.Time(a.CreatedAt), timefmt.Optional(a.FinishedAt),
 	})
 }
 

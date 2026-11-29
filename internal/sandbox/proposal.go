@@ -544,14 +544,10 @@ func proposalObject(p Proposal) proposalJSON {
 		ID: p.ID, SandboxID: p.SandboxID, Rule: p.Rule, Summary: p.Summary,
 		Findings: make([]findingJSON, len(p.Findings)), State: p.State, Scope: p.Scope,
 		WorkspaceRuleID: p.WorkspaceRuleID, DecidedBy: p.DecidedBy, Comment: p.Comment,
-		CreatedAt: timefmt.Time(p.CreatedAt),
+		CreatedAt: timefmt.Time(p.CreatedAt), DecidedAt: timefmt.Optional(p.DecidedAt),
 	}
 	for i, f := range p.Findings {
 		o.Findings[i] = findingJSON(f)
-	}
-	if p.DecidedAt != nil {
-		at := timefmt.Time(*p.DecidedAt)
-		o.DecidedAt = &at
 	}
 	return o
 }

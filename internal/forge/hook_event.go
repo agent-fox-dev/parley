@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // An event travels to every reader of the workspace and to event webhooks,
@@ -38,9 +39,9 @@ type issueFields struct {
 func issueEvent(action string, number int64, f issueFields, label string) HookEvent {
 	m := map[string]any{"number": number, "url": cleanURL(f.url), "labels": f.labels}
 	if action == "labeled" || action == "unlabeled" {
-		m["label"] = cutUTF8(label, maxLabelBytes)
+		m["label"] = textcut.Bytes(label, maxLabelBytes)
 	} else {
-		m["title"] = cutUTF8(f.title, maxTitleBytes)
+		m["title"] = textcut.Bytes(f.title, maxTitleBytes)
 	}
 	return HookEvent{Type: "parley.forge.issue." + action, ResourceType: "issue", ResourceID: strconv.FormatInt(number, 10), Metadata: m}
 }
@@ -110,7 +111,7 @@ func labelNames(list any, key string) []string {
 		}
 		if obj, ok := entry.(map[string]any); ok {
 			if name, ok := obj[key].(string); ok {
-				names = append(names, cutUTF8(name, maxLabelBytes))
+				names = append(names, textcut.Bytes(name, maxLabelBytes))
 			}
 		}
 	}

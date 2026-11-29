@@ -136,17 +136,17 @@ func readNewest(ctx context.Context, db Querier, q NewestQuery, sees candidates,
 	// or before it, exactly when it is so of the instant rounded up to the
 	// second.
 	if q.Since != nil {
-		conds, args = append(conds, "time >= ?"), append(args, timefmt.Format(ceilSecond(*q.Since)))
+		conds, args = append(conds, "time >= ?"), append(args, timefmt.Format(timefmt.CeilSecond(*q.Since)))
 	}
 	if q.Until != nil {
-		conds, args = append(conds, "time < ?"), append(args, timefmt.Format(ceilSecond(*q.Until)))
+		conds, args = append(conds, "time < ?"), append(args, timefmt.Format(timefmt.CeilSecond(*q.Until)))
 	}
 	if b := q.Before; b != nil {
 		if at := b.Time.UTC(); at.Equal(at.Truncate(time.Second)) {
 			conds, args = append(conds, "(time, id) < (?, ?)"), append(args, timefmt.Format(at), b.ID)
 		} else {
 			// No event has the time of a place between two seconds.
-			conds, args = append(conds, "time < ?"), append(args, timefmt.Format(ceilSecond(at)))
+			conds, args = append(conds, "time < ?"), append(args, timefmt.Format(timefmt.CeilSecond(at)))
 		}
 	}
 	rows, err := db.QueryContext(ctx, `SELECT `+recordColumns+` FROM hub_events WHERE `+strings.Join(conds, " AND ")+`
@@ -306,13 +306,4 @@ func typesCondition(types []string) (string, []any) {
 		return "", nil
 	}
 	return "(" + strings.Join(ors, " OR ") + ")", args
-}
-
-// ceilSecond is t in UTC rounded up to the whole second.
-func ceilSecond(t time.Time) time.Time {
-	t = t.UTC()
-	if whole := t.Truncate(time.Second); !whole.Equal(t) {
-		return whole.Add(time.Second)
-	}
-	return t
 }

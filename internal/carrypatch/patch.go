@@ -66,8 +66,8 @@ func ObjectOf(p Patch, replacedSHA string) Object {
 	o := Object{
 		ID: p.ID, Workspace: p.Workspace, BranchName: p.BranchName, Position: p.Position, Status: p.Status,
 		ConflictFiles: p.ConflictFiles, UpstreamPRURL: p.UpstreamPRURL, Description: p.Description,
-		AddedAt: timefmt.Time(p.AddedAt), UpdatedAt: timefmt.Time(p.UpdatedAt), DeletedAt: timeOf(p.DeletedAt),
-		OriginSyncState: p.OriginSyncState, OriginSHA: p.OriginSHA, OriginSyncedAt: timeOf(p.OriginSyncedAt),
+		AddedAt: timefmt.Time(p.AddedAt), UpdatedAt: timefmt.Time(p.UpdatedAt), DeletedAt: timefmt.Optional(p.DeletedAt),
+		OriginSyncState: p.OriginSyncState, OriginSHA: p.OriginSHA, OriginSyncedAt: timefmt.Optional(p.OriginSyncedAt),
 	}
 	if o.ConflictFiles == nil {
 		o.ConflictFiles = []string{}
@@ -76,13 +76,4 @@ func ObjectOf(p Patch, replacedSHA string) Object {
 		o.ReplacedSHA = &replacedSHA
 	}
 	return o
-}
-
-// timeOf is *t in the API's form, nil for nil.
-func timeOf(t *time.Time) *timefmt.Time {
-	if t == nil {
-		return nil
-	}
-	v := timefmt.Time(*t)
-	return &v
 }

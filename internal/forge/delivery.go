@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/store"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -165,7 +166,7 @@ func (c *Component) RecordDelivery(ctx context.Context, slug string, kind ForgeK
 			(workspace, delivery_id, forge, event, action, target, outcome, relayed, received_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (workspace, delivery_id) DO NOTHING`,
-			slug, deliveryID, string(kind), cutUTF8(eventName, maxEventBytes), red.Action, target,
+			slug, deliveryID, string(kind), textcut.Bytes(eventName, maxEventBytes), red.Action, target,
 			string(red.Outcome), string(relayedJSON), receivedAt)
 		if err != nil {
 			return err
@@ -256,7 +257,7 @@ func GetDelivery(ctx context.Context, db *sql.DB, slug, deliveryID string) (Deli
 func ListDeliveries(ctx context.Context, db *sql.DB, slug string, q DeliveryQuery) ([]Delivery, error) {
 	query, args := `SELECT `+deliveryColumns+` FROM forge_deliveries WHERE workspace = ?`, []any{slug}
 	if !q.Since.IsZero() {
-		query, args = query+` AND received_at >= ?`, append(args, timefmt.Format(ceilSecond(q.Since)))
+		query, args = query+` AND received_at >= ?`, append(args, timefmt.Format(timefmt.CeilSecond(q.Since)))
 	}
 	if q.After != nil {
 		at := timefmt.Format(q.After.ReceivedAt)
@@ -306,20 +307,12 @@ func LastDeliveryAt(ctx context.Context, db *sql.DB, slug string) (time.Time, bo
 // before the instant before. A pruned delivery id the forge sends again is
 // a new delivery.
 func PruneDeliveries(ctx context.Context, st *store.Store, before time.Time) error {
+	// A delivery is received in whole seconds, so the comparison with the
+	// bound rounded up can be made on the stored text.
 	return st.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM forge_deliveries WHERE received_at < ?`, timefmt.Format(ceilSecond(before)))
+		_, err := tx.ExecContext(ctx, `DELETE FROM forge_deliveries WHERE received_at < ?`, timefmt.Format(timefmt.CeilSecond(before)))
 		return err
 	})
-}
-
-// ceilSecond is t rounded up to a whole second. A delivery is received in
-// whole seconds, so it is before t exactly when it is before ceilSecond(t),
-// and the comparison can be made on the stored text.
-func ceilSecond(t time.Time) time.Time {
-	if whole := t.Truncate(time.Second); !whole.Equal(t) {
-		return whole.Add(time.Second)
-	}
-	return t
 }
 
 // RemoveDeliveries deletes the deliveries of the workspace slug inside tx,

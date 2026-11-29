@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
 // github is GitHub's REST API (v3).
@@ -75,8 +77,8 @@ func (g githubIssue) isPR() bool {
 func (g githubIssue) issue() Issue {
 	i := Issue{
 		Number: g.Number, Title: g.Title, State: IssueOpen, URL: g.HTMLURL, Author: Author{Login: g.User.Login},
-		Labels: make([]string, 0, len(g.Labels)), CreatedAt: stamp(g.CreatedAt), UpdatedAt: stamp(g.UpdatedAt),
-		ClosedAt: stamp(g.ClosedAt), IsPR: g.isPR(),
+		Labels: make([]string, 0, len(g.Labels)), CreatedAt: timefmt.Optional(g.CreatedAt), UpdatedAt: timefmt.Optional(g.UpdatedAt),
+		ClosedAt: timefmt.Optional(g.ClosedAt), IsPR: g.isPR(),
 	}
 	if g.Body != nil {
 		i.Body = *g.Body
@@ -141,8 +143,8 @@ type githubComment struct {
 
 // comment is the comment g as the hub answers it.
 func (g githubComment) comment() Comment {
-	c := Comment{ID: g.ID, Author: Author{Login: g.User.Login}, CreatedAt: stamp(g.CreatedAt),
-		UpdatedAt: stamp(g.UpdatedAt), URL: g.HTMLURL}
+	c := Comment{ID: g.ID, Author: Author{Login: g.User.Login}, CreatedAt: timefmt.Optional(g.CreatedAt),
+		UpdatedAt: timefmt.Optional(g.UpdatedAt), URL: g.HTMLURL}
 	if g.Body != nil {
 		c.Body = *g.Body
 	}
@@ -211,7 +213,7 @@ func (g githubPull) pull() PullRequest {
 		// merged pull request in every one.
 		Merged:  g.Merged || g.MergedAt != nil,
 		HeadSHA: g.Head.SHA, HeadBranch: g.Head.Ref, BaseBranch: g.Base.Ref, Author: Author{Login: g.User.Login},
-		CreatedAt: stamp(g.CreatedAt), UpdatedAt: stamp(g.UpdatedAt), ClosedAt: stamp(g.ClosedAt), MergedAt: stamp(g.MergedAt),
+		CreatedAt: timefmt.Optional(g.CreatedAt), UpdatedAt: timefmt.Optional(g.UpdatedAt), ClosedAt: timefmt.Optional(g.ClosedAt), MergedAt: timefmt.Optional(g.MergedAt),
 	}
 	if g.Body != nil {
 		p.Body = *g.Body
@@ -348,7 +350,7 @@ func (github) reviews(ctx context.Context, call *Call, number int64, p Paging) (
 		if state == "pending" {
 			continue
 		}
-		r := Review{Author: Author{Login: g.User.Login}, State: state, SubmittedAt: stamp(g.SubmittedAt)}
+		r := Review{Author: Author{Login: g.User.Login}, State: state, SubmittedAt: timefmt.Optional(g.SubmittedAt)}
 		if g.Body != nil {
 			r.Body = *g.Body
 		}

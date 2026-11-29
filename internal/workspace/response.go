@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -91,9 +90,9 @@ func (s *Service) render(ctx context.Context, w Workspace, level access.Level, o
 		OwnerID: w.OwnerID, OrgID: w.OrgID, OrgSlug: org.Slug, Status: string(w.Status),
 		DisplayName: w.DisplayName, Description: w.Description,
 		HeadSHA: w.HeadSHA, OriginHeadSHA: w.OriginHeadSHA, CloneError: w.CloneError,
-		LastSyncAt: timeValue(w.LastSyncAt), SyncError: w.SyncError,
+		LastSyncAt: timefmt.Optional(w.LastSyncAt), SyncError: w.SyncError,
 		UpstreamURL: w.UpstreamURL, IntegrationBranch: w.IntegrationBranch, UpstreamHeadSHA: w.UpstreamHeadSHA,
-		ParentSlug: w.ParentSlug, ExpiresAt: timeValue(w.ExpiresAt), AutoChange: w.AutoChange,
+		ParentSlug: w.ParentSlug, ExpiresAt: timefmt.Optional(w.ExpiresAt), AutoChange: w.AutoChange,
 		Purpose: w.Purpose, SessionID: w.SessionID,
 		HubURL: s.hubURL(org.Slug, w.Slug), Access: string(level),
 		CreatedAt: timefmt.Time(w.CreatedAt), UpdatedAt: timefmt.Time(w.UpdatedAt),
@@ -142,13 +141,4 @@ func (s *Service) hubURL(orgSlug, slug string) *string {
 	}
 	u := strings.TrimSuffix(s.deps.ExternalURL, "/") + "/git/" + orgSlug + "/" + slug + ".git"
 	return &u
-}
-
-// timeValue is t as a response member, nil when t is nil.
-func timeValue(t *time.Time) *timefmt.Time {
-	if t == nil {
-		return nil
-	}
-	v := timefmt.Time(*t)
-	return &v
 }

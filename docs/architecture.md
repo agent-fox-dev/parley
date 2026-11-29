@@ -2152,6 +2152,7 @@ All packages are under `internal/` except the two programs.
 | `jobs` | The durable job queue |
 | `metrics` | The metric catalogue and registry behind `GET /metrics` |
 | `scrub` | Removing credentials from text before it is logged or stored |
+| `textcut` | Cutting a text to a number of characters, or of bytes without splitting a character |
 | `buildinfo` | Version, commit and build time of a binary |
 | **Identity and access** | |
 | `identity` | Users, orgs, sign-in, the admin token, API keys, PATs, scopes, authentication |

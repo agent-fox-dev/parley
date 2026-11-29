@@ -125,7 +125,7 @@ func (c *Component) Expire(ctx context.Context, cutoff time.Time) (int64, error)
 	}
 	// Event times are whole seconds, so an event is not older than cutoff
 	// exactly when it is not older than cutoff rounded up to the second.
-	at := ceilSecond(cutoff)
+	at := timefmt.CeilSecond(cutoff)
 	var oldest int64
 	err := c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		b, err := readBounds(ctx, tx)

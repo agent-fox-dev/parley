@@ -63,17 +63,13 @@ var revisionZero = Revision{Document: NeverSet}
 // revision, default, rules, updated_at (whole seconds in UTC) and
 // updated_by, the last two null for revision 0.
 func (r Revision) MarshalJSON() ([]byte, error) {
-	var at *timefmt.Time
-	if r.UpdatedAt != nil {
-		at = new(timefmt.Time(*r.UpdatedAt))
-	}
 	return json.Marshal(struct {
 		Revision  int64         `json:"revision"`
 		Default   Require       `json:"default"`
 		Rules     []Rule        `json:"rules"`
 		UpdatedAt *timefmt.Time `json:"updated_at"`
 		UpdatedBy *Writer       `json:"updated_by"`
-	}{r.Number, r.Document.Default, r.Document.Rules, at, r.UpdatedBy})
+	}{r.Number, r.Document.Default, r.Document.Rules, timefmt.Optional(r.UpdatedAt), r.UpdatedBy})
 }
 
 // selectRevision reads the columns scanRevision reads.

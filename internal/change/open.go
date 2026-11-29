@@ -19,6 +19,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/store"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // The event types of a change this package writes.
@@ -758,15 +759,15 @@ func (o *opening) describe(ctx context.Context, in OpenInput) error {
 	case subject == "":
 		return server.InvalidRequest("title: the head commit has no subject to take the title from; name one")
 	default:
-		o.title = cut(subject, MaxTitle)
+		o.title = textcut.Chars(subject, MaxTitle)
 	}
 	switch {
 	case in.Intent != nil:
 		o.intent = *in.Intent
 	case body != "":
-		o.intent = cut(body, MaxIntent)
+		o.intent = textcut.Chars(body, MaxIntent)
 	case o.source.Fork && o.source.Purpose != nil:
-		o.intent = cut(strings.TrimSpace(*o.source.Purpose), MaxIntent)
+		o.intent = textcut.Chars(strings.TrimSpace(*o.source.Purpose), MaxIntent)
 	}
 	if err := checkTitle(o.title); err != nil {
 		return err
@@ -778,14 +779,6 @@ func (o *opening) describe(ctx context.Context, in OpenInput) error {
 		return intentRequired(o.target.Slug)
 	}
 	return nil
-}
-
-// cut is s cut to its first n characters.
-func cut(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
 }
 
 // session is the session of the change: the caller's, which the session

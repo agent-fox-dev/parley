@@ -66,8 +66,8 @@ func RebuildRecordOf(j jobs.Job) RebuildRecord {
 	r := RebuildRecord{
 		ID: j.ID, Workspace: j.Workspace, Status: j.Status,
 		Strategy: p.Strategy, FailMode: p.FailMode, IntegrationBranch: p.IntegrationBranch, SubmittedBy: p.SubmittedBy,
-		RetryCount: j.RetryCount, NextAttemptAt: timeOf(j.NextAttemptAt), Conflict: j.Detail,
-		CreatedAt: timefmt.Time(j.CreatedAt), UpdatedAt: timefmt.Time(j.UpdatedAt), CompletedAt: timeOf(j.CompletedAt),
+		RetryCount: j.RetryCount, NextAttemptAt: timefmt.Optional(j.NextAttemptAt), Conflict: j.Detail,
+		CreatedAt: timefmt.Time(j.CreatedAt), UpdatedAt: timefmt.Time(j.UpdatedAt), CompletedAt: timefmt.Optional(j.CompletedAt),
 		rebuildResult: res,
 	}
 	if j.Error != nil && *j.Error != "" {
