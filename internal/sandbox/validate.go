@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -269,7 +270,8 @@ func readEnv(raw json.RawMessage, p Profile) (map[string]string, error) {
 	if len(env) > maxEnv {
 		return nil, invalid("must have at most %d entries", maxEnv)
 	}
-	for _, k := range sortedKeys(env) {
+	// In key order, so that the first refused is the same on every request.
+	for _, k := range slices.Sorted(maps.Keys(env)) {
 		switch {
 		case !variablePattern.MatchString(k):
 			return nil, invalid("key %q must match %s", k, variablePattern)
@@ -295,7 +297,7 @@ func readLabels(raw json.RawMessage) (map[string]string, error) {
 	if len(labels) > maxLabels {
 		return nil, invalid("must have at most %d entries", maxLabels)
 	}
-	for _, k := range sortedKeys(labels) {
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		v := labels[k]
 		switch {
 		case !labelKeyPattern.MatchString(k):
@@ -427,17 +429,6 @@ func nullAsAbsent(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return raw
-}
-
-// sortedKeys are the keys of m in order, so that the first refused is the
-// same on every request.
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // resolveRef is the commit ref names in the repository of the workspace w,
