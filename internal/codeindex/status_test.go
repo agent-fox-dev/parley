@@ -183,15 +183,19 @@ func TestStatus_ShowsAFailureScrubbedAndCut(t *testing.T) {
 	s.failWith(func(string) error {
 		return errors.New("cannot reach https://example.invalid with the token " + secret + ": " + strings.Repeat("é", 2500))
 	})
-	w := newComposedWorld(t, hubtest.Config{TOML: enabled, Compose: func(c *hub.Composition) {
+	// The queue passes only when the test runs it: a maintenance pass that
+	// queued the build first would have it fail before the test's own
+	// queueing, which then makes it due again, and the status would be read
+	// while that second attempt runs.
+	w := newClockedWorld(t, s, func(c *hub.Composition) {
 		c.AddStartHook("code-index-test-secret", func(_ context.Context, rt *hub.Runtime) error {
 			rt.Scrubber.Add(secret)
 			return nil
 		})
-	}}, s.adjust)
+	})
 	w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n"})
 	w.queue(t, "demo")
-	hubtest.Eventually(t, "the build to fail", func() bool { return w.record(t, "demo").Error != "" })
+	w.run(t, "demo")
 
 	got := w.statusOf(t, "demo")
 	text := str(got.Error)

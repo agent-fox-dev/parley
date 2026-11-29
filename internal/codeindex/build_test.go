@@ -183,7 +183,9 @@ type clockedWorld struct {
 	jobq  *jobs.Queue
 }
 
-func newClockedWorld(t *testing.T, s *seam) *clockedWorld {
+// newClockedWorld starts a clocked world whose builds go through s; each
+// compose runs after the world's own composition.
+func newClockedWorld(t *testing.T, s *seam, compose ...func(*hub.Composition)) *clockedWorld {
 	t.Helper()
 	c := &clockedWorld{clock: hubtest.NewJobClock(time.Now)}
 	// An hour between maintenance passes: every build is queued by the test
@@ -192,6 +194,9 @@ func newClockedWorld(t *testing.T, s *seam) *clockedWorld {
 	c.world = newComposedWorld(t, hubtest.Config{TOML: enabled, MaintenanceInterval: time.Hour, Compose: func(h *hub.Composition) {
 		c.jobq = h.Jobs()
 		h.AdjustJobs(func(d *jobs.Deps) { d.Clock, d.NoWake = c.clock, true })
+		for _, more := range compose {
+			more(h)
+		}
 	}}, s.adjust)
 	return c
 }
