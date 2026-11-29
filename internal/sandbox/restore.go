@@ -54,7 +54,7 @@ func (s *Service) Restore(ctx context.Context, rec, source Record) error {
 		}
 		names = append(names, name)
 	}
-	run := &checkpointRun{s: s, client: s.client, rec: rec, suffix: randomSuffix()}
+	run := &checkpointRun{s: s, client: s.client, rec: rec, suffix: randomHex(8)}
 	err = run.restore(ctx, repo, names, refs)
 	run.cleanup(ctx)
 	return err

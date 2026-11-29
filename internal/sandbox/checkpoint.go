@@ -2,9 +2,7 @@ package sandbox
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +143,7 @@ func (s *Service) Checkpoint(ctx context.Context, rec Record, actor Actor) (*Che
 		case <-attempt.Done():
 		}
 	}()
-	run := &checkpointRun{s: s, client: s.client, rec: rec, limit: s.checkpointLimit.Load(), suffix: randomSuffix()}
+	run := &checkpointRun{s: s, client: s.client, rec: rec, limit: s.checkpointLimit.Load(), suffix: randomHex(8)}
 	if run.limit <= 0 {
 		run.limit = CheckpointFileLimit
 	}
@@ -657,11 +655,4 @@ func subcommandOf(args []string) string {
 		}
 	}
 	return ""
-}
-
-// randomSuffix is 16 random hexadecimal digits.
-func randomSuffix() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error
-	return hex.EncodeToString(b[:])
 }
