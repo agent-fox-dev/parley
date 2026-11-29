@@ -115,16 +115,8 @@ func objectOf(s Subscription) objectJSON {
 		ID: s.ID, Workspace: s.Workspace, URL: s.URL, Types: s.Types, IncludeForks: s.IncludeForks,
 		Description: s.Description, State: s.State, CreatedBy: s.CreatedBy,
 		CreatedAt: timefmt.Time(s.CreatedAt), UpdatedAt: timefmt.Time(s.UpdatedAt),
-		LastDeliveryAt: timeOrNil(s.LastDeliveryAt), LastStatus: s.LastStatus, FailingSince: timeOrNil(s.FailingSince),
+		LastDeliveryAt: timefmt.Optional(s.LastDeliveryAt), LastStatus: s.LastStatus, FailingSince: timefmt.Optional(s.FailingSince),
 	}
-}
-
-func timeOrNil(t *time.Time) *timefmt.Time {
-	if t == nil {
-		return nil
-	}
-	v := timefmt.Time(*t)
-	return &v
 }
 
 // createRequest is a create body that has passed the field rules, with

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
 // gitlab is GitLab's REST API (v4).
@@ -87,8 +89,8 @@ type gitlabIssue struct {
 func (g gitlabIssue) issue() Issue {
 	i := Issue{
 		Number: g.IID, Title: g.Title, State: IssueOpen, URL: g.WebURL, Author: Author{Login: g.Author.Username},
-		Labels: append(make([]string, 0, len(g.Labels)), g.Labels...), CreatedAt: stamp(g.CreatedAt),
-		UpdatedAt: stamp(g.UpdatedAt), ClosedAt: stamp(g.ClosedAt),
+		Labels: append(make([]string, 0, len(g.Labels)), g.Labels...), CreatedAt: timefmt.Optional(g.CreatedAt),
+		UpdatedAt: timefmt.Optional(g.UpdatedAt), ClosedAt: timefmt.Optional(g.ClosedAt),
 	}
 	if g.Description != nil {
 		i.Body = *g.Description
@@ -156,8 +158,8 @@ type gitlabNote struct {
 // whose web page is at page: GitLab gives a note no web URL, so it is the
 // note's anchor on that page.
 func (g gitlabNote) comment(page string) Comment {
-	c := Comment{ID: g.ID, Author: Author{Login: g.Author.Username}, CreatedAt: stamp(g.CreatedAt),
-		UpdatedAt: stamp(g.UpdatedAt), URL: page + "#note_" + strconv.FormatInt(g.ID, 10)}
+	c := Comment{ID: g.ID, Author: Author{Login: g.Author.Username}, CreatedAt: timefmt.Optional(g.CreatedAt),
+		UpdatedAt: timefmt.Optional(g.UpdatedAt), URL: page + "#note_" + strconv.FormatInt(g.ID, 10)}
 	if g.Body != nil {
 		c.Body = *g.Body
 	}
@@ -244,8 +246,8 @@ func (g gitlabMergeRequest) pull() PullRequest {
 	p := PullRequest{
 		Number: g.IID, Title: g.Title, State: IssueOpen, URL: g.WebURL, Draft: g.Draft,
 		Merged: g.State == PullMerged || g.MergedAt != nil, HeadSHA: g.SHA, HeadBranch: g.SourceBranch,
-		BaseBranch: g.TargetBranch, Author: Author{Login: g.Author.Username}, CreatedAt: stamp(g.CreatedAt),
-		UpdatedAt: stamp(g.UpdatedAt), ClosedAt: stamp(g.ClosedAt), MergedAt: stamp(g.MergedAt),
+		BaseBranch: g.TargetBranch, Author: Author{Login: g.Author.Username}, CreatedAt: timefmt.Optional(g.CreatedAt),
+		UpdatedAt: timefmt.Optional(g.UpdatedAt), ClosedAt: timefmt.Optional(g.ClosedAt), MergedAt: timefmt.Optional(g.MergedAt),
 	}
 	if g.Description != nil {
 		p.Body = *g.Description
@@ -424,7 +426,7 @@ func (gitlab) reviews(ctx context.Context, call *Call, iid int64, p Paging) ([]R
 		if g.System {
 			continue
 		}
-		r := Review{Author: Author{Login: g.Author.Username}, State: ReviewCommented, SubmittedAt: stamp(g.CreatedAt)}
+		r := Review{Author: Author{Login: g.Author.Username}, State: ReviewCommented, SubmittedAt: timefmt.Optional(g.CreatedAt)}
 		if g.Body != nil {
 			r.Body = *g.Body
 		}

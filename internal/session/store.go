@@ -221,16 +221,12 @@ const maxListed = 500
 func object(ctx context.Context, db *sql.DB, r row) (Object, error) {
 	o := Object{
 		ID: r.ID, WorkspaceSlug: r.WorkspaceSlug, RunID: r.RunID, NodeID: r.NodeID, Archetype: r.Archetype, Model: r.Model,
-		Status: r.Status, CredentialType: r.CredentialType, StartedAt: timefmt.Time(r.StartedAt),
+		Status: r.Status, CredentialType: r.CredentialType, StartedAt: timefmt.Time(r.StartedAt), EndedAt: timefmt.Optional(r.EndedAt),
 		DurationMS: r.DurationMS, ErrorMessage: r.ErrorMessage, CacheCreationInputTokens: r.CacheCreationInputTokens,
 		Metadata: r.Metadata, Forks: []string{}, Changes: []ChangeRef{}, Sandboxes: []SandboxRef{},
 	}
 	if r.UserID != "" {
 		o.UserID = &r.UserID
-	}
-	if r.EndedAt != nil {
-		ended := timefmt.Time(*r.EndedAt)
-		o.EndedAt = &ended
 	}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		var err error

@@ -52,6 +52,33 @@ func TestFormat_WritesUTCWithWholeSecondsTruncated(t *testing.T) {
 	}
 }
 
+func TestOptional_WritesATimeOrNull(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 600000000, time.UTC)
+	cases := []struct {
+		name string
+		in   *time.Time
+		want string
+	}{
+		{"a time", &at, `{"at":"2026-01-02T03:04:05Z"}`},
+		{"nil", nil, `{"at":null}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(struct {
+				At *Time `json:"at"`
+			}{Optional(tc.in)})
+			if err != nil {
+				t.Fatalf("json.Marshal: %v", err)
+			}
+			if string(body) != tc.want {
+				t.Errorf("Optional(%v) marshalled as %s, want %s", tc.in, body, tc.want)
+			}
+		})
+	}
+}
+
 func TestCeilSecond_RoundsUpToTheWholeSecondInUTC(t *testing.T) {
 	t.Parallel()
 	plusTwo := time.FixedZone("+02:00", 2*60*60)

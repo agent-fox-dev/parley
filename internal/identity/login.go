@@ -84,11 +84,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	answer := callbackAnswer{User: u, APIKey: issuedKey{Key: key, KeyID: rec.KeyID}}
-	if rec.ExpiresAt != nil {
-		at := timefmt.Time(*rec.ExpiresAt)
-		answer.APIKey.ExpiresAt = &at
-	}
+	answer := callbackAnswer{User: u, APIKey: issuedKey{Key: key, KeyID: rec.KeyID, ExpiresAt: timefmt.Optional(rec.ExpiresAt)}}
 	server.WriteJSON(w, http.StatusOK, answer)
 	return nil
 }
