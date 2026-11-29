@@ -141,7 +141,9 @@ func WorkspaceArchived(message string) *Error { return NewError("workspace_archi
 
 // NotSupportedOnFork is an operation asked of a task fork that only a
 // repository has (400).
-func NotSupportedOnFork(message string) *Error { return NewError("not_supported_on_fork", 400, message) }
+func NotSupportedOnFork(message string) *Error {
+	return NewError("not_supported_on_fork", 400, message)
+}
 
 // contentTypeJSON is the content type of every JSON body the server writes.
 const contentTypeJSON = "application/json; charset=utf-8"
