@@ -316,7 +316,7 @@ func TestRebuild_FailureTextIsScrubbed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var failing atomic.Bool
-			f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+			f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 				g := d.Git
 				d.FetchRemote = func(ctx context.Context, dir, url, name string, cred gitrepo.Credential, deadline time.Duration) (map[string]string, error) {
 					if failing.Load() {
@@ -324,7 +324,7 @@ func TestRebuild_FailureTextIsScrubbed(t *testing.T) {
 					}
 					return g.FetchRemote(ctx, dir, url, name, cred, deadline)
 				}
-			})
+			}})
 			for name, value := range tc.secrets {
 				f.secrets.set(name, value)
 			}

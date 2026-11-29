@@ -316,7 +316,7 @@ type dialConflict struct {
 
 func startDialConflict(t *testing.T) dialConflict {
 	t.Helper()
-	f := startRebuildFixtureFrom(t, map[string]string{dialFile: "1\n2\n3\n"}, "", nil)
+	f := startFixture(t, fixtureOptions{files: map[string]string{dialFile: "1\n2\n3\n"}})
 	c := gitrepotest.Commit(t, f.copy, "p1 dials", map[string]string{dialFile: "1\n2\n3 p1\n"}, f.base)
 	f.putPatch(t, "p1", c)
 	up := f.moveUpstream(t, "U2", map[string]string{dialFile: "1\n2\n3 upstream\n"})

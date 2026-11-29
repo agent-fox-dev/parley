@@ -133,31 +133,7 @@ func (h *rebuildHooks) swap(string) {
 // record changed by edit before it is stored.
 func startRebuildFixture(t *testing.T, edit ...func(w *workspace.Workspace)) *rebuildFixture {
 	t.Helper()
-	return startRebuildFixtureWith(t, nil, edit...)
-}
-
-// startRebuildFixtureWith starts the rebuild fixture with the carry-patch
-// component's dependencies changed by deps, when it is not nil, after the
-// fixture's own changes, and the workspace's record changed by edit before
-// it is stored.
-func startRebuildFixtureWith(t *testing.T, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startRebuildFixtureOn(t, "", deps, edit...)
-}
-
-// startRebuildFixtureOn is startRebuildFixtureWith with the hub's
-// configuration given toml, after its [server] section.
-func startRebuildFixtureOn(t *testing.T, toml string, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startRebuildFixtureFrom(t, nil, toml, deps, edit...)
-}
-
-// startRebuildFixtureFrom is startRebuildFixtureOn with the upstream's
-// first commit holding files, when it is not nil, rather than the test
-// origin's own file.
-func startRebuildFixtureFrom(t *testing.T, files map[string]string, toml string, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startFixture(t, fixtureOptions{files: files, toml: toml, deps: deps}, edit...)
+	return startFixture(t, fixtureOptions{}, edit...)
 }
 
 // fixtureOptions are what a test changes of the rebuild fixture: the files
@@ -732,12 +708,12 @@ type conflictFixture struct {
 func startConflictFixture(t *testing.T, deps func(d *carrypatch.Deps)) *conflictFixture {
 	t.Helper()
 	desc := &recordingDescriber{}
-	f := startRebuildFixtureFrom(t, map[string]string{"a.txt": "1\n2\n3\n", "b.txt": "1\n2\n3\n"}, "", func(d *carrypatch.Deps) {
+	f := startFixture(t, fixtureOptions{files: map[string]string{"a.txt": "1\n2\n3\n", "b.txt": "1\n2\n3\n"}, deps: func(d *carrypatch.Deps) {
 		d.ConflictFiles = desc
 		if deps != nil {
 			deps(d)
 		}
-	})
+	}})
 	return &conflictFixture{rebuildFixture: f, describer: desc, cut: f.base}
 }
 

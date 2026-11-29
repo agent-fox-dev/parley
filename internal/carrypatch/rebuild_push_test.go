@@ -43,7 +43,7 @@ func TestRebuild_PushesTheIntegrationBranch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			pusher := &recordingPusher{}
-			f := startRebuildFixtureWith(t, pusher.pushWith(nil), tc.edit...)
+			f := startFixture(t, fixtureOptions{deps: pusher.pushWith(nil)}, tc.edit...)
 			f.addPatch(t, "p1")
 			f.secrets.set(workspace.SecretGitPAT, token)
 			f.origin.Accept("x-token-auth", token)
@@ -127,7 +127,7 @@ func TestRebuild_PushFailureDoesNotFailTheRebuild(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := startRebuildFixtureWith(t, tc.deps, pushOn)
+			f := startFixture(t, fixtureOptions{deps: tc.deps}, pushOn)
 			f.addPatch(t, "p1")
 			session := "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8"
 			wantOrigin := tc.prepare(t, f)
@@ -182,7 +182,7 @@ func TestRebuild_PushFailureDoesNotFailTheRebuild(t *testing.T) {
 func TestRebuild_NoPushWhenTheSettingIsOff(t *testing.T) {
 	t.Parallel()
 	pusher := &recordingPusher{}
-	f := startRebuildFixtureWith(t, pusher.pushWith(nil))
+	f := startFixture(t, fixtureOptions{deps: pusher.pushWith(nil)})
 	f.addPatch(t, "p1")
 
 	out, id := f.attempt(t, nil)
