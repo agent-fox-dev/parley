@@ -24,6 +24,18 @@ func Format(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(layout)
 }
 
+// CeilSecond is t in UTC rounded up to the whole second, and t in UTC when
+// it is on one. A timestamp stored in whole seconds is before t, or at or
+// after it, exactly when it is so of CeilSecond(t), so the comparison can be
+// made on the text Format writes.
+func CeilSecond(t time.Time) time.Time {
+	t = t.UTC()
+	if whole := t.Truncate(time.Second); !whole.Equal(t) {
+		return whole.Add(time.Second)
+	}
+	return t
+}
+
 // Time is a timestamp member of a response body. It marshals to JSON as the
 // string Format writes, so every response writes its timestamps the same
 // way. Convert with Time(t) and time.Time(ts).

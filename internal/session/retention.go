@@ -18,11 +18,7 @@ const msgStale = "session exceeded maximum active age"
 // cutoff is exactly one whose stored time sorts before the rounded one, and
 // a session started at cutoff is kept.
 func storedCutoff(cutoff time.Time) string {
-	t := cutoff.UTC()
-	if r := t.Truncate(time.Second); r.Before(t) {
-		t = r.Add(time.Second)
-	}
-	return timefmt.Format(t)
+	return timefmt.Format(timefmt.CeilSecond(cutoff))
 }
 
 // TimeOutActiveBefore ends every session that is active and was started

@@ -52,6 +52,33 @@ func TestFormat_WritesUTCWithWholeSecondsTruncated(t *testing.T) {
 	}
 }
 
+func TestCeilSecond_RoundsUpToTheWholeSecondInUTC(t *testing.T) {
+	t.Parallel()
+	plusTwo := time.FixedZone("+02:00", 2*60*60)
+	cases := []struct {
+		name string
+		in   time.Time
+		want time.Time
+	}{
+		{"on a whole second", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		{"a nanosecond after", time.Date(2026, 1, 2, 3, 4, 5, 1, time.UTC), time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC)},
+		{"a nanosecond before", time.Date(2026, 1, 2, 3, 4, 5, 999999999, time.UTC), time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC)},
+		{"across the new year", time.Date(2025, 12, 31, 23, 59, 59, 500000000, time.UTC), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"an offset on a whole second", time.Date(2026, 1, 2, 5, 4, 5, 0, plusTwo), time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		{"an offset with a fraction", time.Date(2026, 1, 2, 5, 4, 5, 1000, plusTwo), time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC)},
+		{"the zero time", time.Time{}, time.Time{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := CeilSecond(tc.in)
+			if !got.Equal(tc.want) || got.Location() != time.UTC {
+				t.Errorf("CeilSecond(%v) = %v, want %v in UTC", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseDuration_ReadsAWholeNumberWithAUnit(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
