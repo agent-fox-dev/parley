@@ -751,6 +751,11 @@ parley workspace sync demo --fail-on-diverged
 
 # publish the hub's main to origin
 parley workspace push demo main
+
+# let a reviewing agent read demo and its task forks, see who may, shut it out
+parley workspace agent add demo sec-review
+parley workspace agent list demo
+parley workspace agent remove demo sec-review
 ```
 
 | Command | What it does |
@@ -765,6 +770,9 @@ parley workspace push demo main
 | `parley workspace reactivate <slug>` | bring an archived workspace back |
 | `parley workspace reclone <slug> --confirm` | discard the hub's copy and clone origin again |
 | `parley workspace delete <slug> --confirm` | delete an archived workspace with its forks and everything they own |
+| `parley workspace agent add <slug> <username>` | assign an [agent](#parley-agent) to a workspace you own, so that it reads the workspace and its task forks; prints the assignment |
+| `parley workspace agent list <slug>` | list the agents assigned to a workspace, by username |
+| `parley workspace agent remove <slug> <username>` | remove an agent's assignment; prints `{"status":"removed","slug":…,"username":…}` |
 | `parley workspace patch-status <slug>` | summarise a carry-patch workspace (see [`parley patch` and `parley rebuild`](#parley-patch-and-parley-rebuild)) |
 
 ### `parley workspace create`

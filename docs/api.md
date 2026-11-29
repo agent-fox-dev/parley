@@ -297,7 +297,7 @@ and is the same by API key and by PAT.
 |---|---|---|
 | `admin` | the admin token, on every workspace | everything that does not need a user |
 | `owner` | the user who owns the workspace; on a task fork, also the owner of its parent | everything |
-| `member` | a member of the workspace's org, while the org is active | read, and contribute: see below |
+| `member` | a member of the workspace's org, while the org is active; an [agent assigned to the workspace](#agents-assigned-to-a-workspace) | read, and contribute: see below |
 | none | everyone else | nothing: the workspace does not exist for them |
 
 Each workspace route needs `read`, `write` or `owner`; its entry says
@@ -322,6 +322,13 @@ Points that surprise people:
   see it.
 - **A task fork never opens more than its parent.** A user with no level on
   the parent has none on the fork, even the user who created it.
+- **An assigned agent is a member, by the owner's word.** An agent is in no
+  org; the workspace's owner assigns it
+  ([Agents assigned to a workspace](#agents-assigned-to-a-workspace)), and it
+  is then a member of the workspace, in every status of it, and of each of
+  its task forks. Its token holds no write scope, so it reads and gives
+  verdicts and contributes nothing else. Without an assignment the workspace
+  does not exist for it.
 - **A workspace you cannot read looks exactly like one that does not
   exist**: the same status and the same body, on every route and in every
   state of the workspace. You cannot use the API to find out which slugs
@@ -951,8 +958,11 @@ curl -X POST $H/user/agents/sec-review/tokens -H "$A" -H 'Content-Type: applicat
   an org.
 
 An agent is a member of no org and owns no workspace, so its token
-authenticates and reads no workspace: `GET /api/v1/workspaces` answers a
-token that holds `workspaces:read` an empty list.
+authenticates and reads no workspace until a workspace's owner assigns the
+agent to it (see
+[Agents assigned to a workspace](#agents-assigned-to-a-workspace)): before
+that, `GET /api/v1/workspaces` answers a token that holds `workspaces:read`
+an empty list.
 
 ### Account routes
 
@@ -1277,9 +1287,14 @@ exactly as stored. The admin token reads the agent of any manager.
 
 Deletes an agent as a user is deleted (see
 [How administration works](#how-administration-works)): the agent, its
-tokens and what features keep for the user, in one transaction. The answer
+tokens, its assignments to workspaces and what features keep for the user,
+in one transaction. The answer
 is `204` with no body, and the agent's tokens are answered `401`
-`unauthenticated` from the next request on. You and your other agents are
+`unauthenticated` from the next request on. Each workspace the agent was
+assigned to gets one `parley.workspace.agent_unassign` event with the actor
+`system` (see
+[Agents assigned to a workspace](#agents-assigned-to-a-workspace)). You and
+your other agents are
 untouched. The admin token deletes the agent of any manager. The errors are
 those of the read.
 
@@ -1528,7 +1543,10 @@ Deletes a user, active or blocked, whatever their role, with everything
 listed under [How it works](#how-administration-works), the agents the user
 manages included. The answer is `204` with no
 body. Afterwards the user's former keys and tokens are answered `401`
-`unauthenticated`, like credentials that never existed. The delete is
+`unauthenticated`, like credentials that never existed. A deleted agent,
+the user's own agents included, leaves the workspaces it was assigned to,
+each with one `parley.workspace.agent_unassign` event whose actor is
+`system`. The delete is
 atomic: if any part of it fails, nothing was removed and you can retry.
 
 | Error | When |
@@ -1762,9 +1780,12 @@ curl -sS -X POST https://hub.example/api/v1/workspaces/demo/branches/main/push \
 | [`POST /api/v1/workspaces/{slug}/reactivate`](#post-apiv1workspacesslugreactivate) | `workspaces:write` | brings an archived workspace back |
 | [`POST /api/v1/workspaces/{slug}/reclone`](#post-apiv1workspacesslugreclone) | `workspaces:write` | replaces the hub's copy with a fresh clone |
 | [`DELETE /api/v1/workspaces/{slug}`](#delete-apiv1workspacesslug) | `workspaces:write` | deletes an archived workspace, or a task fork |
+| [`PUT /api/v1/workspaces/{slug}/agents/{username}`](#agents-assigned-to-a-workspace) | `workspaces:write` | assigns an agent, which may then read the workspace |
+| [`GET /api/v1/workspaces/{slug}/agents`](#agents-assigned-to-a-workspace) | `workspaces:read` | lists the assigned agents |
+| [`DELETE /api/v1/workspaces/{slug}/agents/{username}`](#agents-assigned-to-a-workspace) | `workspaces:write` | removes an agent's assignment |
 
 A scope applies to a personal access token (PAT) only; `workspaces:write`
-also satisfies `workspaces:read`. All routes but the two reads and the
+also satisfies `workspaces:read`. All routes but the three reads and the
 create need write access to the workspace. The errors that follow from the
 shared rules (`403 insufficient_scope`, `403 forbidden` for an org member
 on a write, `404 not_found`, the `409` states above) are not repeated per
@@ -2090,8 +2111,9 @@ once; see [Lifetime and expiry](#lifetime-and-expiry).
 
 What goes: the sandboxes of the workspace and its forks, the tokens bound
 to them (revoked), their secrets and variables, their changes, their
-remaining agent sessions (ended), their settings and records, and the
-repositories on disk. What stays: the events already written, and origin.
+remaining agent sessions (ended), the assignments of agents to the
+workspace (no event is written for them), their settings and records, and
+the repositories on disk. What stays: the events already written, and origin.
 The slug is free for a new workspace afterwards.
 
 The answer is `204` with no body. One `parley.workspace.delete` event is
@@ -2099,6 +2121,76 @@ written per removed workspace, forks first; it lists the revoked token ids,
 and the repository workspace's event lists the deleted forks. If the
 delete fails (`500 internal`) or meets a fork created meanwhile
 (`409 workspace_busy`), nothing has changed and you can repeat it.
+
+### Agents assigned to a workspace
+
+An [agent](#agents-users-that-only-review) reads no workspace until the
+owner of one lets it in. An assignment makes one agent a member of a
+repository workspace and of its task forks (see
+[Workspace access](#workspace-access)): every route that needs `read`
+answers its token, within the token's scopes, and it sees the workspace's
+events as a member does. The owner needs neither the hub's operator nor the
+agent's manager: any agent of the hub can be assigned, a blocked one too
+(its tokens stay refused while the block lasts). A workspace has at most 20
+assigned agents.
+
+```sh
+H=https://hub.example.com/api/v1; A="Authorization: Bearer $PARLEY_API_KEY"
+
+curl -X PUT $H/workspaces/demo/agents/sec-review -H "$A"      # let the reviewer in
+curl $H/workspaces/demo/agents -H "$A"                        # who may read demo?
+curl -X DELETE $H/workspaces/demo/agents/sec-review -H "$A"   # shut it out again
+```
+
+An assignment is the object
+
+```json
+{"username":"sec-review","user_id":"5b0c6a4e-0d0b-4b0e-9d43-0f7c1f0f8a11","assigned_by":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","created_at":"2026-11-29T10:00:00Z"}
+```
+
+`user_id` is the agent's id. `assigned_by` is the id of the user whose
+credential assigned, `null` for the admin token; it is kept when that user
+is deleted. `created_at` is the instant of the first `PUT`.
+
+**`PUT /api/v1/workspaces/{slug}/agents/{username}`** assigns the agent
+with exactly that username. It takes no body, needs write access to the
+workspace (its owner, or the admin token) and answers `201` with the
+assignment. Repeating it answers `200` with the stored assignment
+unchanged, whoever calls, and writes nothing. After the shared checks the
+refusals come in this order, so an answer tells nothing of an agent to a
+caller who may not assign:
+
+| Error | When |
+|---|---|
+| `403` `token_bound` | the PAT is bound to a workspace; no bound token changes who reads a workspace |
+| `400` `invalid_request` | the slug names a task fork: a fork follows its parent |
+| `409` `workspace_archived` | the workspace is archived |
+| `404` `not_found`, `agent not found` | the username names no user, or names a person: the same answer for both |
+| `409` `conflict` | the workspace already has 20 assigned agents and this one is not among them |
+
+**`GET /api/v1/workspaces/{slug}/agents`** lists the assignments, ordered
+by username, in the [list envelope](#lists-and-paging). It needs read
+access, so an org member and an assigned agent may call it, and a token
+bound to the workspace too; an archived workspace is listed like any
+other. A task fork is `400` `invalid_request`.
+
+**`DELETE /api/v1/workspaces/{slug}/agents/{username}`** removes the
+assignment and nothing else: the agent, its tokens and its other
+assignments stay. It needs what `PUT` needs, answers `204` with no body,
+and works on an archived workspace, so that you can shut a reviewer out of
+a workspace you archived. From the next request on the workspace answers
+the agent `404` `not_found`, as a slug that does not exist. A bound PAT is
+`403` `token_bound`, a task fork `400` `invalid_request`, and an agent that
+is not assigned, a person and a username nobody has are all `404`
+`not_found` with the message `assignment not found`.
+
+A first assignment writes one `parley.workspace.agent_assign` event and a
+removal one `parley.workspace.agent_unassign`, each in the transaction of
+its change, with the caller as actor, the workspace as resource and
+`{"agent": the username, "agent_id": the agent's id}` as metadata; whoever
+reads the workspace sees them. Deleting the agent removes its assignments
+and writes the `agent_unassign` event with the actor `system` for each
+workspace; deleting the workspace removes them and writes none.
 
 ## Task forks and workspace tokens
 
@@ -8225,6 +8317,8 @@ actor is the caller unless the meaning says the hub acts on its own
 | `parley.workspace.reclone` | a workspace's copy is discarded to be cloned again |
 | `parley.workspace.delete` | a workspace or a task fork is deleted |
 | `parley.workspace.fork` | a task fork is created |
+| `parley.workspace.agent_assign` | an agent is assigned to a workspace (the first time only) |
+| `parley.workspace.agent_unassign` | an agent's assignment is removed, by a caller or, with the actor `system`, because the agent was deleted |
 | `parley.fork.expire` | the hub removes a task fork past its lifetime |
 | `parley.token.bind` | a workspace-bound token is minted |
 | `parley.token.bound_refused` | a bound token was refused outside its binding (at most one per token per minute) |

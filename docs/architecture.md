@@ -445,7 +445,7 @@ A caller has one of four levels on a workspace:
 |---|---|---|
 | admin | The admin token | Everything an owner may, except what needs a user |
 | owner | The workspace's owner | Read, write, change settings, delete |
-| member | An active member of the workspace's org | Read |
+| member | An active member of the workspace's org; an agent assigned to the workspace | Read |
 | none | Everyone else | Nothing |
 
 A member who wants to contribute creates a task fork and opens changes
@@ -454,6 +454,22 @@ are owners and everyone who reads the parent is a member; a fork never
 grants more than its parent. The level does not depend on the kind of
 credential: a user has the same level by API key as by PAT. A user's
 `admin` role opens the admin routes and gives no level on any workspace.
+
+The level of a user on a repository has three sources, asked in this order
+in one place (`internal/access/level.go`): the workspace's owner, the
+user's active orgs, and the **assignments** of agents
+(`internal/access/assignments.go`). An assignment is a workspace owner's
+grant that makes one agent a member of the workspace, without the hub's
+operator and without org membership; the fork rule then makes the agent a
+member of every task fork of it. The set of workspaces a caller can read
+is collected from the same three sources and resolved through the same
+resolution, so it cannot disagree with the level. The assignment is read
+for a slug with no record too, so a missing slug costs an agent the reads
+of a repository it cannot see. Assignments are removed in the transaction
+that deletes their workspace
+([ADR 07](adr/07-register-the-teardown-collaborators-on-the-workspace-service.md))
+or their agent (ADR 03, below); the second writes an event to each
+workspace the agent leaves.
 
 A caller with level none gets `404 not_found`, with exactly the answer an
 unknown slug gets, on every surface. This is deliberate: a `403` would
