@@ -7,8 +7,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// agentArg is the <username> argument: the username of an agent the caller
-// manages.
+// agentArg is the <username> argument: the username of an agent, one the
+// caller manages in parley agent and any agent in parley workspace agent.
 var agentArg = argSpec{Name: "username", Required: true}
 
 // newAgentCommand builds parley agent: the agents the caller manages and

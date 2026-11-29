@@ -428,6 +428,35 @@ func (h *Hub) AddWorkspace(t testing.TB, rec access.Record) {
 	}
 }
 
+// CreateAgent stores the agent username, managed by the user managerID, as
+// the manager's own route creates one, and returns the agent's id. A manager
+// has room for five agents.
+func (h *Hub) CreateAgent(t testing.TB, managerID, username string) string {
+	t.Helper()
+	ctx := context.Background()
+	var u identity.User
+	err := h.Store.Tx(ctx, func(tx *sql.Tx) (err error) {
+		u, err = identity.CreateAgent(ctx, tx, managerID, username, "", time.Now())
+		return err
+	})
+	if err != nil {
+		t.Fatalf("create agent %s of %s: %v", username, managerID, err)
+	}
+	return u.ID
+}
+
+// AssignAgent stores the assignment of the agent agentID to the repository
+// slug, made now by the user assignedBy, or by the admin token when it is
+// "". It writes no event.
+func (h *Hub) AssignAgent(t testing.TB, slug, agentID, assignedBy string) {
+	t.Helper()
+	ctx := context.Background()
+	a := access.Assignment{WorkspaceSlug: slug, UserID: agentID, AssignedBy: assignedBy, CreatedAt: time.Now()}
+	if err := h.Store.Tx(ctx, func(tx *sql.Tx) error { return access.InsertAssignment(ctx, tx, a) }); err != nil {
+		t.Fatalf("assign agent %s to %s: %v", agentID, slug, err)
+	}
+}
+
 // Call sends method path to the hub with credential as the bearer
 // credential ("" for none) and body: nil for none, a []byte or a string as
 // it is, an io.Reader as it reads, without a declared length unless it is

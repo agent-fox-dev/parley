@@ -33,6 +33,8 @@ func byKey(userID string) server.Caller {
 // held owned by u-blocked-org-member, and lost--f, whose parent lost is
 // gone. u-owner, u-member and u-other are members of o1,
 // u-blocked-org-member of o3 and u-ghost of o9; only o1 and o2 are active.
+// u-agent, a member of no org, is assigned to acme and to acme-<status> for
+// each status, which a test seeds when it needs them.
 func levelWorld(t *testing.T) (*store.Store, *access.Service) {
 	t.Helper()
 	st := openStore(t, t.TempDir())
@@ -51,14 +53,24 @@ func levelWorld(t *testing.T) (*store.Store, *access.Service) {
 	if _, err := st.Main().ExecContext(context.Background(), `DELETE FROM workspaces WHERE slug = 'lost'`); err != nil {
 		t.Fatalf("remove lost: %v", err)
 	}
-	return st, newService(access.StoreRecords(st.Main()), memberships{
+	assigned := []string{"acme"}
+	for _, status := range statuses {
+		assigned = append(assigned, "acme-"+status)
+	}
+	return st, newAssignedService(access.StoreRecords(st.Main()), memberships{
 		of: map[string][]string{
 			"u-owner": {"o1"}, "u-member": {"o1"}, "u-other": {"o1"},
 			"u-blocked-org-member": {"o3"}, "u-ghost": {"o9"},
 		},
 		active: []string{"o1", "o2"},
-	})
+	}, assignments{"u-agent": assigned})
 }
+
+// statuses are the statuses of a workspace.
+var statuses = []string{access.StatusPending, access.StatusCloning, access.StatusReady, access.StatusFailed, access.StatusArchived}
+
+// agent is the caller an agent's token is: agents hold no API key.
+var agent = byCredential(identity.TypePAT, "u-agent", identity.RoleUser)
 
 type levelCase struct {
 	name   string
@@ -96,23 +108,41 @@ func TestLevel_OnARepositoryComesFromTheOwnerAndTheActiveOrgsNeverTheStatus(t *t
 		{"a user with role admin by API key", byCredential(identity.TypeAPIKey, "u-admin-role", identity.RoleAdmin), "acme", access.LevelNone},
 		{"a user with role admin by PAT", byCredential(identity.TypePAT, "u-admin-role", identity.RoleAdmin), "acme", access.LevelNone},
 		{"a member by PAT", byCredential(identity.TypePAT, "u-member", identity.RoleUser), "acme", access.LevelMember},
+		{"an assigned agent", agent, "acme", access.LevelMember},
+		{"an agent assigned elsewhere", agent, "solo", access.LevelNone},
+		{"an agent assigned elsewhere, in a blocked org", agent, "held", access.LevelNone},
 	}
-	for _, status := range []string{access.StatusPending, access.StatusCloning, access.StatusReady, access.StatusFailed, access.StatusArchived} {
+	for _, status := range statuses {
 		slug := "acme-" + status
 		seed(t, st, repo(slug, "u-owner", "o1", status))
 		cases = append(cases,
 			levelCase{status + ": the admin token", adminToken, slug, access.LevelAdmin},
 			levelCase{status + ": the owner", byKey("u-owner"), slug, access.LevelOwner},
 			levelCase{status + ": a member", byKey("u-member"), slug, access.LevelMember},
+			levelCase{status + ": an assigned agent", agent, slug, access.LevelMember},
 			levelCase{status + ": a stranger", byKey("u-stranger"), slug, access.LevelNone})
 	}
 	for _, c := range cases {
 		resolve(t, svc, c)
 	}
-	for _, caller := range []server.Caller{adminToken, byKey("u-owner")} {
+	for _, caller := range []server.Caller{adminToken, byKey("u-owner"), agent} {
 		if got, rec, found, err := svc.Level(context.Background(), access.CallerFrom(caller), "nope"); got != access.LevelNone || found || rec != (access.Record{}) || err != nil {
 			t.Errorf("Level on a slug without a record = %q, %+v, %t, %v, want none, not found, no error", got, rec, found, err)
 		}
+	}
+}
+
+func TestLevel_OfAnAgentEndsWithTheNextResolutionAfterItsAssignmentIsRemoved(t *testing.T) {
+	t.Parallel()
+	st, _ := levelWorld(t)
+	assigned := assignments{"u-agent": {"acme"}}
+	svc := newAssignedService(access.StoreRecords(st.Main()), memberships{}, assigned)
+	for _, slug := range []string{"acme", "acme--m"} {
+		resolve(t, svc, levelCase{"while assigned", agent, slug, access.LevelMember})
+	}
+	delete(assigned, "u-agent")
+	for _, slug := range []string{"acme", "acme--m"} {
+		resolve(t, svc, levelCase{"after the removal", agent, slug, access.LevelNone})
 	}
 }
 
@@ -129,6 +159,10 @@ func TestLevel_OnAForkNeverExceedsTheLevelOnItsParent(t *testing.T) {
 		{"the fork's owner in a blocked org", byKey("u-blocked-org-member"), "held--m", access.LevelNone},
 		{"the parent's owner in a blocked org", byKey("u-owner"), "held--m", access.LevelOwner},
 		{"a stranger", byKey("u-stranger"), "acme--m", access.LevelNone},
+		{"an assigned agent on a member's fork", agent, "acme--m", access.LevelMember},
+		{"an assigned agent on the parent owner's fork", agent, "acme--o", access.LevelMember},
+		{"an assigned agent on the fork of a member who left", agent, "acme--gone", access.LevelMember},
+		{"an agent on a fork of a repository it is not assigned to", agent, "held--m", access.LevelNone},
 		{"the admin token", adminToken, "acme--m", access.LevelAdmin},
 		{"the admin token on a lost member's fork", adminToken, "acme--gone", access.LevelAdmin},
 		{"the fork's owner, parent gone", byKey("u-member"), "lost--f", access.LevelNone},
@@ -185,6 +219,35 @@ func TestLevel_AFailedReadIsAnErrorWithLevelNone(t *testing.T) {
 			t.Errorf("a failed read of %s = %q, %v, want %q and no error", c.name, got, err, c.wantLevel)
 		}
 	}
+
+	// The assignments are read last, and only for a user neither the owner
+	// nor the orgs gave a level; a missing slug reads them too, or the
+	// failure would tell it from a repository the user cannot see.
+	for _, c := range []struct {
+		name      string
+		caller    server.Caller
+		slug      string
+		wantErr   bool
+		wantLevel access.Level
+	}{
+		{"on a repository", agent, "acme", true, access.LevelNone},
+		{"on a fork", agent, "acme--m", true, access.LevelNone},
+		{"on a missing slug", agent, "does-not-exist", true, access.LevelNone},
+		{"for the owner", byKey("u-owner"), "acme", false, access.LevelOwner},
+		{"for a member", byKey("u-member"), "acme", false, access.LevelMember},
+		{"for the admin token", adminToken, "acme", false, access.LevelAdmin},
+	} {
+		got, rec, found, err := newAssignedService(reader, members, failingAssignments{}).Level(context.Background(), access.CallerFrom(c.caller), c.slug)
+		if c.wantErr {
+			if !errors.Is(err, errRead) || got != access.LevelNone || found || rec != (access.Record{}) {
+				t.Errorf("a failed read of the assignments %s = %q, %+v, %t, %v, want none, no record and the read's error", c.name, got, rec, found, err)
+			}
+			continue
+		}
+		if err != nil || got != c.wantLevel {
+			t.Errorf("a failed read of the assignments %s = %q, %v, want %q and no error", c.name, got, err, c.wantLevel)
+		}
+	}
 }
 
 // A caller with no level on a repository must not learn that it exists from
@@ -196,7 +259,8 @@ func TestLevel_ReadsTheSameSourcesForAMissingSlugAsForAnInvisibleRepository(t *t
 	members := memberships{of: map[string][]string{"u-other": {"o1"}}, active: []string{"o1", "o2"}}
 	reads := func(caller server.Caller, slug string) []string {
 		log := &readLog{}
-		svc := newService(log.records(access.StoreRecords(st.Main())), log.memberships(members))
+		svc := newAssignedService(log.records(access.StoreRecords(st.Main())), log.memberships(members),
+			log.assignments(assignments{"u-agent": {"acme"}}))
 		got, _, _, err := svc.Level(context.Background(), access.CallerFrom(caller), slug)
 		if err != nil || got != access.LevelNone {
 			t.Fatalf("Level on %s = %q, %v, want none and no error", slug, got, err)
@@ -210,12 +274,16 @@ func TestLevel_ReadsTheSameSourcesForAMissingSlugAsForAnInvisibleRepository(t *t
 		{"a user of no org", byKey("u-stranger")},
 		{"a member of another org", byKey("u-other")},
 		{"a caller with no user", server.Caller{CredentialID: "anonymous"}},
+		{"an agent assigned elsewhere", agent},
 	} {
 		// solo belongs to u-owner and o2, in which neither user is a member.
 		invisible, missing := reads(c.caller, "solo"), reads(c.caller, "does-not-exist")
 		if !slices.Equal(missing, invisible) {
 			t.Errorf("%s: a missing slug reads %v, an invisible repository %v, want the same", c.name, missing, invisible)
 		}
+	}
+	if got, want := reads(agent, "does-not-exist"), []string{"record", "orgs", "assigned"}; !slices.Equal(got, want) {
+		t.Errorf("an agent's missing slug reads %v, want %v", got, want)
 	}
 }
 

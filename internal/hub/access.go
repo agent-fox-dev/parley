@@ -13,15 +13,19 @@ import (
 )
 
 // composeAccess adds the workspace records the access rule reads, with the
-// creating token of a fork, to the transactional store, adds the rule's workspace access check to the access
+// creating token of a fork, and the assignments of agents to workspaces to
+// the transactional store, adds the rule's workspace access check to the access
 // checks, after identity's admin check, and binds the rule in a start hook,
-// before the hub serves its first request, to the records and to the
-// memberships of users in active orgs, which the identity service keeps.
+// before the hub serves its first request, to the records, to the
+// memberships of users in active orgs, which the identity service keeps,
+// and to the assignments.
 // It also refuses, at the start, a route that is public and declares a
 // workspace need, since no access check would run on it.
-// No remover is registered on the identity service: a workspace outlives
-// its owner's and its org's deletion, and a deleted org grants nothing
-// because its memberships go with it.
+// The removal of a user's assignments is registered on the identity service
+// as a user remover (ADR 03), so that an agent's assignments go with the
+// agent, however it is deleted. No other remover is registered there: a
+// workspace outlives its owner's and its org's deletion, and a deleted org
+// grants nothing because its memberships go with it.
 // The service is kept on the composition, so that the event component
 // decides with the same rule and the same memberships.
 //
@@ -39,6 +43,10 @@ import (
 // service mints in the hub's store and records each binding through the
 // event component in the minting transaction.
 //
+// The assignment routes are registered here too: the service stores and
+// removes an assignment in the hub's store and records each change through
+// the event component in the same transaction.
+//
 // Each maintenance pass runs the service's token binding sweep, which
 // revokes the live tokens bound to a workspace that no longer exists and
 // logs their number to the hub's log.
@@ -47,12 +55,16 @@ func composeAccess(c *Composition) {
 	c.access = svc
 	c.AddSchemaStep(access.SchemaStep)
 	c.AddSchemaStep(access.CreatingTokenStep)
+	c.AddSchemaStep(access.AssignmentsStep)
 	c.SetBindingGuard(svc.Guard)
 	c.AddAccessCheck(svc.SubsetCheck)
 	c.AddAccessCheck(svc.Check)
-	for _, r := range svc.TokenRoutes() {
+	for _, r := range slices.Concat(svc.TokenRoutes(), svc.AssignmentRoutes()) {
 		c.AddRoute(r)
 	}
+	// The method is read at composition and the service bound at the start:
+	// it reaches its store and emitter when a delete calls it.
+	c.identity.RegisterUserRemover(svc.RemoveUserAssignments)
 	c.addRouteRule(refusePublicNeed)
 	c.AddMaintenanceTask("token_binding_sweep", func(ctx context.Context, _ *Runtime) error {
 		_, err := svc.SweepBindings(ctx)
@@ -63,7 +75,8 @@ func composeAccess(c *Composition) {
 		events := accessEvents{c}
 		svc.Bind(access.Deps{
 			Records: access.StoreRecords(db), Memberships: activeOrgs(db),
-			Refusals: access.NewRefusalLimiter(events, rt.Now, rt.Logger), Events: events,
+			Assignments: access.StoreAssignments(db),
+			Refusals:    access.NewRefusalLimiter(events, rt.Now, rt.Logger), Events: events,
 			Store: rt.Store, Now: rt.Now, Logger: rt.Logger,
 		})
 		c.Events().SetCoverage(coverage(svc))

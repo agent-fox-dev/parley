@@ -207,6 +207,12 @@ func TestWorkspace_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
 		{"a delete without --confirm", []string{"workspace", "delete", "demo"}, "--confirm"},
 		{"a delete with --confirm=false", []string{"workspace", "delete", "demo", "--confirm=false"}, "--confirm"},
 		{"an archive without a slug", []string{"workspace", "archive"}, "<slug>"},
+		{"an agent add without a slug", []string{"workspace", "agent", "add"}, "<slug>"},
+		{"an agent add without a username", []string{"workspace", "agent", "add", "demo"}, "<username>"},
+		{"an agent add of two usernames", []string{"workspace", "agent", "add", "demo", "a", "b"}, `"b"`},
+		{"an agent remove without a username", []string{"workspace", "agent", "remove", "demo"}, "<username>"},
+		{"an agent list without a slug", []string{"workspace", "agent", "list"}, "<slug>"},
+		{"an agent list of two slugs", []string{"workspace", "agent", "list", "demo", "x"}, `"x"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -777,6 +783,9 @@ func TestWorkspacePush_PostsTheForceAndPrintsTheAnswer(t *testing.T) {
 // archived.
 const notArchived = `{"error":{"code":409,"message":"workspace \"demo\" is not archived","error_type":"workspace_not_archived"}}`
 
+// assignedAgent is the hub's answer for an agent assigned to a workspace.
+const assignedAgent = `{"username":"sec-review","user_id":"u-1","assigned_by":"u-2","created_at":"2026-11-28T10:00:00Z"}`
+
 func TestWorkspaceRetire_SendsTheRouteOnceAndPrintsTheAnswer(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -807,6 +816,22 @@ func TestWorkspaceRetire_SendsTheRouteOnceAndPrintsTheAnswer(t *testing.T) {
 		{
 			"archive of a slug with a slash", []string{"workspace", "archive", "a/b"}, http.MethodPost, "/api/v1/workspaces/a%2Fb/archive",
 			http.StatusOK, workspaceRecord("archived", ""), workspaceRecord("archived", ""), 3 * time.Minute,
+		},
+		{
+			"agent add", []string{"workspace", "agent", "add", "demo", "sec-review"}, http.MethodPut, demoPath + "/agents/sec-review",
+			http.StatusCreated, assignedAgent, assignedAgent, 30 * time.Second,
+		},
+		{
+			"agent remove", []string{"workspace", "agent", "remove", "demo", "sec-review"}, http.MethodDelete, demoPath + "/agents/sec-review",
+			http.StatusNoContent, "", `{"status":"removed","slug":"demo","username":"sec-review"}`, 30 * time.Second,
+		},
+		{
+			"agent list", []string{"workspace", "agent", "list", "demo"}, http.MethodGet, demoPath + "/agents",
+			http.StatusOK, `{"items":[` + assignedAgent + `],"next_cursor":null}`, `{"items":[` + assignedAgent + `],"next_cursor":null}`, 30 * time.Second,
+		},
+		{
+			"agent add with a slash in the slug and in the username", []string{"workspace", "agent", "add", "a/b", "c/d"}, http.MethodPut, "/api/v1/workspaces/a%2Fb/agents/c%2Fd",
+			http.StatusCreated, assignedAgent, assignedAgent, 30 * time.Second,
 		},
 	}
 	for _, tt := range tests {

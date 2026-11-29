@@ -315,8 +315,13 @@ func TestMCPList_ServesTheGroupsNamed(t *testing.T) {
 	if got := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--groups", "scm:read")); slices.Contains(got, "scm_commit") {
 		t.Error("scm:read serves scm_commit")
 	}
-	if got := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--groups", "workspace")); !slices.Contains(got, "workspace_delete") {
-		t.Error("workspace does not serve workspace_delete")
+	// The agents of a workspace are commands of the group workspace, not of
+	// the group agent, which is never served.
+	got := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--groups", "workspace"))
+	for _, name := range []string{"workspace_delete", "workspace_agent_add", "workspace_agent_remove", "workspace_agent_list"} {
+		if !slices.Contains(got, name) {
+			t.Errorf("workspace does not serve %s", name)
+		}
 	}
 }
 
@@ -402,12 +407,12 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
 
 func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
-	for _, name := range []string{"change_show", "scm_log", "activity", "workspace_get"} {
+	for _, name := range []string{"change_show", "scm_log", "activity", "workspace_get", "workspace_agent_list"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("--read-only does not serve %s", name)
 		}
 	}
-	for _, name := range []string{"change_land", "scm_commit", "fork_create", "sandbox_exec", "claim_create"} {
+	for _, name := range []string{"change_land", "scm_commit", "fork_create", "sandbox_exec", "claim_create", "workspace_agent_add", "workspace_agent_remove"} {
 		if slices.Contains(names, name) {
 			t.Errorf("--read-only serves %s", name)
 		}
@@ -540,7 +545,12 @@ func TestMCPList_GivesEachToolItsCommandsArgumentsAndFlagsAsParameters(t *testin
 
 func TestMCPList_LeavesOutTheFlagsNoToolCanUse(t *testing.T) {
 	opts := withProbes(defaultOptions(), probeTyped)
-	tools := mcpList(t, opts, "--no-code-mode", "--groups", strings.Join(nameableGroups(helpCommands(t, opts)), ","))
+	// The groups are listed one at a time: with the probes, every group in
+	// one selection is more tools than one session serves.
+	var tools []listedTool
+	for _, group := range nameableGroups(helpCommands(t, opts)) {
+		tools = append(tools, mcpList(t, opts, "--no-code-mode", "--groups", group)...)
+	}
 	for _, tool := range tools {
 		for _, left := range []string{"api_key", "endpoint_url", "json", "poll_interval", "help"} {
 			if _, has := tool.InputSchema.Properties[left]; has {

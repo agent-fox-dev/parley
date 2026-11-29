@@ -18,8 +18,9 @@ type Level string
 
 // The levels. LevelAdmin is the admin token's on every workspace; LevelOwner
 // a user's on a workspace they own; LevelMember a user's on a workspace of
-// an active organization they belong to; LevelNone everyone else's, to whom
-// the workspace does not exist.
+// an active organization they belong to, and an agent's on a repository it
+// is assigned to and on that repository's forks; LevelNone everyone else's,
+// to whom the workspace does not exist.
 const (
 	LevelNone   Level = ""
 	LevelAdmin  Level = "admin"
@@ -58,14 +59,16 @@ func CallerFrom(c server.Caller) Caller {
 	return caller
 }
 
-// Deps are what the service reads: the workspace records and the
-// memberships of users in active organizations, where the binding guard
+// Deps are what the service reads: the workspace records, the memberships
+// of users in active organizations and the assignments of agents to
+// repositories (nil means nobody is assigned), where the binding guard
 // reports its refusals (nil discards them), the event emitter through
 // which the service emits its own events, and the log of the maintenance
 // task the service runs (nil discards it).
 type Deps struct {
 	Records     RecordReader
 	Memberships Memberships
+	Assignments Assignments
 	Refusals    RefusalReporter
 	Events      EventEmitter
 	Store       *store.Store
@@ -89,7 +92,8 @@ func (s *Service) Bind(d Deps) {
 // Level resolves the caller c's level on the workspace slug and returns it
 // with the workspace's record. A slug with no record is LevelNone with found
 // = false, whoever asks; for a user it still costs the reads of a repository
-// the user cannot see, so it also fails when they fail. A failed read is
+// the user cannot see, the user's assignment to the slug among them, so it
+// also fails when they fail. A failed read is
 // LevelNone, no record and the error, never a grant.
 //
 // The workspace's status is not read: a caller has the same level in every
@@ -100,7 +104,7 @@ func (s *Service) Level(ctx context.Context, c Caller, slug string) (Level, Reco
 		return LevelNone, Record{}, false, err
 	}
 	if !found {
-		return LevelNone, Record{}, false, s.readAsInvisible(ctx, c)
+		return LevelNone, Record{}, false, s.readAsInvisible(ctx, c, slug)
 	}
 	level, err := s.levelOn(ctx, c, rec)
 	if err != nil {
@@ -112,14 +116,19 @@ func (s *Service) Level(ctx context.Context, c Caller, slug string) (Level, Reco
 // readAsInvisible does, for a slug with no record, the reads that resolving
 // c's level on a repository c cannot see would do, and returns their error.
 // A user is not told that a repository exists by a lookup that answers the
-// same bytes but costs a membership read more. A fork the user cannot see
-// costs one record read more again (its parent's), which is not matched.
-func (s *Service) readAsInvisible(ctx context.Context, c Caller) error {
+// same bytes but costs a membership or an assignment read more. A fork the
+// user cannot see costs one record read more again (its parent's), which is
+// not matched.
+func (s *Service) readAsInvisible(ctx context.Context, c Caller, slug string) error {
 	if c.Admin || c.UserID == "" {
 		return nil
 	}
-	if _, err := s.userLevels(c.UserID).orgs(ctx); err != nil {
+	levels := s.userLevels(c.UserID)
+	if _, err := levels.orgs(ctx); err != nil {
 		return fmt.Errorf("read the active orgs of the caller: %w", err)
+	}
+	if _, err := levels.assigned(ctx, slug); err != nil {
+		return fmt.Errorf("read the assignment of the caller: %w", err)
 	}
 	return nil
 }
@@ -137,13 +146,19 @@ func (s *Service) levelOn(ctx context.Context, c Caller, rec Record) (Level, err
 }
 
 // userLevels is the resolver for the user userID that reads the user's
-// active orgs and a fork's parent from the service's sources, each only
-// when the answer needs it.
+// active orgs, the user's assignment to a repository and a fork's parent
+// from the service's sources, each only when the answer needs it.
 func (s *Service) userLevels(userID string) userLevels {
 	return userLevels{
 		userID: userID,
 		orgs: func(ctx context.Context) ([]string, error) {
 			return s.deps.Memberships.ActiveOrgIDs(ctx, userID)
+		},
+		assigned: func(ctx context.Context, slug string) (bool, error) {
+			if s.deps.Assignments == nil {
+				return false, nil
+			}
+			return s.deps.Assignments.Assigned(ctx, userID, slug)
 		},
 		parent: s.deps.Records.Record,
 	}
@@ -152,11 +167,14 @@ func (s *Service) userLevels(userID string) userLevels {
 // userLevels resolves one user's level on a workspace. The resolution is
 // written once, here, and both Level and Readable use it, so that the
 // readable set cannot disagree with the level; they differ only in where
-// the user's active orgs and a fork's parent come from.
+// the user's active orgs, the user's assignments and a fork's parent come
+// from.
 type userLevels struct {
 	userID string
 	// orgs returns the ids of the active orgs the user is a member of.
 	orgs func(ctx context.Context) ([]string, error)
+	// assigned reports whether the user is assigned to the repository slug.
+	assigned func(ctx context.Context, slug string) (bool, error)
 	// parent reads the record of a fork's parent; see RecordReader.Record.
 	parent func(ctx context.Context, slug string) (Record, bool, error)
 }
@@ -171,7 +189,9 @@ func (u userLevels) on(ctx context.Context, rec Record) (Level, error) {
 
 // onRepository resolves the user's level on the repository rec. The owner
 // is decided before the memberships are read, so that an owner's level
-// never depends on their organizations.
+// never depends on their organizations, and the memberships before the
+// assignment, which only a user they give no level is asked for. An
+// assignment makes its user a member, as an active org does.
 func (u userLevels) onRepository(ctx context.Context, rec Record) (Level, error) {
 	if u.userID == rec.OwnerID {
 		return LevelOwner, nil
@@ -181,6 +201,13 @@ func (u userLevels) onRepository(ctx context.Context, rec Record) (Level, error)
 		return LevelNone, fmt.Errorf("read the active orgs of the caller: %w", err)
 	}
 	if slices.Contains(orgs, rec.OrgID) {
+		return LevelMember, nil
+	}
+	assigned, err := u.assigned(ctx, rec.Slug)
+	if err != nil {
+		return LevelNone, fmt.Errorf("read the assignment of the caller: %w", err)
+	}
+	if assigned {
 		return LevelMember, nil
 	}
 	return LevelNone, nil

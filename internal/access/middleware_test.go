@@ -28,8 +28,11 @@ func assertRefused(t *testing.T, p *probe, before int64, what string, a answer, 
 func TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler(t *testing.T) {
 	t.Parallel()
 	st := openStore(t, t.TempDir())
-	seed(t, st, repo("acme", "u-owner", "o1", access.StatusReady), repo("old", "u-owner", "o1", access.StatusArchived))
-	p := newProbe(newService(access.StoreRecords(st.Main()), memberships{of: map[string][]string{"u-member": {"o1"}}, active: []string{"o1"}}))
+	seed(t, st, repo("acme", "u-owner", "o1", access.StatusReady), repo("old", "u-owner", "o1", access.StatusArchived),
+		fork("acme--f", "u-member", "o1", "acme"), repo("other", "u-owner", "o1", access.StatusReady), fork("other--f", "u-member", "o1", "other"))
+	p := newProbe(newAssignedService(access.StoreRecords(st.Main()),
+		memberships{of: map[string][]string{"u-member": {"o1"}}, active: []string{"o1"}},
+		assignments{"u-agent": {"acme", "old"}}))
 
 	cases := []struct {
 		callers []string
@@ -43,7 +46,12 @@ func TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler(t *testing
 		{[]string{"u-member"}, []string{"acme", "old"}, "r", 200, access.LevelMember},
 		{[]string{"u-member"}, []string{"acme", "old"}, "wo", 403, ""},
 		{[]string{"u-stranger"}, []string{"acme", "old"}, "rwo", 404, ""},
-		{[]string{"admin", "u-owner", "u-member", "u-stranger"}, []string{"nope"}, "rwo", 404, ""},
+		// An assigned agent is a member of the repository and of its forks,
+		// and nothing anywhere else.
+		{[]string{"u-agent"}, []string{"acme", "old", "acme--f"}, "r", 200, access.LevelMember},
+		{[]string{"u-agent"}, []string{"acme", "old", "acme--f"}, "wo", 403, ""},
+		{[]string{"u-agent"}, []string{"other", "other--f"}, "rwo", 404, ""},
+		{[]string{"admin", "u-owner", "u-member", "u-stranger", "u-agent"}, []string{"nope"}, "rwo", 404, ""},
 	}
 	for _, c := range cases {
 		for _, caller := range c.callers {
@@ -66,6 +74,12 @@ func TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler(t *testing
 					}
 				}
 			}
+		}
+	}
+	missing := p.get("u-agent", "/workspaces/nope/r")
+	for _, slug := range []string{"other", "other--f"} {
+		if a := p.get("u-agent", "/workspaces/"+slug+"/r"); a.status != missing.status || !bytes.Equal(a.body, missing.body) {
+			t.Errorf("an agent not assigned to %s = %d %s, want the answer of a missing slug, %d %s", slug, a.status, a.body, missing.status, missing.body)
 		}
 	}
 }

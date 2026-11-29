@@ -104,7 +104,9 @@ grepping for declarations.
   only: `hubtest.Start` bootstraps a hub with an admin token and serves it
   in-process on a free loopback port (its `Hub` has `Token`, `Store`,
   `URL(path)`, `Call`, `CreateUser`, `IssueKey`, `IssuePAT`, `CreateOrg`,
-  `AddMember`, `AddWorkspace`, `Restart`, which stops the hub and serves
+  `AddMember`, `AddWorkspace`, `CreateAgent`, which stores an agent of a
+  manager, `AssignAgent`, which stores the assignment of an agent to a
+  workspace, `Restart`, which stops the hub and serves
   it again on the same data directory and port, and `RestartEnv`, which
   does so with other variables added to the hub's environment),
   `hubtest.StartWith` does the same with a `hubtest.Config` (`Server`
