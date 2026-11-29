@@ -265,11 +265,17 @@ type counter struct {
 // for its current version, or the one a land of an older version is judged
 // with.
 func (c *Component) newCounter(ctx context.Context, q Querier, workspace string, number, current int64, reqs []Requirement) (*counter, error) {
-	rec, _, err := access.RecordBySlug(ctx, q, workspace)
+	versions, err := c.deps.Changes.ReadVersions(ctx, q, workspace, number)
 	if err != nil {
 		return nil, err
 	}
-	versions, err := c.deps.Changes.ReadVersions(ctx, q, workspace, number)
+	return counterOf(ctx, q, workspace, current, versions, reqs)
+}
+
+// counterOf is newCounter for a change whose versions the caller read
+// through q already.
+func counterOf(ctx context.Context, q Querier, workspace string, current int64, versions []change.Version, reqs []Requirement) (*counter, error) {
+	rec, _, err := access.RecordBySlug(ctx, q, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -337,19 +343,29 @@ func (k *counter) decides(ctx context.Context, v storedVerdict, r Requirement) (
 		if a.Status == agentPending {
 			continue
 		}
-		id, ok := k.assigned[a.Username]
-		if !ok {
-			var err error
-			if id, _, err = access.AssignedAgent(ctx, k.q, k.workspace, a.Username); err != nil {
-				return false, err
-			}
-			k.assigned[a.Username] = id
+		id, err := k.assignedAgent(ctx, a.Username)
+		if err != nil {
+			return false, err
 		}
 		if id != "" && id == v.UserID {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// assignedAgent is the id of the agent the username names among those
+// assigned to the workspace, "" when it names none.
+func (k *counter) assignedAgent(ctx context.Context, username string) (string, error) {
+	if id, ok := k.assigned[username]; ok {
+		return id, nil
+	}
+	id, _, err := access.AssignedAgent(ctx, k.q, k.workspace, username)
+	if err != nil {
+		return "", err
+	}
+	k.assigned[username] = id
+	return id, nil
 }
 
 // isAgent reports whether the user is an agent; nobody is none.
