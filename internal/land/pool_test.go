@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/gitserver/pushrule"
 	"github.com/agent-fox-dev/parley/internal/land"
 )
@@ -172,9 +173,9 @@ func TestPool_EndsAnAttemptPastItsDeadlineAsTimeout(t *testing.T) {
 			if c.hang {
 				// The change and main both edit a.txt, so its replay
 				// merges the file's content.
-				commit(t, w.api, "feature", w.base, "x1", map[string]string{"a.txt": "x1\nl2\nl3\n"})
+				gitrepotest.CommitOn(t, w.api, "feature", w.base, "x1", map[string]string{"a.txt": "x1\nl2\nl3\n"})
 				changes = append(changes, w.openBranch(t, "feature", w.caller()))
-				main = commit(t, w.api, "main", w.base, "y3", map[string]string{"a.txt": "l1\nl2\ny3\n"})
+				main = gitrepotest.CommitOn(t, w.api, "main", w.base, "y3", map[string]string{"a.txt": "l1\nl2\ny3\n"})
 			} else {
 				changes = append(changes, w.open(t, "first"))
 				if c.second {

@@ -202,14 +202,8 @@ func (w *world) head(t *testing.T, dir, branch string) string {
 // returns its id. The commit's objects are written into that repository.
 func (w *world) commit(t *testing.T, slug, branch, from string) string {
 	t.Helper()
-	dir := w.workspaces.RepoPath(slug)
 	msg := fmt.Sprintf("on %s %d", branch, time.Now().UnixNano())
-	stream := fmt.Sprintf("commit refs/heads/%s\ncommitter T <t@example.invalid> now\ndata %d\n%s\nfrom %s\nM 100644 inline README\ndata %d\n%s\n",
-		branch, len(msg), msg, from, len(msg), msg)
-	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet", "--force", "--date-format=now"); err != nil {
-		t.Fatal(err)
-	}
-	return w.head(t, dir, branch)
+	return gitrepotest.CommitOn(t, w.workspaces.RepoPath(slug), branch, from, msg, map[string]string{"README": msg})
 }
 
 // refs is the ref view of the fork slug, failing the test on an error.

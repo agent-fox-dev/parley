@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 // allStates asks a list for the changes in every state.
@@ -53,28 +54,28 @@ func newListWorld(t *testing.T) *listWorld {
 	labels := func(l ...string) func(*change.OpenInput) { return func(in *change.OpenInput) { in.Labels = l } }
 	file := func(path string) map[string]string { return map[string]string{path: path + "\n"} }
 
-	commit(t, w.demo, "c1", w.base, "C1\n", file("c1.txt"))
+	gitrepotest.CommitOn(t, w.demo, "c1", w.base, "C1\n", file("c1.txt"))
 	w.openBranch(t, "c1", labels("perf"))
-	v1 := commit(t, f1, "f1a", w.base, "F1a\n", file("docs/guide.md"))
+	v1 := gitrepotest.CommitOn(t, f1, "f1a", w.base, "F1a\n", file("docs/guide.md"))
 	w.openBranch(t, "f1a", func(in *change.OpenInput) {
 		in.SourceWorkspace, in.TargetBranch, in.SessionID, in.Labels = "demo--f1", new("release"), new(sessionOne), []string{"perf"}
 	})
-	v2 := commit(t, f1, "f1a", v1, "F1a again\n", file("docs/guide.md"))
+	v2 := gitrepotest.CommitOn(t, f1, "f1a", v1, "F1a again\n", file("docs/guide.md"))
 	w.mustRecord(t, change.VersionInput{Workspace: "demo--f1", Branch: "f1a", Head: v2, Kind: change.KindPush,
 		Caller: w.ownerCaller(), SessionID: new(sessionTwo)})
-	commit(t, w.demo, "c3", w.base, "C3\n", file("src/main.go"))
+	gitrepotest.CommitOn(t, w.demo, "c3", w.base, "C3\n", file("src/main.go"))
 	w.openBranch(t, "c3", func(in *change.OpenInput) {
 		in.TargetBranch, in.Draft, in.Labels = new("release"), true, []string{"perf"}
 	})
-	c4 := commit(t, w.demo, "c4", w.base, "C4\n", file("src/a.go"))
+	c4 := gitrepotest.CommitOn(t, w.demo, "c4", w.base, "C4\n", file("src/a.go"))
 	w.openBranch(t, "c4", nil)
-	commit(t, f2, "f2a", w.base, "F2a\n", file("f2.txt"))
+	gitrepotest.CommitOn(t, f2, "f2a", w.base, "F2a\n", file("f2.txt"))
 	w.openBranch(t, "f2a", func(in *change.OpenInput) { asM(in); in.Labels = []string{"perf"} })
-	commit(t, f1, "f1b", w.base, "F1b\n", file("docs/x/y.md"))
+	gitrepotest.CommitOn(t, f1, "f1b", w.base, "F1b\n", file("docs/x/y.md"))
 	w.openBranch(t, "f1b", func(in *change.OpenInput) { in.SourceWorkspace, in.Draft = "demo--f1", true })
-	commit(t, w.demo, "c7", w.base, "C7\n", file("c7.txt"))
+	gitrepotest.CommitOn(t, w.demo, "c7", w.base, "C7\n", file("c7.txt"))
 	w.openBranch(t, "c7", labels("perf"))
-	commit(t, f2, "f2b", w.base, "F2b\n", file("src/deep/b.go"))
+	gitrepotest.CommitOn(t, f2, "f2b", w.base, "F2b\n", file("src/deep/b.go"))
 	w.openBranch(t, "f2b", func(in *change.OpenInput) { asM(in); in.TargetBranch, in.Labels = new("release"), []string{"ui"} })
 
 	w.write(t, func(ctx context.Context, tx *sql.Tx) error {

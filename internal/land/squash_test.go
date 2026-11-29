@@ -38,7 +38,7 @@ func TestLand_SquashesTheChangeIntoOneCommitOnTheTargetHead(t *testing.T) {
 			var files []string
 			for j, author := range c.authors {
 				file := branch + "-" + strconv.Itoa(j) + ".txt"
-				from = commitAs(t, w.api, branch, from, author, "commit "+strconv.Itoa(j), map[string]string{file: file + "\n"})
+				from = gitrepotest.CommitAs(t, w.api, branch, from, author, "commit "+strconv.Itoa(j), map[string]string{file: file + "\n"})
 				files = append(files, file)
 			}
 			in := change.OpenInput{Workspace: "api", SourceBranch: branch, Title: new("Add search"), Intent: new("Why."),
@@ -48,7 +48,7 @@ func TestLand_SquashesTheChangeIntoOneCommitOnTheTargetHead(t *testing.T) {
 				in.SessionID = &session
 			}
 			ch := w.opened(t, in)
-			moved := commit(t, w.api, "main", head(t, w.api, "main"), "unrelated", map[string]string{branch + "-main.txt": "m\n"})
+			moved := gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "unrelated", map[string]string{branch + "-main.txt": "m\n"})
 
 			status, a := w.landCall(t, w.ownerKey, ch.Number, "", nil)
 

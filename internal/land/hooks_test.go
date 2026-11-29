@@ -163,7 +163,7 @@ func TestRun_AsksTheTargetGuardsAgainAboutTheHeadARetryRebuilt(t *testing.T) {
 				if try == 1 {
 					// Another writer moves the target after the guard
 					// allowed the first head and before it is swapped.
-					moved = commit(t, w.api, "main", before, "moved", map[string]string{"moved.txt": "m\n"})
+					moved = gitrepotest.CommitOn(t, w.api, "main", before, "moved", map[string]string{"moved.txt": "m\n"})
 				}
 			}})
 
@@ -222,7 +222,7 @@ func TestRun_ReportsEveryFinalAttemptOnceToEachObserver(t *testing.T) {
 	w.land.RegisterGate(gate)
 
 	landed := w.open(t, "o-landed")
-	commit(t, w.api, "conflict", w.base, "conflict", map[string]string{"a.txt": "l1\nconflict\nl3\n"})
+	gitrepotest.CommitOn(t, w.api, "conflict", w.base, "conflict", map[string]string{"a.txt": "l1\nconflict\nl3\n"})
 	conflicting := w.openBranch(t, "conflict", w.caller())
 	blocked := w.open(t, "o-blocked")
 	gate.answer(blocked.Number, land.GateAnswer{Status: change.LandingPending})
@@ -238,7 +238,7 @@ func TestRun_ReportsEveryFinalAttemptOnceToEachObserver(t *testing.T) {
 	} {
 		if len(ran) == 1 {
 			// main moves under the conflicting change's edit of a.txt.
-			commit(t, w.api, "main", head(t, w.api, "main"), "main", map[string]string{"a.txt": "l1\nmain\nl3\n"})
+			gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "main", map[string]string{"a.txt": "l1\nmain\nl3\n"})
 		}
 		got, _ := w.run(t, a)
 		ran = append(ran, got)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -50,7 +51,7 @@ func TestStackRoute_ListsTheChainBelowTheChangeAndTheChangesAboveBottomFirst(t *
 	})
 	// demo#7 comes from mia's fork, on demo#6 from demo: a token bound to
 	// the fork sees only the fork's changes of the stack.
-	commit(t, m.t1, "r", pair[1].HeadSHA, "R\n", map[string]string{"r.txt": "r\n"})
+	gitrepotest.CommitOn(t, m.t1, "r", pair[1].HeadSHA, "R\n", map[string]string{"r.txt": "r\n"})
 	fromFork := m.openBranch(t, "r", func(in *change.OpenInput) { in.SourceWorkspace, in.Caller = "demo--t1", m.caller() })
 	bound := m.IssuePAT(t, identity.PATSpec{UserID: m.mia, Permissions: []string{"changes:read"}, Workspace: "demo--t1", CreatedAt: time.Now().UTC()})
 	numbers := func(chs ...change.Change) []int64 {
@@ -114,7 +115,7 @@ func TestStackRoute_ListsTheDraftAndOpenChangesAboveByDepthThenNumber(t *testing
 	on := map[string]string{"a": "", "b": "a", "c": "a", "d": "c", "e": "b", "f": "a"}
 	heads := map[string]string{"": w.base}
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		heads[name] = commit(t, w.demo, name, heads[on[name]], name+"\n", map[string]string{name + ".txt": name + "\n"})
+		heads[name] = gitrepotest.CommitOn(t, w.demo, name, heads[on[name]], name+"\n", map[string]string{name + ".txt": name + "\n"})
 		w.openBranch(t, name, nil)
 	}
 	if status, out := w.send(t, http.MethodPost, "/workspaces/demo/changes/6/abandon", w.ownerKey, nil); status != http.StatusOK {

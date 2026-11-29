@@ -311,7 +311,7 @@ func TestLand_AdmitsAWriterOfTheTargetAndTheAuthorTheSettingAllows(t *testing.T)
 				} else {
 					bottom = w.openFrom(t, "api--a", dir, branch+"-below", author)
 				}
-				commit(t, dir, branch, bottom.HeadSHA, branch, map[string]string{branch + ".txt": branch + "\n"})
+				gitrepotest.CommitOn(t, dir, branch, bottom.HeadSHA, branch, map[string]string{branch + ".txt": branch + "\n"})
 				ch = w.opened(t, change.OpenInput{Workspace: "api", SourceWorkspace: "api--a", SourceBranch: branch,
 					Intent: new("why"), Kind: change.KindRef, Caller: author, DependsOn: &bottom.Number})
 				body = map[string]any{"stack": true}
@@ -801,9 +801,9 @@ func TestLand_RefusesALandOfAChangeARunningAttemptCovers(t *testing.T) {
 func TestLand_AnswersAConflictWithItsReportAndLeavesTheTargetWhereItWas(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	base := commit(t, w.api, "main", w.base, "f", map[string]string{"f.txt": "l1\nl2\nl3\n"})
-	commit(t, w.api, "one", base, "one", map[string]string{"f.txt": "l1\nl2\none\n"})
-	theirs := commit(t, w.api, "two", base, "two", map[string]string{"f.txt": "l1\nl2\ntwo\n"})
+	base := gitrepotest.CommitOn(t, w.api, "main", w.base, "f", map[string]string{"f.txt": "l1\nl2\nl3\n"})
+	gitrepotest.CommitOn(t, w.api, "one", base, "one", map[string]string{"f.txt": "l1\nl2\none\n"})
+	theirs := gitrepotest.CommitOn(t, w.api, "two", base, "two", map[string]string{"f.txt": "l1\nl2\ntwo\n"})
 	one, two := w.openBranch(t, "one", w.caller()), w.openBranch(t, "two", w.caller())
 	if status, r := w.landCall(t, w.ownerKey, one.Number, "", nil); status != 200 {
 		t.Fatalf("land of change 1 = %d %v, want 200", status, r)
@@ -871,7 +871,7 @@ func TestLand_AnswersAFinalAttemptInTheFormOfItsStatus(t *testing.T) {
 	var contend atomic.Bool
 	land.SetSeams(w.land, land.Seams{BeforeSwap: func(context.Context, string, int) {
 		if contend.Load() {
-			commit(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
 		}
 	}})
 	unmet := json.RawMessage(`{"kind":"approvals","satisfied":false}`)
@@ -888,7 +888,7 @@ func TestLand_AnswersAFinalAttemptInTheFormOfItsStatus(t *testing.T) {
 		{name: "landed", status: 200, final: land.StatusLanded},
 		{name: "a conflict", status: 409, errorType: "land_conflict", final: land.StatusConflict, reason: "conflict",
 			arrange: func(t *testing.T, ch change.Change) {
-				commit(t, w.api, "main", head(t, w.api, "main"), "clash", map[string]string{ch.Source.Branch + ".txt": "main\n"})
+				gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "clash", map[string]string{ch.Source.Branch + ".txt": "main\n"})
 			}},
 		{name: "a gate pending with one unsatisfied requirement", status: 409, errorType: "policy_blocked",
 			final: land.StatusBlocked, reason: "policy",

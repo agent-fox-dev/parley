@@ -286,7 +286,7 @@ func TestRevert_CreatesTheBranchUnderTheFirstFreeName(t *testing.T) {
 	w := newRevertWorld(t)
 	orig, _ := w.landed(t, "named", "Add named", map[string]string{"named.txt": "n\n"})
 	n := strconv.FormatInt(orig.Number, 10)
-	byHand := commit(t, w.api, "revert/"+n, w.base, "by hand", map[string]string{"hand.txt": "h\n"})
+	byHand := gitrepotest.CommitOn(t, w.api, "revert/"+n, w.base, "by hand", map[string]string{"hand.txt": "h\n"})
 
 	status, got := w.revertCall(t, w.ownerKey, orig.Number, nil)
 	if status != http.StatusCreated || got["source"].(map[string]any)["branch"] != "revert/"+n+"-2" {
@@ -355,12 +355,12 @@ func TestRevert_RefusesARequestThatIsMalformedOrCannotApply(t *testing.T) {
 	landedReverter := w.reverted(t, byLanded.Number, nil)
 	w.landChange(t, landedReverter)
 	gitrepotest.Git(t, w.api, "branch", "release", "main")
-	commit(t, w.api, "rrelease", head(t, w.api, "main"), "release", map[string]string{"rr.txt": "r\n"})
+	gitrepotest.CommitOn(t, w.api, "rrelease", head(t, w.api, "main"), "release", map[string]string{"rr.txt": "r\n"})
 	released := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: "rrelease", TargetBranch: new("release"),
 		Intent: new("why"), Kind: change.KindRef, Caller: w.caller()})
 	w.landChange(t, released.Number)
 	gitrepotest.Git(t, w.api, "update-ref", "-d", "refs/heads/release")
-	noopHead := commit(t, w.api, "rnoop", head(t, w.api, "main"), "noop", map[string]string{"rnoop.txt": "n\n"})
+	noopHead := gitrepotest.CommitOn(t, w.api, "rnoop", head(t, w.api, "main"), "noop", map[string]string{"rnoop.txt": "n\n"})
 	noop := w.openBranch(t, "rnoop", w.caller())
 	gitrepotest.Git(t, w.api, "update-ref", "refs/heads/main", noopHead)
 	w.landChange(t, noop.Number)

@@ -116,7 +116,7 @@ func (w *world) addWorkspace(t *testing.T, slug string) string {
 	t.Helper()
 	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
 	gitrepotest.InitBare(t, dir, "main")
-	commit(t, dir, "main", "", "base", map[string]string{"a.txt": "l1\nl2\nl3\n"})
+	gitrepotest.CommitOn(t, dir, "main", "", "base", map[string]string{"a.txt": "l1\nl2\nl3\n"})
 	head := gitrepotest.Refs(t, dir, "refs/heads/")["main"]
 	rec := workspace.Workspace{
 		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard,
@@ -140,65 +140,29 @@ func (w *world) member(t *testing.T, name string) (id, key string) {
 	return id, w.IssueKey(t, id)
 }
 
-const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-
-// data is a fast-import data command for s.
-func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-
-// commit writes to the repository at dir a commit with message on top of
-// from (a commit id or a branch), or a root commit for from "", setting
-// each file of files to its content, and points branch at it; it returns
-// the commit's id. Its author is its committer.
-func commit(t *testing.T, dir, branch, from, message string, files map[string]string) string {
-	t.Helper()
-	return commitAs(t, dir, branch, from, "", message, files)
-}
-
-// commitAs is commit with author, "Name <email> <unix time> <zone>", as
-// the commit's author; "" makes the committer the author.
-func commitAs(t *testing.T, dir, branch, from, author, message string, files map[string]string) string {
-	t.Helper()
-	entries := make(map[string]treeEntry, len(files))
-	for path, content := range files {
-		entries[path] = treeEntry{"100644", content}
-	}
-	return commitEntries(t, dir, branch, from, author, message, entries)
-}
-
 // treeEntry is what a commit holds at a path: a file of the mode with the
 // content, a gitlink to the commit id content for mode 160000, and
 // nothing for the zero treeEntry, which removes the path.
 type treeEntry struct{ mode, content string }
 
-// commitEntries is commitAs with each path of entries set to its entry.
+// commitEntries is gitrepotest.CommitAs with each path of entries set to
+// its entry; a mode of 100644 or 100755 is that of a file.
 func commitEntries(t *testing.T, dir, branch, from, author, message string, entries map[string]treeEntry) string {
 	t.Helper()
-	var s strings.Builder
-	s.WriteString("commit refs/heads/" + branch + "\nmark :1\n")
-	if author != "" {
-		s.WriteString("author " + author + "\n")
-	}
-	s.WriteString(committer + data(message))
-	if from != "" {
-		s.WriteString("from " + from + "\n")
-	}
+	files, gitlinks := map[string]string{}, []string{}
 	for _, path := range slices.Sorted(maps.Keys(entries)) {
 		switch e := entries[path]; e.mode {
 		case "":
-			s.WriteString("D " + path + "\n")
+			files[path] = gitrepotest.Deleted
+		case "100755":
+			files[path] = gitrepotest.Executable + e.content
 		case "160000":
-			s.WriteString("M 160000 " + e.content + " " + path + "\n")
+			gitlinks = append(gitlinks, "M 160000 "+e.content+" "+path)
 		default:
-			s.WriteString("M " + e.mode + " inline " + path + "\n" + data(e.content))
+			files[path] = e.content
 		}
 	}
-	// get-mark answers the commit's id, which spares a git process to read
-	// the branch.
-	id, err := gitrepotest.Run(dir, s.String()+"\nget-mark :1\n", "fast-import", "--quiet", "--force")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return gitrepotest.CommitAs(t, dir, branch, from, author, message, files, gitlinks...)
 }
 
 // open opens, through the change component, a change of api by the owner
@@ -206,7 +170,7 @@ func commitEntries(t *testing.T, dir, branch, from, author, message string, entr
 // it.
 func (w *world) open(t *testing.T, branch string) change.Change {
 	t.Helper()
-	commit(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
+	gitrepotest.CommitOn(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
 	return w.openBranch(t, branch, w.caller())
 }
 
@@ -487,7 +451,7 @@ func (w *world) fork(t *testing.T, slug, owner string) string {
 // the file <branch>.txt, and returns it.
 func (w *world) openFrom(t *testing.T, slug, dir, branch string, by change.Caller) change.Change {
 	t.Helper()
-	commit(t, dir, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
+	gitrepotest.CommitOn(t, dir, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
 	in := change.OpenInput{Workspace: "api", SourceWorkspace: slug, SourceBranch: branch, Intent: new("why"),
 		Kind: change.KindRef, Caller: by}
 	var ch change.Change
@@ -670,7 +634,7 @@ func (w *world) inTx(t *testing.T, fn func(ctx context.Context, tx *sql.Tx) erro
 // openDraft is open with the change opened as a draft.
 func (w *world) openDraft(t *testing.T, branch string) change.Change {
 	t.Helper()
-	commit(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
+	gitrepotest.CommitOn(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
 	var ch change.Change
 	w.inTx(t, func(ctx context.Context, tx *sql.Tx) (err error) {
 		ch, err = w.changes.Open(ctx, tx, change.OpenInput{Workspace: "api", SourceBranch: branch, Kind: change.KindRef,
@@ -686,7 +650,7 @@ func (w *world) openDraft(t *testing.T, branch string) change.Change {
 func (w *world) nextVersion(t *testing.T, ch change.Change) change.Change {
 	t.Helper()
 	branch := ch.Source.Branch
-	head := commit(t, w.api, branch, ch.HeadSHA, "next", map[string]string{branch + ".txt": "next\n"})
+	head := gitrepotest.CommitOn(t, w.api, branch, ch.HeadSHA, "next", map[string]string{branch + ".txt": "next\n"})
 	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: branch, Head: head, Kind: change.KindRef})
 		return err
@@ -721,7 +685,7 @@ func (w *world) stack(t *testing.T, prefix string, draft bool, files ...map[stri
 		if f == nil {
 			f = map[string]string{branch + ".txt": branch + "\n"}
 		}
-		from = commit(t, w.api, branch, from, branch, f)
+		from = gitrepotest.CommitOn(t, w.api, branch, from, branch, f)
 		ch := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: branch, Intent: new("why"), Kind: change.KindRef,
 			Caller: w.caller(), Draft: draft && i == 0})
 		if i > 0 && (ch.DependsOn == nil || *ch.DependsOn != out[i-1].Number) {
@@ -920,7 +884,7 @@ func lines(s string) string { return "l1\n" + s + "\nl3\n" }
 // owner from a new branch of base that sets the files, and returns it.
 func (w *world) openSetting(t *testing.T, branch string, files map[string]string) change.Change {
 	t.Helper()
-	commit(t, w.api, branch, w.base, branch, files)
+	gitrepotest.CommitOn(t, w.api, branch, w.base, branch, files)
 	return w.openBranch(t, branch, w.caller())
 }
 
@@ -932,7 +896,7 @@ func (w *world) conflictingAbove(t *testing.T) (lower, upper change.Change) {
 	t.Helper()
 	stack := w.stack(t, "s", false, nil, map[string]string{"a.txt": lines("upper")})
 	lower, upper = stack[0], stack[1]
-	next := commit(t, w.api, lower.Source.Branch, lower.HeadSHA, "next", map[string]string{"a.txt": lines("lower")})
+	next := gitrepotest.CommitOn(t, w.api, lower.Source.Branch, lower.HeadSHA, "next", map[string]string{"a.txt": lines("lower")})
 	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: lower.Source.Branch, Head: next, Kind: change.KindRef})
 		return err

@@ -6,12 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"reflect"
-	"slices"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +32,7 @@ func pushChangesHub(t *testing.T) (*hubtest.Hub, gitserver.ChangeService, string
 	ctx, dir := context.Background(), c.Workspaces().RepoPath("demo")
 	owner, org := h.CreateUser(t, "owner"), h.CreateOrg(t, "acme")
 	commit := func(branch, from, file string) string {
-		return commitFiles(t, dir, branch, from, map[string]string{file: file})
+		return gitrepotest.CommitOn(t, dir, branch, from, branch, map[string]string{file: file})
 	}
 	gitrepotest.InitBare(t, dir, "main")
 	base := commit("main", "", "a.txt")
@@ -46,26 +42,6 @@ func pushChangesHub(t *testing.T) (*hubtest.Hub, gitserver.ChangeService, string
 		t.Fatal(err)
 	}
 	return h, hub.PushChanges(c), dir, commit, base
-}
-
-// commitFiles writes to the repository at dir a commit on top of from (a
-// commit id or a branch), or a root commit for from "", that sets each
-// file of files to its content, points branch at it and returns its id.
-func commitFiles(t *testing.T, dir, branch, from string, files map[string]string) string {
-	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	var s strings.Builder
-	s.WriteString("commit refs/heads/" + branch + "\ncommitter T <t@example.invalid> 1700000000 +0000\n" + data(branch))
-	if from != "" {
-		s.WriteString("from " + from + "\n")
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		s.WriteString("M 100644 inline " + path + "\n" + data(files[path]))
-	}
-	if _, err := gitrepotest.Run(dir, s.String()+"\n", "fast-import", "--quiet", "--force"); err != nil {
-		t.Fatal(err)
-	}
-	return gitrepotest.Refs(t, dir, "refs/heads/")[branch]
 }
 
 // readyRepository is the record of the ready repository workspace slug of

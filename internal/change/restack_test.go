@@ -28,7 +28,7 @@ func TestRestack_RebasesADependantOntoTheNewHeadBelowAsAVersionOfTheHub(t *testi
 	w.hold(t)
 	w.holdRestacks(t)
 	a := w.stacked(t, "a")[0]
-	commit(t, w.demo, "b", a.HeadSHA, "B\n", map[string]string{"b.txt": "b\n"})
+	gitrepotest.CommitOn(t, w.demo, "b", a.HeadSHA, "B\n", map[string]string{"b.txt": "b\n"})
 	b := w.openBranch(t, "b", func(in *change.OpenInput) { in.SessionID = new(sessionOne) })
 	seq := w.seq(t)
 	head := w.amend(t, "a", map[string]string{"a2.txt": "a2\n"})
@@ -106,8 +106,8 @@ func TestRestack_LeavesADependantAlreadyOnTheNewHeadBelowAsItIs(t *testing.T) {
 			a, b := s[0], s[1]
 			// b is pushed onto the next head of a, and flagged, before a
 			// gets that head as a version.
-			next := commit(t, w.demo, p+"a", a.HeadSHA, "A2\n", map[string]string{p + "a2.txt": "a2\n"})
-			pushed := commit(t, w.demo, p+"b", next, "B\n", map[string]string{p + "b.txt": "b\n"})
+			next := gitrepotest.CommitOn(t, w.demo, p+"a", a.HeadSHA, "A2\n", map[string]string{p + "a2.txt": "a2\n"})
+			pushed := gitrepotest.CommitOn(t, w.demo, p+"b", next, "B\n", map[string]string{p + "b.txt": "b\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: pushed, Kind: change.KindPush, Caller: w.ownerCaller()})
 			if reason != "" {
 				w.write(t, func(ctx context.Context, tx *sql.Tx) error {
@@ -160,7 +160,7 @@ func TestRestack_StartsAgainWhenTheSourceBranchMovesBeforeTheSwap(t *testing.T) 
 				BeforeSwap: func(_ context.Context, _ string, number int64, _ int) {
 					if number == b.Number && (c.moves < 0 || moved < c.moves) {
 						moved++
-						commit(t, w.demo, p+"b", w.head(t, p+"b"), "between"+strconv.Itoa(moved)+"\n", map[string]string{p + "x.txt": strconv.Itoa(moved)})
+						gitrepotest.CommitOn(t, w.demo, p+"b", w.head(t, p+"b"), "between"+strconv.Itoa(moved)+"\n", map[string]string{p + "x.txt": strconv.Itoa(moved)})
 					}
 				},
 			})
@@ -181,7 +181,7 @@ func TestRestack_StartsAgainWhenTheSourceBranchMovesBeforeTheSwap(t *testing.T) 
 				// The author's own push onto the head below lets the kept
 				// restack run again, which finds the change on it, and its
 				// mergeability is computed.
-				pushed := commit(t, w.demo, p+"b", below, "B again\n", map[string]string{p + "b.txt": "b\n"})
+				pushed := gitrepotest.CommitOn(t, w.demo, p+"b", below, "B again\n", map[string]string{p + "b.txt": "b\n"})
 				w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: pushed, Kind: change.KindPush, Caller: w.ownerCaller()})
 				w.runPending(t)
 				if ch := w.read(t, b.Number); ch.Version != 2 || ch.Mergeable != change.MergeableClean || len(w.pending(t)) != 0 {
@@ -216,7 +216,7 @@ func TestRestack_LeavesAChangeAPushPutOnTheNewHeadBelowWhereItIs(t *testing.T) {
 			below := w.amend(t, p+"a", map[string]string{p + "a2.txt": "a2\n"})
 			// The author pushes b rebased onto the head below while the
 			// restack runs.
-			pushed := commit(t, w.demo, p+"b", below, "B\n", map[string]string{p + "b.txt": "b\n"})
+			pushed := gitrepotest.CommitOn(t, w.demo, p+"b", below, "B\n", map[string]string{p + "b.txt": "b\n"})
 			change.SetRestackSeams(w.changes, change.RestackSeams{
 				BeforeSwap: func(_ context.Context, _ string, number int64, attempt int) {
 					if c.recorded && number == b.Number && attempt == 1 {
@@ -260,7 +260,7 @@ func TestRestack_LeavesAChangeNoLongerOnAnotherWhereItIs(t *testing.T) {
 			}
 		}},
 		{"by a push onto its target", func(t *testing.T, p string, _ change.Change) {
-			head := commit(t, w.demo, p+"b", w.head(t, "main"), "B on main\n", map[string]string{p + "b.txt": "b\n"})
+			head := gitrepotest.CommitOn(t, w.demo, p+"b", w.head(t, "main"), "B on main\n", map[string]string{p + "b.txt": "b\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 		}},
 	} {
@@ -271,7 +271,7 @@ func TestRestack_LeavesAChangeNoLongerOnAnotherWhereItIs(t *testing.T) {
 			c.unlink(t, p, b)
 			before := w.read(t, b.Number)
 			// The target moves on, so that a restack onto it would move b.
-			commit(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{p + "m.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{p + "m.txt": "m\n"})
 			seq := w.seq(t)
 			w.runPending(t)
 			ch := w.read(t, b.Number)
@@ -292,10 +292,10 @@ func TestRestack_ReplaysExactlyTheChangesOwnCommits(t *testing.T) {
 	a := w.stacked(t, "a")[0]
 	from := a.HeadSHA
 	for i := range 3 {
-		from = commit(t, w.demo, "b", from, "b"+strconv.Itoa(i)+"\n", map[string]string{"b.txt": strconv.Itoa(i) + "\n"})
+		from = gitrepotest.CommitOn(t, w.demo, "b", from, "b"+strconv.Itoa(i)+"\n", map[string]string{"b.txt": strconv.Itoa(i) + "\n"})
 	}
 	b := w.openBranch(t, "b", nil)
-	unrelated := commit(t, w.demo, "a", w.base, "A2\n", map[string]string{"z.txt": "z\n"})
+	unrelated := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A2\n", map[string]string{"z.txt": "z\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "a", Head: unrelated, Kind: change.KindPush, Caller: w.ownerCaller()})
 	w.runPending(t)
 
@@ -423,11 +423,11 @@ func TestRestack_ReportsAConflictOnTheChangeAndMovesNothing(t *testing.T) {
 	w := newWorld(t)
 	release := w.hold(t)
 	w.holdRestacks(t)
-	a := commit(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
+	a := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
 	w.openBranch(t, "a", nil)
-	commit(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
+	gitrepotest.CommitOn(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
 	b := w.openBranch(t, "b", nil)
-	commit(t, w.demo, "c", b.HeadSHA, "C\n", map[string]string{"c.txt": "c\n"})
+	gitrepotest.CommitOn(t, w.demo, "c", b.HeadSHA, "C\n", map[string]string{"c.txt": "c\n"})
 	c := w.openBranch(t, "c", nil)
 	seq := w.seq(t)
 	w.amend(t, "a", map[string]string{"f.txt": "a2\n"})
@@ -492,7 +492,7 @@ func TestRestack_ReportsAConflictOnTheChangeAndMovesNothing(t *testing.T) {
 	// A push onto the head below clears the conflict, so the next one, found
 	// before a check computed the change's mergeability again, is announced.
 	w.hold(t)
-	fixed := commit(t, w.demo, "b", again, "B again\n", map[string]string{"f.txt": "b\n"})
+	fixed := gitrepotest.CommitOn(t, w.demo, "b", again, "B again\n", map[string]string{"f.txt": "b\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b", Head: fixed, Kind: change.KindPush, Caller: w.ownerCaller()})
 	w.amend(t, "a", map[string]string{"f.txt": "a4\n"})
 	w.runPending(t)
@@ -524,10 +524,10 @@ func TestRestack_ReportsTheConflictOfTheChangesOwnCommits(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := fmt.Sprintf("k%d", i)
-			a := commit(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + c.lower: "a\n"})
+			a := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + c.lower: "a\n"})
 			w.openBranch(t, p+"a", nil)
-			first := commit(t, w.demo, p+"b", a, "B1\n", map[string]string{p + "b.txt": "b\n"})
-			second := commit(t, w.demo, p+"b", first, "B2\n", map[string]string{p + c.own: "b\n"})
+			first := gitrepotest.CommitOn(t, w.demo, p+"b", a, "B1\n", map[string]string{p + "b.txt": "b\n"})
+			second := gitrepotest.CommitOn(t, w.demo, p+"b", first, "B2\n", map[string]string{p + c.own: "b\n"})
 			b := w.openBranch(t, p+"b", nil)
 			onto := w.amend(t, p+"a", map[string]string{p + c.amended: "a2\n"})
 			w.runPending(t)
@@ -578,7 +578,7 @@ func TestRestack_StartsAgainWhenTheChangeMovesDuringAConflictingReplay(t *testin
 		conflict bool
 	}{
 		{"the author pushes b rebased by hand", func(t *testing.T, w *world, b change.Change, onto string) {
-			fixed := commit(t, w.demo, "b", onto, "B\n", map[string]string{"f.txt": "b\n"})
+			fixed := gitrepotest.CommitOn(t, w.demo, "b", onto, "B\n", map[string]string{"f.txt": "b\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b", Head: fixed, Kind: change.KindPush, Caller: w.ownerCaller()})
 		}, false},
 		{"b is measured from another base", func(t *testing.T, w *world, b change.Change, _ string) {
@@ -593,9 +593,9 @@ func TestRestack_StartsAgainWhenTheChangeMovesDuringAConflictingReplay(t *testin
 			w := newWorld(t)
 			w.hold(t)
 			w.holdRestacks(t)
-			a := commit(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
+			a := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
 			w.openBranch(t, "a", nil)
-			commit(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
+			gitrepotest.CommitOn(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
 			b := w.openBranch(t, "b", nil)
 			onto := w.amend(t, "a", map[string]string{"f.txt": "a2\n"})
 			var moved atomic.Bool
@@ -692,11 +692,11 @@ func TestRestack_OnlyFlagsTheChangesBehindWhileAutomaticRestacksAreOff(t *testin
 	}{
 		{"the change below gets a new version", func(t *testing.T, p string) (behind, on []change.Change) {
 			s := w.stacked(t, p+"a", p+"b")
-			commit(t, w.demo, p+"c", s[0].HeadSHA, "C\n", map[string]string{p + "c.txt": "c\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"c", s[0].HeadSHA, "C\n", map[string]string{p + "c.txt": "c\n"})
 			cc := w.openBranch(t, p+"c", nil)
-			head := commit(t, w.demo, p+"a", s[0].HeadSHA, "A2\n", map[string]string{p + "a2.txt": "a2\n"})
+			head := gitrepotest.CommitOn(t, w.demo, p+"a", s[0].HeadSHA, "A2\n", map[string]string{p + "a2.txt": "a2\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "a", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
-			pushed := commit(t, w.demo, p+"c", head, "C\n", map[string]string{p + "c.txt": "c\n"})
+			pushed := gitrepotest.CommitOn(t, w.demo, p+"c", head, "C\n", map[string]string{p + "c.txt": "c\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "c", Head: pushed, Kind: change.KindPush, Caller: w.ownerCaller()})
 			return []change.Change{s[1]}, []change.Change{cc}
 		}},

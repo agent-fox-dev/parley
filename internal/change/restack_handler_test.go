@@ -53,7 +53,7 @@ func TestRestackRoute_RebasesTheChangeOntoWhatItMustSitOn(t *testing.T) {
 			m.set(t, "demo", "settings", `{"changes.auto_restack":false}`)
 			defer m.set(t, "demo", "settings", `{}`)
 			a := m.stacked(t, p+"a")[0]
-			commit(t, m.t1, p+"b", a.HeadSHA, "B\n", map[string]string{p + "b.txt": "b\n"})
+			gitrepotest.CommitOn(t, m.t1, p+"b", a.HeadSHA, "B\n", map[string]string{p + "b.txt": "b\n"})
 			b := m.openBranch(t, p+"b", asMia(new(sessionOne)))
 			onto := m.amend(t, p+"a", map[string]string{p + "a2.txt": "a2\n"})
 			if got := m.read(t, b.Number); deref(got.RestackReason) != change.RestackAutoOff {
@@ -62,14 +62,14 @@ func TestRestackRoute_RebasesTheChangeOntoWhatItMustSitOn(t *testing.T) {
 			return b, onto
 		}, m.miaKey, change.CredentialAPIKey, m.mia, nil, sessionOne, nil},
 		{"on a target branch that moved ahead, by a writer", func(t *testing.T, p string) (change.Change, string) {
-			commit(t, m.t1, p+"x", m.base, "X\n", map[string]string{p + "x.txt": "x\n"})
+			gitrepotest.CommitOn(t, m.t1, p+"x", m.base, "X\n", map[string]string{p + "x.txt": "x\n"})
 			x := m.openBranch(t, p+"x", asMia(nil))
-			return x, commit(t, m.demo, "main", m.head(t, "main"), "main moved\n", map[string]string{p + "m.txt": "m\n"})
+			return x, gitrepotest.CommitOn(t, m.demo, "main", m.head(t, "main"), "main moved\n", map[string]string{p + "m.txt": "m\n"})
 		}, m.ownerKey, change.CredentialAPIKey, m.owner, map[string]any{}, nil, nil},
 		{"in conflict on the change below, which moved again so that it applies, with the admin token", func(t *testing.T, p string) (change.Change, string) {
-			a := commit(t, m.demo, p+"a", m.base, "A\n", map[string]string{p + "f.txt": "a\n"})
+			a := gitrepotest.CommitOn(t, m.demo, p+"a", m.base, "A\n", map[string]string{p + "f.txt": "a\n"})
 			m.openBranch(t, p+"a", nil)
-			commit(t, m.t1, p+"b", a, "B\n", map[string]string{p + "f.txt": "b\n"})
+			gitrepotest.CommitOn(t, m.t1, p+"b", a, "B\n", map[string]string{p + "f.txt": "b\n"})
 			b := m.openBranch(t, p+"b", asMia(new(sessionOne)))
 			m.amend(t, p+"a", map[string]string{p + "f.txt": "a2\n"})
 			m.runPending(t)
@@ -181,9 +181,9 @@ func TestRestackRoute_AnswersAConflictWithItsReportAndMovesNothing(t *testing.T)
 	w.set(t, "demo", "settings", `{"changes.auto_restack":false}`)
 	w.hold(t)
 	guard := w.guard(t, nil)
-	a := commit(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
+	a := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A\n", map[string]string{"f.txt": "a\n"})
 	w.openBranch(t, "a", nil)
-	commit(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
+	gitrepotest.CommitOn(t, w.demo, "b", a, "B\n", map[string]string{"f.txt": "b\n"})
 	b := w.openBranch(t, "b", nil)
 	onto := w.amend(t, "a", map[string]string{"f.txt": "a2\n"})
 	seq := w.seq(t)
@@ -236,15 +236,15 @@ func TestRestackRoute_RefusesAChangeItCannotRestack(t *testing.T) {
 			return ch
 		}, http.StatusBadRequest, "target_not_found"},
 		{"with a merge commit among its own commits", func(t *testing.T, p string) change.Change {
-			x := commit(t, w.demo, p+"m", w.base, "X\n\nWhy.\n", map[string]string{p + "x.txt": "x\n"})
+			x := gitrepotest.CommitOn(t, w.demo, p+"m", w.base, "X\n\nWhy.\n", map[string]string{p + "x.txt": "x\n"})
 			ch := w.openBranch(t, p+"m", nil)
-			y := commit(t, w.demo, p+"y", w.base, "Y\n", map[string]string{p + "y.txt": "y\n"})
+			y := gitrepotest.CommitOn(t, w.demo, p+"y", w.base, "Y\n", map[string]string{p + "y.txt": "y\n"})
 			if _, err := gitrepotest.Run(w.demo, "commit refs/heads/"+p+"m\n"+committer+data("Merge\n")+"from "+x+"\nmerge "+y+"\n\n",
 				"fast-import", "--quiet", "--force"); err != nil {
 				t.Fatal(err)
 			}
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "m", Head: w.head(t, p+"m"), Kind: change.KindPush, Caller: w.ownerCaller()})
-			commit(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{p + "main.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{p + "main.txt": "m\n"})
 			return w.read(t, ch.Number)
 		}, http.StatusBadRequest, "merge_commits_unsupported"},
 		{"whose replay fails for another reason than a conflict", func(t *testing.T, p string) change.Change {
@@ -300,7 +300,7 @@ func TestRestackRoute_AnswersRefMovedWhenTheSourceBranchKeepsMoving(t *testing.T
 	// the hook runs in the hub's goroutine.
 	var moves []string
 	for i := range 5 {
-		moves = append(moves, commit(t, w.demo, "moves", w.head(t, "b"), "move\n", map[string]string{"b.txt": strconv.Itoa(i)}))
+		moves = append(moves, gitrepotest.CommitOn(t, w.demo, "moves", w.head(t, "b"), "move\n", map[string]string{"b.txt": strconv.Itoa(i)}))
 		gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/b", moves[i])
 	}
 	gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/b", b.HeadSHA)

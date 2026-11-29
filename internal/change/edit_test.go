@@ -387,7 +387,7 @@ func TestEdit_AsksTheAutoLandGuardBeforeWritingAnything(t *testing.T) {
 func TestEdit_OpensADraftAndTellsWhoMarkedItReady(t *testing.T) {
 	t.Parallel()
 	m := newMiaWorld(t)
-	head := commit(t, m.t1, "task", m.base, "task\n\nWhy.\n", map[string]string{"task.txt": "task\n"})
+	head := gitrepotest.CommitOn(t, m.t1, "task", m.base, "task\n\nWhy.\n", map[string]string{"task.txt": "task\n"})
 	n := m.openBranch(t, "task", func(in *change.OpenInput) {
 		in.SourceWorkspace, in.Draft, in.Title = "demo--t1", true, new("T")
 		in.Caller = m.caller()
@@ -511,9 +511,9 @@ func TestEdit_ChangesNothingForAValueTheChangeHas(t *testing.T) {
 // main; it returns the change's number and head.
 func diverged(t *testing.T, m *miaWorld) (int64, string) {
 	t.Helper()
-	main := commit(t, m.demo, "main", "main", "M\n", map[string]string{"m.txt": "m\n"})
-	commit(t, m.demo, "release", "release", "R\n", map[string]string{"r.txt": "r\n"})
-	head := commit(t, m.t1, "task", main, "Task\n\nWhy.\n", map[string]string{"a.txt": "l1\nl2\nl3\nl4\n"})
+	main := gitrepotest.CommitOn(t, m.demo, "main", "main", "M\n", map[string]string{"m.txt": "m\n"})
+	gitrepotest.CommitOn(t, m.demo, "release", "release", "R\n", map[string]string{"r.txt": "r\n"})
+	head := gitrepotest.CommitOn(t, m.t1, "task", main, "Task\n\nWhy.\n", map[string]string{"a.txt": "l1\nl2\nl3\nl4\n"})
 	ch := m.openBranch(t, "task", func(in *change.OpenInput) {
 		in.SourceWorkspace = "demo--t1"
 		in.Caller = m.caller()
@@ -576,8 +576,8 @@ func TestEdit_RefusesATargetAnOpenWouldRefuse(t *testing.T) {
 	cp := w.addWorkspace(t, "cp")
 	w.set(t, "cp", "workspace_mode", "carry_patch")
 	w.set(t, "cp", "integration_branch", "integration")
-	commit(t, cp, "integration", "refs/heads/main", "Upstream plus patches\n", map[string]string{"i.txt": "i\n"})
-	commit(t, cp, "patch", "refs/heads/main", "Patch\n\nWhy.\n", map[string]string{"p.txt": "p\n"})
+	gitrepotest.CommitOn(t, cp, "integration", "refs/heads/main", "Upstream plus patches\n", map[string]string{"i.txt": "i\n"})
+	gitrepotest.CommitOn(t, cp, "patch", "refs/heads/main", "Patch\n\nWhy.\n", map[string]string{"p.txt": "p\n"})
 	if _, err := w.open(t, change.OpenInput{Workspace: "cp", SourceBranch: "patch", Intent: new("why"), Caller: w.ownerCaller(), Kind: change.KindRef}); err != nil {
 		t.Fatal(err)
 	}
@@ -609,9 +609,9 @@ func TestEdit_RefusesATargetAnOpenWouldRefuse(t *testing.T) {
 func TestEdit_RefusesToRetargetAChangeOfAStack(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	b1 := commit(t, w.demo, "b1", w.base, "B1", map[string]string{"one.txt": "1\n"})
+	b1 := gitrepotest.CommitOn(t, w.demo, "b1", w.base, "B1", map[string]string{"one.txt": "1\n"})
 	w.openBranch(t, "b1", nil)
-	commit(t, w.demo, "b2", b1, "B2", map[string]string{"two.txt": "2\n"})
+	gitrepotest.CommitOn(t, w.demo, "b2", b1, "B2", map[string]string{"two.txt": "2\n"})
 	w.openBranch(t, "b2", nil)
 	w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 		return w.changes.SetDependsOn(ctx, tx, "demo", 2, new(int64(1)))
@@ -642,13 +642,13 @@ func TestEdit_RefusesToRetargetAChangeOfAStack(t *testing.T) {
 func TestEdit_RetargetsOntoABranchItCannotLandOnAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	side := commit(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
-	first := commit(t, w.demo, "main", "main", "First\n", map[string]string{"f.txt": "f\n"})
+	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
+	first := gitrepotest.CommitOn(t, w.demo, "main", "main", "First\n", map[string]string{"f.txt": "f\n"})
 	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/main\n"+committer+data("Merge side\n")+
 		"from "+first+"\nmerge "+side+"\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
-	head := commit(t, w.demo, "feat", "main", "Feat\n\nWhy.\n", map[string]string{"feat.txt": "feat\n"})
+	head := gitrepotest.CommitOn(t, w.demo, "feat", "main", "Feat\n\nWhy.\n", map[string]string{"feat.txt": "feat\n"})
 	n := w.openBranch(t, "feat", nil).Number
 	gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/ahead", head)
 	gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/old", w.base)

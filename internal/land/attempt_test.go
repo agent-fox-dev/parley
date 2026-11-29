@@ -13,6 +13,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/land"
 )
 
@@ -166,9 +167,9 @@ func TestCommitReads_NameTheSessionThatIntroducedEachCommit(t *testing.T) {
 	w.changes.RegisterSessionLinker(versionSessions{})
 	pushed, landedIn := uuid.New().String(), uuid.New().String()
 	w.sessions.add(landedIn, w.owner, "api")
-	c1 := commit(t, w.api, "feature", w.base, "c1", map[string]string{"c1.txt": "c1\n"})
-	c2 := commit(t, w.api, "feature", c1, "c2", map[string]string{"c2.txt": "c2\n"})
-	commit(t, w.api, "main", w.base, "moved", map[string]string{"b.txt": "b\n"})
+	c1 := gitrepotest.CommitOn(t, w.api, "feature", w.base, "c1", map[string]string{"c1.txt": "c1\n"})
+	c2 := gitrepotest.CommitOn(t, w.api, "feature", c1, "c2", map[string]string{"c2.txt": "c2\n"})
+	gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", map[string]string{"b.txt": "b\n"})
 	ctx := context.Background()
 	var ch change.Change
 	if err := w.Store.Tx(ctx, func(tx *sql.Tx) (err error) {

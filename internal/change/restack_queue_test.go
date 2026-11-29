@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 func TestRecordVersion_PendsARestackOfEachDirectDependant(t *testing.T) {
@@ -31,7 +32,7 @@ func TestRecordVersion_PendsARestackOfEachDirectDependant(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			p := map[bool]string{false: "k", true: "r"}[c.refuse]
 			s := w.stacked(t, p+"a", p+"b")
-			commit(t, w.demo, p+"c", s[0].HeadSHA, "C\n", map[string]string{p + "c.txt": "c\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"c", s[0].HeadSHA, "C\n", map[string]string{p + "c.txt": "c\n"})
 			a, b, cc := s[0], s[1], w.openBranch(t, p+"c", nil)
 			heads, before := []string{w.head(t, p+"b"), w.head(t, p+"c")}, w.pending(t)
 			if c.refuse {
@@ -40,7 +41,7 @@ BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
 					t.Fatal(err)
 				}
 			}
-			head := commit(t, w.demo, p+"a", w.base, "A2\n", map[string]string{p + "a.txt": "a2\n"})
+			head := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A2\n", map[string]string{p + "a.txt": "a2\n"})
 			v, err := w.record(t, change.VersionInput{Workspace: "demo", Branch: p + "a", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 			if c.refuse {
 				if err == nil || v != nil || w.read(t, a.Number).Version != 1 || !slices.Equal(w.pending(t), before) {
@@ -195,11 +196,11 @@ func TestRunRestacks_KeepsARestackThatFailsAndGoesOn(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.holdRestacks(t)
-	a := commit(t, w.demo, "a", w.base, "A\n", map[string]string{"a.txt": "a\n"})
+	a := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A\n", map[string]string{"a.txt": "a\n"})
 	w.openBranch(t, "a", nil)
-	commit(t, w.demo, "b", a, "B\n", map[string]string{"b.txt": "b\n"})
+	gitrepotest.CommitOn(t, w.demo, "b", a, "B\n", map[string]string{"b.txt": "b\n"})
 	b := w.openBranch(t, "b", nil)
-	commit(t, w.demo, "c", a, "C\n", map[string]string{"c.txt": "c\n"})
+	gitrepotest.CommitOn(t, w.demo, "c", a, "C\n", map[string]string{"c.txt": "c\n"})
 	cc := w.openBranch(t, "c", nil)
 	// The error names a credential, which the log must not show.
 	var fail atomic.Bool

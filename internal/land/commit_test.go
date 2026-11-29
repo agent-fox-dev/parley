@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/land"
 )
 
@@ -62,7 +63,7 @@ func TestCommit_ComesUpLandedOrUntouchedAfterAStopAtEachPoint(t *testing.T) {
 
 			swapped := head(t, w.api, "main")
 			if c.movedOn {
-				commit(t, w.api, "main", swapped, "on", map[string]string{"on.txt": "on\n"})
+				gitrepotest.CommitOn(t, w.api, "main", swapped, "on", map[string]string{"on.txt": "on\n"})
 			}
 
 			w.Restart(t)

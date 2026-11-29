@@ -5,13 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -215,30 +212,11 @@ func agentEntries(pairs ...string) []any {
 	return out
 }
 
-// commit writes to the repository at dir a commit on top of from (a
-// commit id or a branch), or a root commit for from "", that sets each
-// file of files to its content and then runs the fast-import file
-// commands of more ("R old new" renames a file), points branch at it and
-// returns its id.
+// commit is gitrepotest.CommitOn with the branch's name as the message
+// ("R old new" among more renames a file).
 func commit(t *testing.T, dir, branch, from string, files map[string]string, more ...string) string {
 	t.Helper()
-	const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	var s strings.Builder
-	s.WriteString("commit refs/heads/" + branch + "\n" + committer + data(branch))
-	if from != "" {
-		s.WriteString("from " + from + "\n")
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		s.WriteString("M 100644 inline " + path + "\n" + data(files[path]))
-	}
-	for _, cmd := range more {
-		s.WriteString(cmd + "\n")
-	}
-	if _, err := gitrepotest.Run(dir, s.String()+"\n", "fast-import", "--quiet", "--force"); err != nil {
-		t.Fatal(err)
-	}
-	return gitrepotest.Refs(t, dir, "refs/heads/")[branch]
+	return gitrepotest.CommitOn(t, dir, branch, from, branch, files, more...)
 }
 
 // danaCaller is dana with an API key of hers, as the change component

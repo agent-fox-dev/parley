@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -166,49 +165,11 @@ func deref(p *string) string {
 	return *p
 }
 
-// gone is the content commit gives a file to delete it, and executable the
-// prefix of a content commit writes, without it, with the mode 100755.
-const (
-	gone       = "\x00gone"
-	executable = "\x00exec:"
-)
-
-// commit writes to the repository at dir a commit with message on top of
-// from (a commit id or a branch), or a root commit for from "", setting
-// each file of files to its content, or deleting it for gone, and points
-// branch at it, also when that rewrites the branch; it returns the
-// commit's id.
-func commit(t *testing.T, dir, branch, from, message string, files map[string]string) string {
-	t.Helper()
-	var s strings.Builder
-	s.WriteString("commit refs/heads/" + branch + "\nmark :1\n" + committer + data(message))
-	if from != "" {
-		s.WriteString("from " + from + "\n")
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		if files[path] == gone {
-			s.WriteString("D " + path + "\n")
-			continue
-		}
-		mode, content := "100644", files[path]
-		if rest, ok := strings.CutPrefix(content, executable); ok {
-			mode, content = "100755", rest
-		}
-		s.WriteString("M " + mode + " inline " + path + "\n" + data(content))
-	}
-	// get-mark answers the commit's id, which spares a git process to read
-	// the branch.
-	id, err := gitrepotest.Run(dir, s.String()+"\nget-mark :1\n", "fast-import", "--quiet", "--force")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-// branch is commit on top of the world's base in demo.
+// branch commits on top of the world's base in demo, on the branch name,
+// the file <name>.txt, and returns the commit.
 func (w *world) branch(t *testing.T, name, message string) string {
 	t.Helper()
-	return commit(t, w.demo, name, w.base, message, map[string]string{name + ".txt": name + "\n"})
+	return gitrepotest.CommitOn(t, w.demo, name, w.base, message, map[string]string{name + ".txt": name + "\n"})
 }
 
 // post opens a change in the workspace slug through the route, with the
@@ -595,9 +556,9 @@ func (w *world) changesOfDemo(t *testing.T) changesOfDemo {
 	t.Helper()
 	var f changesOfDemo
 	m1 := w.addFork(t, "demo--m1", "main", nil, nil)
-	f.task1 = commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t1\n"})
+	f.task1 = gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t1\n"})
 	w.openBranch(t, "task", func(in *change.OpenInput) { in.SourceWorkspace, in.SessionID = "demo--m1", new(sessionOne) })
-	f.task2 = commit(t, m1, "task", f.task1, "More\n", map[string]string{"t.txt": "t2\n"})
+	f.task2 = gitrepotest.CommitOn(t, m1, "task", f.task1, "More\n", map[string]string{"t.txt": "t2\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo--m1", Branch: "task", Head: f.task2, Kind: change.KindPush,
 		Caller: w.ownerCaller(), SessionID: new(sessionOne)})
 	gitrepotest.Git(t, m1, "update-ref", "refs/heads/task", f.task1)
@@ -607,7 +568,7 @@ func (w *world) changesOfDemo(t *testing.T) changesOfDemo {
 	w.openBranch(t, "b2", func(in *change.OpenInput) { in.Draft = true })
 	f.b3 = w.branch(t, "b3", "B3\n\nWhy.\n")
 	w.openBranch(t, "b3", nil)
-	f.landed = commit(t, w.demo, "main", w.base, "B3 (landed)\n\nWhy.\n", map[string]string{"b3.txt": "b3\n"})
+	f.landed = gitrepotest.CommitOn(t, w.demo, "main", w.base, "B3 (landed)\n\nWhy.\n", map[string]string{"b3.txt": "b3\n"})
 	w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 		return w.changes.SetLanded(ctx, tx, "demo", 3, change.Landed{SHA: f.landed, At: time.Now(), LandID: "l1",
 			By: change.Actor{ActorType: change.CredentialAPIKey, ActorID: &w.owner}, Commits: []change.LandedCommit{{VersionSHA: f.b3, LandedSHA: f.landed}}})
@@ -627,7 +588,7 @@ func (w *world) stacked(t *testing.T, names ...string) []change.Change {
 	from := w.base
 	var out []change.Change
 	for _, n := range names {
-		from = commit(t, w.demo, n, from, n+"\n", map[string]string{n + ".txt": n + "\n"})
+		from = gitrepotest.CommitOn(t, w.demo, n, from, n+"\n", map[string]string{n + ".txt": n + "\n"})
 		out = append(out, w.openBranch(t, n, nil))
 	}
 	return out
@@ -772,7 +733,7 @@ func (w *world) head(t *testing.T, branch string) string {
 // change, pushed by the owner, and returns it.
 func (w *world) amend(t *testing.T, branch string, files map[string]string) string {
 	t.Helper()
-	head := commit(t, w.demo, branch, gitrepotest.Git(t, w.demo, "rev-parse", branch+"^"), branch+" amended\n", files)
+	head := gitrepotest.CommitOn(t, w.demo, branch, gitrepotest.Git(t, w.demo, "rev-parse", branch+"^"), branch+" amended\n", files)
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: branch, Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 	return head
 }
@@ -782,8 +743,8 @@ func (w *world) amend(t *testing.T, branch string, files map[string]string) stri
 // change landed as that commit through the store, and returns the commit.
 func (w *world) land(t *testing.T, number int64, files map[string]string) string {
 	t.Helper()
-	moved := commit(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{"main.txt": strconv.FormatInt(number, 10) + "\n"})
-	landed := commit(t, w.demo, "main", moved, "landed\n", files)
+	moved := gitrepotest.CommitOn(t, w.demo, "main", w.head(t, "main"), "main moved\n", map[string]string{"main.txt": strconv.FormatInt(number, 10) + "\n"})
+	landed := gitrepotest.CommitOn(t, w.demo, "main", moved, "landed\n", files)
 	w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 		return w.changes.SetLanded(ctx, tx, "demo", number, change.Landed{SHA: landed, At: time.Now(), By: change.Actor{ActorType: change.ActorSystem}, LandID: "l" + strconv.FormatInt(number, 10)})
 	})

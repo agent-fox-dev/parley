@@ -35,7 +35,7 @@ func pathRepo(t *testing.T) (*gitrepo.Repo, string) {
 func TestCheckPaths_AllowsAVersionOnlyWhenEveryFileItChangesMatchesAGlob(t *testing.T) {
 	t.Parallel()
 	repo, dir := pathRepo(t)
-	base := commit(t, dir, "main", "", "base", map[string]string{"docs/a.md": "a\nb\nc\nd\n", "lib/z": "z\n"})
+	base := gitrepotest.CommitOn(t, dir, "main", "", "base", map[string]string{"docs/a.md": "a\nb\nc\nd\n", "lib/z": "z\n"})
 	many := map[string]treeEntry{"zz/last": {"100644", "last\n"}}
 	for i := range 2001 {
 		many[fmt.Sprintf("docs/many/%04d.md", i)] = treeEntry{"100644", strconv.Itoa(i) + "\n"}
@@ -87,7 +87,7 @@ func TestCheckPaths_AllowsAVersionOnlyWhenEveryFileItChangesMatchesAGlob(t *test
 func TestCheckPaths_ReturnsAnErrorWhenGitFails(t *testing.T) {
 	t.Parallel()
 	repo, dir := pathRepo(t)
-	base := commit(t, dir, "main", "", "base", map[string]string{"docs/a.md": "a\n"})
+	base := gitrepotest.CommitOn(t, dir, "main", "", "base", map[string]string{"docs/a.md": "a\n"})
 	missing := "0123456789abcdef0123456789abcdef01234567"
 
 	refused, err := land.CheckPaths(context.Background(), repo, []string{"docs/**"}, base, missing)
@@ -117,9 +117,9 @@ func TestPathLimits_LeaveACredentialWithoutPathsAndTheHubsOwnVersionsUnchecked(t
 		t.Parallel()
 		w := newWorld(t)
 		token := w.docsPAT(t, nil)
-		commit(t, w.api, "feature", w.base, "src", map[string]string{"src/a.go": "package a\n"})
+		gitrepotest.CommitOn(t, w.api, "feature", w.base, "src", map[string]string{"src/a.go": "package a\n"})
 		ch := w.openBranch(t, "feature", w.caller())
-		commit(t, w.api, "main", w.base, "moved", map[string]string{"m.txt": "m\n"})
+		gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", map[string]string{"m.txt": "m\n"})
 
 		status, raw := w.Call(t, http.MethodPost, fmt.Sprintf("/api/v1/workspaces/api/changes/%d/restack", ch.Number), token, map[string]any{})
 		if status != http.StatusOK {
@@ -134,14 +134,14 @@ func TestPathLimits_LeaveACredentialWithoutPathsAndTheHubsOwnVersionsUnchecked(t
 		t.Parallel()
 		w := newWorld(t)
 		w.configure(t, `{"changes.auto_restack":true}`)
-		low := commit(t, w.api, "low", w.base, "low", map[string]string{"src/l.go": "package l\n"})
+		low := gitrepotest.CommitOn(t, w.api, "low", w.base, "low", map[string]string{"src/l.go": "package l\n"})
 		lower := w.openBranch(t, "low", w.caller())
-		commit(t, w.api, "up", low, "up", map[string]string{"docs/u.md": "u\n"})
+		gitrepotest.CommitOn(t, w.api, "up", low, "up", map[string]string{"docs/u.md": "u\n"})
 		// Opened through the component, since its first version holds the
 		// change below's src/l.go, which the open's own path check refuses.
 		upper := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: "up", Intent: new("why"), Kind: change.KindRef,
 			Caller: w.pathCaller([]string{"docs/**"}), DependsOn: &lower.Number})
-		commit(t, w.api, "main", w.base, "src moved", map[string]string{"src/m.go": "package m\n"})
+		gitrepotest.CommitOn(t, w.api, "main", w.base, "src moved", map[string]string{"src/m.go": "package m\n"})
 
 		if status, a := w.landCall(t, w.ownerKey, lower.Number, "", nil); status != http.StatusOK {
 			t.Fatalf("land of %s = %d %v, want 200", lower.Ref, status, a)
@@ -165,13 +165,13 @@ func TestPathLimits_HoldARefMoveOntoExistingCommitsToTheTokensPaths(t *testing.T
 	t.Parallel()
 	w := newWorld(t)
 	docs := w.docsPAT(t, []string{"docs/**"})
-	feature := commit(t, w.api, "feature", w.base, "docs", map[string]string{"docs/a.md": "a\n"})
+	feature := gitrepotest.CommitOn(t, w.api, "feature", w.base, "docs", map[string]string{"docs/a.md": "a\n"})
 	ch := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: "feature", Intent: new("why"), Kind: change.KindRef,
 		Caller: w.pathCaller([]string{"docs/**"}), CheckPaths: true})
 	// Both commits are in the repository before the move, on other
 	// branches, so that the move adds no commit of its own.
-	outside := commit(t, w.api, "other", feature, "src", map[string]string{"src/a.go": "package a\n"})
-	inside := commit(t, w.api, "more", feature, "more docs", map[string]string{"docs/b.md": "b\n"})
+	outside := gitrepotest.CommitOn(t, w.api, "other", feature, "src", map[string]string{"src/a.go": "package a\n"})
+	inside := gitrepotest.CommitOn(t, w.api, "more", feature, "more docs", map[string]string{"docs/b.md": "b\n"})
 
 	for _, c := range []struct {
 		name, to string
@@ -214,11 +214,11 @@ func TestVersionFiles_AnswersTheFilesOfTheVersionAnUpdateMakes(t *testing.T) {
 	// main moves on after the fork was made, so that a version's files are
 	// read from the merge base with the target's head, and a fork's from
 	// its parent's.
-	moved := commit(t, w.api, "main", w.base, "moved", map[string]string{"m.txt": "m\n"})
+	moved := gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", map[string]string{"m.txt": "m\n"})
 	// next is a new head on top of from on the branch of the repository at
 	// dir, which adds docs/x.md.
 	next := func(dir, branch, from string) string {
-		return commit(t, dir, branch, from, "next", map[string]string{"docs/x.md": "x\n"})
+		return gitrepotest.CommitOn(t, dir, branch, from, "next", map[string]string{"docs/x.md": "x\n"})
 	}
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -310,7 +310,7 @@ func TestRestack_HoldsTheVersionItWouldRecordToTheTokensPaths(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			commit(t, w.api, "feature", w.base, "change", map[string]string{"docs/a.md": "change\n", "src/b.go": "package b\n"})
+			gitrepotest.CommitOn(t, w.api, "feature", w.base, "change", map[string]string{"docs/a.md": "change\n", "src/b.go": "package b\n"})
 			ch := w.openBranch(t, "feature", w.caller())
 			moved := map[string]string{"m.txt": "m\n"}
 			body := map[string]any{}
@@ -318,7 +318,7 @@ func TestRestack_HoldsTheVersionItWouldRecordToTheTokensPaths(t *testing.T) {
 				moved["docs/a.md"] = "main\n"
 				body["resolutions"] = []any{map[string]any{"path": "docs/a.md", "content": "resolved\n"}}
 			}
-			commit(t, w.api, "main", w.base, "moved", moved)
+			gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", moved)
 			at := head(t, w.api, "feature")
 
 			status, raw := w.Call(t, http.MethodPost, fmt.Sprintf("/api/v1/workspaces/api/changes/%d/restack", ch.Number),
@@ -362,7 +362,7 @@ func TestLand_RefusesAChangeOutsideTheTokensPathsBeforeItsPreconditions(t *testi
 		arrange func(t *testing.T) (number int64, body any, covered []change.Change)
 	}{
 		{name: "a change touching src/main.go", arrange: func(t *testing.T) (int64, any, []change.Change) {
-			commit(t, w.api, "solo", w.base, "solo", src)
+			gitrepotest.CommitOn(t, w.api, "solo", w.base, "solo", src)
 			ch := w.openBranch(t, "solo", w.caller())
 			return ch.Number, nil, []change.Change{ch}
 		}},
@@ -371,7 +371,7 @@ func TestLand_RefusesAChangeOutsideTheTokensPathsBeforeItsPreconditions(t *testi
 			return s[1].Number, stacked, s
 		}},
 		{name: "a change touching src/main.go with another attempt running", arrange: func(t *testing.T) (int64, any, []change.Change) {
-			commit(t, w.api, "busy", w.base, "busy", src)
+			gitrepotest.CommitOn(t, w.api, "busy", w.base, "busy", src)
 			ch := w.openBranch(t, "busy", w.caller())
 			w.insert(t, running(attemptID(1), "api", "main", time.Now().UTC(), ch.Number))
 			return ch.Number, nil, []change.Change{ch}
@@ -422,7 +422,7 @@ func TestLand_AnswersATokenWithinItsPathsAsTheSameUserWithoutPaths(t *testing.T)
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			branch := "docs" + strconv.Itoa(i)
-			commit(t, w.api, branch, w.base, branch, map[string]string{"docs/" + branch + ".md": "a\n"})
+			gitrepotest.CommitOn(t, w.api, branch, w.base, branch, map[string]string{"docs/" + branch + ".md": "a\n"})
 			ch := w.openBranch(t, branch, w.caller())
 			token := w.docsPAT(t, c.paths)
 
@@ -472,7 +472,7 @@ func TestAutoLand_HoldsTheFlagATokenSetsToItsPaths(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			branch := "flag" + strconv.Itoa(i)
-			commit(t, w.api, branch, w.base, branch, c.files)
+			gitrepotest.CommitOn(t, w.api, branch, w.base, branch, c.files)
 			ch := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: branch, Intent: new("why"), Kind: change.KindRef,
 				AutoLand: new(c.on), Caller: w.caller()})
 

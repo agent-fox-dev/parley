@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -22,8 +23,8 @@ func TestRead_ServesAChangeItsVersionsAndItsCommits(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	f := w.changesOfDemo(t)
-	inner := commit(t, w.demo, "b4", f.b2, "Inner\n", map[string]string{"i.txt": "i\n"})
-	b4 := commit(t, w.demo, "b4", inner, "Outer\n", map[string]string{"i.txt": "o\n"})
+	inner := gitrepotest.CommitOn(t, w.demo, "b4", f.b2, "Inner\n", map[string]string{"i.txt": "i\n"})
+	b4 := gitrepotest.CommitOn(t, w.demo, "b4", inner, "Outer\n", map[string]string{"i.txt": "o\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b4", Head: b4, Kind: change.KindPush, Caller: w.ownerCaller()})
 	w.changes.RegisterExpander("checks", func(_ context.Context, ch change.Change) (any, error) {
 		return []map[string]any{{"name": "ci"}}, nil
