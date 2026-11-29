@@ -3,7 +3,7 @@
   "spec_id": "63",
   "spec_name": "workspace_agent_assignment",
   "schema_version": 3,
-  "updated_at": "2026-11-29T01:11:22Z",
+  "updated_at": "2026-11-29T01:14:19Z",
   "tasks": [
     {
       "id": 1,
@@ -482,7 +482,33 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./test/e2e:TestWorkspaceAgents_ADeveloperLetsAReviewerReadAWorkspaceAndShutsItOut",
+              "passed": {
+                "at": "2026-11-29T01:14:17Z",
+                "tree": "f7c7be31a47537b9de5275ad38be1e298bbf0a6e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "tests": [
+            {
+              "test": "./test/e2e:TestWorkspaceAgents_ADeletedReviewerLeavesTheWorkspace",
+              "passed": {
+                "at": "2026-11-29T01:14:17Z",
+                "tree": "f7c7be31a47537b9de5275ad38be1e298bbf0a6e"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
