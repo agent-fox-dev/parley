@@ -373,9 +373,10 @@ func (e *recordingEmitter) all() []emitted {
 // guardHub is the hub's REST pipeline built from internal/server: identity's
 // authenticator, the service's binding guard, identity's scope check, then
 // identity's admin check, the service's subset rule and the workspace access
-// check, over a store in a temporary directory with the identity and
-// workspace record steps. Users and credentials are stored with identity's
-// own functions; the active orgs of a user come from orgs. The guard's
+// check, over a store in a temporary directory with the identity, workspace
+// record and assignment steps. Users and credentials are stored with
+// identity's own functions; the active orgs of a user come from orgs and its
+// assignments from the store. The guard's
 // refusals go to refusals and the service's events to events. Probe routes
 // answer 200 with the binding they find, with its covered set, and count
 // their calls.
@@ -397,7 +398,7 @@ func newGuardHub(t *testing.T) *guardHub {
 	st, err := store.Open(context.Background(), store.Options{
 		DatabasePath:  filepath.Join(dir, "parley.db"),
 		WorkspaceRoot: filepath.Join(dir, "workspaces"),
-	}, []store.Step{identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep, identity.AdminSettingsStep, access.SchemaStep, access.CreatingTokenStep})
+	}, []store.Step{identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep, identity.AdminSettingsStep, access.SchemaStep, access.CreatingTokenStep, access.AssignmentsStep})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -415,7 +416,7 @@ func newGuardHub(t *testing.T) *guardHub {
 func (h *guardHub) bind(refusals access.RefusalReporter) {
 	h.svc.Bind(access.Deps{
 		Store: h.st, Events: h.events,
-		Records: access.StoreRecords(h.st.Main()),
+		Records: access.StoreRecords(h.st.Main()), Assignments: access.StoreAssignments(h.st.Main()),
 		Memberships: access.MembershipsFunc(func(_ context.Context, userID string) ([]string, error) {
 			return h.orgs[userID], nil
 		}),
@@ -488,6 +489,28 @@ func (h *guardHub) tokenRoutes() {
 	for _, r := range h.svc.TokenRoutes() {
 		h.srv.Register(r)
 	}
+}
+
+// assignmentRoutes registers the service's assignment routes.
+func (h *guardHub) assignmentRoutes() {
+	for _, r := range h.svc.AssignmentRoutes() {
+		h.srv.Register(r)
+	}
+}
+
+// agent creates the agent name, managed by the user managerID, and returns
+// its id.
+func (h *guardHub) agent(managerID, name string) string {
+	h.t.Helper()
+	var u identity.User
+	err := h.st.Tx(context.Background(), func(tx *sql.Tx) (err error) {
+		u, err = identity.CreateAgent(context.Background(), tx, managerID, name, "", time.Now())
+		return err
+	})
+	if err != nil {
+		h.t.Fatalf("create agent %s: %v", name, err)
+	}
+	return u.ID
 }
 
 // pats counts the PATs in the store that match the SQL condition where

@@ -5,8 +5,9 @@ import (
 	"database/sql"
 )
 
-// Event is a hub event this package emits: the minting of a bound token and
-// the refusal of one. It holds what the event component takes, in this
+// Event is a hub event this package emits: the minting of a bound token, the
+// refusal of one, and the assignment of an agent to a workspace and its
+// removal. It holds what the event component takes, in this
 // package's own type, because the event component imports this package and
 // cannot be imported by it.
 type Event struct {
@@ -37,4 +38,27 @@ type EventEmitter interface {
 	// EmitNow records ev in a transaction of its own, for an event that
 	// reports no store change.
 	EmitNow(ctx context.Context, ev Event) error
+}
+
+// AssignEventType and UnassignEventType are the types of the events that
+// record the assignment of an agent to a workspace and its removal.
+const (
+	AssignEventType   = "parley.workspace.agent_assign"
+	UnassignEventType = "parley.workspace.agent_unassign"
+)
+
+// actorAdminToken is the actor type of the admin token, as the event
+// component names it. This package cannot import the component for it.
+const actorAdminToken = "admin_token"
+
+// assignmentEvent is the event eventType, AssignEventType or
+// UnassignEventType, of the agent agentID, whose username is username, on
+// the workspace slug: the workspace is its resource, by its actor, and the
+// agent is in its metadata.
+func assignmentEvent(eventType, slug string, by assignmentActor, username, agentID string) Event {
+	return Event{
+		Type: eventType, Workspace: slug, ActorType: by.kind, ActorID: by.id,
+		ResourceType: "workspace", ResourceID: slug,
+		Metadata: map[string]any{"agent": username, "agent_id": agentID},
+	}
 }

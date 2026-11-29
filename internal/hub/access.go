@@ -41,6 +41,10 @@ import (
 // service mints in the hub's store and records each binding through the
 // event component in the minting transaction.
 //
+// The assignment routes are registered here too: the service stores and
+// removes an assignment in the hub's store and records each change through
+// the event component in the same transaction.
+//
 // Each maintenance pass runs the service's token binding sweep, which
 // revokes the live tokens bound to a workspace that no longer exists and
 // logs their number to the hub's log.
@@ -53,7 +57,7 @@ func composeAccess(c *Composition) {
 	c.SetBindingGuard(svc.Guard)
 	c.AddAccessCheck(svc.SubsetCheck)
 	c.AddAccessCheck(svc.Check)
-	for _, r := range svc.TokenRoutes() {
+	for _, r := range slices.Concat(svc.TokenRoutes(), svc.AssignmentRoutes()) {
 		c.AddRoute(r)
 	}
 	c.addRouteRule(refusePublicNeed)

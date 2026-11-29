@@ -5,8 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/identity"
+	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
@@ -197,4 +201,253 @@ SELECT workspace_slug FROM workspace_agent_assignments WHERE user_id = ? ORDER B
 		return nil, fmt.Errorf("list the assignments of a user: %w", err)
 	}
 	return slugs, nil
+}
+
+// maxAssignments is the most agents one workspace can have assigned.
+const maxAssignments = 20
+
+// The messages of the assignment routes' own refusals. Each is the one
+// message of its cases, so that an answer does not tell a person from a
+// username nobody has, or either from an agent that is not assigned.
+const (
+	msgNoAgent         = "agent not found"
+	msgNoAssignment    = "assignment not found"
+	msgForkAssignments = "a task fork has no assignments of its own: it follows its parent"
+)
+
+// errNoAssignmentEmitter is an assignment route served by a service bound
+// without an event emitter: a fault of the wiring, refused rather than
+// changing who reads a workspace without its event.
+var errNoAssignmentEmitter = errors.New("the access service has no event emitter to record the assignment")
+
+// AssignmentRoutes are the routes of the assignments of agents to a
+// repository workspace: PUT /workspaces/:slug/agents/:username, which
+// assigns an agent, and DELETE of the same, which removes the assignment,
+// both for a caller who may change the workspace, with the scope
+// workspaces:write, and closed to every bound token (MarkRefusesBound), so
+// that a bound token cannot change who reads the workspace it is confined
+// to; and GET /workspaces/:slug/agents, which lists them to every caller who
+// reads the workspace, with the scope workspaces:read.
+func (s *Service) AssignmentRoutes() []server.Route {
+	change := map[string]string{MarkNeed: string(NeedWrite), MarkRefusesBound: ""}
+	return []server.Route{
+		{Method: http.MethodPut, Pattern: workspaceRoute + "/agents/:username", Scope: "workspaces:write",
+			Marks: change, Handler: s.assignAgent},
+		{Method: http.MethodGet, Pattern: workspaceRoute + "/agents", Scope: "workspaces:read",
+			Marks: map[string]string{MarkNeed: string(NeedRead)}, Handler: s.listAssignments},
+		{Method: http.MethodDelete, Pattern: workspaceRoute + "/agents/:username", Scope: "workspaces:write",
+			Marks: change, Handler: s.unassignAgent},
+	}
+}
+
+// assignmentItem is an assignment as the routes answer it.
+type assignmentItem struct {
+	Username   string       `json:"username"`
+	UserID     string       `json:"user_id"`
+	AssignedBy *string      `json:"assigned_by"`
+	CreatedAt  timefmt.Time `json:"created_at"`
+}
+
+// itemOf is a, which carries its agent's username, as the routes answer it:
+// the admin token's assignment has no assigning user.
+func itemOf(a Assignment) assignmentItem {
+	item := assignmentItem{Username: a.Username, UserID: a.UserID, CreatedAt: timefmt.Time(a.CreatedAt)}
+	if a.AssignedBy != "" {
+		item.AssignedBy = &a.AssignedBy
+	}
+	return item
+}
+
+// assignmentPosition is the position of an assignment in the list of a
+// workspace's assignments, which is ordered by the agent's username.
+type assignmentPosition struct {
+	Username string `json:"u"`
+}
+
+// assignedWorkspace returns the repository the pipeline's checks granted the
+// caller of an assignment route. A task fork is 400 invalid_request on every
+// one of them: a fork has no assignments of its own, and its parent's routes
+// are the one place to look.
+func (s *Service) assignedWorkspace(r *http.Request) (Record, error) {
+	d, ok := DecisionOf(r)
+	if !ok {
+		return Record{}, errors.New("an assignment route was reached without an access decision")
+	}
+	if d.Record.Kind == KindFork {
+		return Record{}, server.InvalidRequest(msgForkAssignments)
+	}
+	if s.deps.Store == nil {
+		return Record{}, errNoStore
+	}
+	return d.Record, nil
+}
+
+// assignAgent answers PUT /workspaces/:slug/agents/:username, after the
+// pipeline's checks have granted the caller write access to the workspace.
+// Its refusals come in a fixed order, so that an answer tells nothing of an
+// agent to a caller who may not assign: a task fork 400, an archived
+// workspace 409 workspace_archived, a username that is not exactly that of
+// an agent 404, the same for a person and for nobody. Then an agent that is
+// assigned already is answered 200 with the stored assignment, also at the
+// limit, with nothing written; a workspace with maxAssignments agents is 409
+// conflict; and else the assignment is stored with the instant of the
+// request and the caller's user, and answered 201. A blocked agent is
+// assigned like any other: a block acts where its tokens authenticate.
+// Assignment and event are written in one transaction, which also makes the
+// checks and the insert one step, so a failure of either leaves neither and
+// is answered 500.
+func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
+	rec, err := s.assignedWorkspace(r)
+	if err != nil {
+		return err
+	}
+	if rec.Status == StatusArchived {
+		return server.WorkspaceArchived(msgArchived)
+	}
+	by, err := actorOf(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	status := http.StatusOK
+	var a Assignment
+	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+		u, err := identity.UserByUsername(ctx, tx, server.Param(r, "username"))
+		if errors.Is(err, identity.ErrNotFound) || err == nil && u.Kind != identity.KindAgent {
+			return server.NotFound(msgNoAgent)
+		}
+		if err != nil {
+			return err
+		}
+		var found bool
+		if a, found, err = AssignmentOf(ctx, tx, rec.Slug, u.ID); err != nil {
+			return err
+		}
+		a.Username = u.Username
+		if found {
+			return nil
+		}
+		n, err := CountAssignments(ctx, tx, rec.Slug)
+		if err != nil {
+			return err
+		}
+		if n >= maxAssignments {
+			return server.Conflict(fmt.Sprintf("the workspace has %d assigned agents, the most a workspace can have", maxAssignments))
+		}
+		a = Assignment{WorkspaceSlug: rec.Slug, UserID: u.ID, Username: u.Username, AssignedBy: by.id, CreatedAt: s.now()}
+		if err := InsertAssignment(ctx, tx, a); err != nil {
+			return err
+		}
+		status = http.StatusCreated
+		return s.emitAssignment(ctx, tx, AssignEventType, rec.Slug, by, u.Username, u.ID)
+	})
+	if err != nil {
+		return err
+	}
+	server.WriteJSON(w, status, itemOf(a))
+	return nil
+}
+
+// listAssignments answers GET /workspaces/:slug/agents, after the
+// pipeline's checks have granted the caller read access to the workspace: a
+// page of its assignments, by the agents' usernames, each as assignAgent
+// answers it. An archived workspace is listed like any other. The page is
+// read first, so a bad limit or cursor is 400 whatever the workspace is.
+func (s *Service) listAssignments(w http.ResponseWriter, r *http.Request) error {
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	// The first page starts after "", which no username is.
+	var after assignmentPosition
+	if _, err := page.After(&after); err != nil {
+		return err
+	}
+	rec, err := s.assignedWorkspace(r)
+	if err != nil {
+		return err
+	}
+	list, err := ListAssignments(r.Context(), s.deps.Store.Main(), rec.Slug, after.Username, page.Limit+1)
+	if err != nil {
+		return err
+	}
+	items := make([]assignmentItem, len(list))
+	for i, a := range list {
+		items[i] = itemOf(a)
+	}
+	return server.WritePage(w, page, items, func(item assignmentItem) any { return assignmentPosition{Username: item.Username} })
+}
+
+// unassignAgent answers DELETE /workspaces/:slug/agents/:username, after
+// the pipeline's checks have granted the caller write access to the
+// workspace: it removes the assignment of the agent with exactly that
+// username and answers 204. An agent that is not assigned, a person and a
+// username nobody has are one 404: each is no such assignment. It works on
+// an archived workspace, since it takes access away and writes nothing of
+// the workspace, and an owner must be able to shut a reviewer out of one.
+// Removal and event are written in one transaction, so a failure of either
+// leaves the assignment and is answered 500.
+func (s *Service) unassignAgent(w http.ResponseWriter, r *http.Request) error {
+	rec, err := s.assignedWorkspace(r)
+	if err != nil {
+		return err
+	}
+	by, err := actorOf(r)
+	if err != nil {
+		return err
+	}
+	ctx, username := r.Context(), server.Param(r, "username")
+	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+		var id string
+		err := tx.QueryRowContext(ctx, `
+SELECT a.user_id FROM workspace_agent_assignments a JOIN users u ON u.id = a.user_id
+WHERE a.workspace_slug = ? AND u.username = ?`, rec.Slug, username).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return server.NotFound(msgNoAssignment)
+		}
+		if err != nil {
+			return fmt.Errorf("read the assignment of %q to %q: %w", username, rec.Slug, err)
+		}
+		if _, err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
+			return err
+		}
+		return s.emitAssignment(ctx, tx, UnassignEventType, rec.Slug, by, username, id)
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// assignmentActor is who an assignment event names as its actor: the type of
+// a credential as the event component names it, and the user it acts for,
+// "" for a credential of no user.
+type assignmentActor struct{ kind, id string }
+
+// actorOf is the caller of r as the actor of an assignment event: the admin
+// token without a user, or a user's credential with its user.
+func actorOf(r *http.Request) (assignmentActor, error) {
+	p, ok := identity.PrincipalOf(r.Context())
+	switch {
+	case ok && p.Type == identity.TypeAdmin:
+		return assignmentActor{kind: actorAdminToken}, nil
+	case ok && p.User != nil:
+		return assignmentActor{kind: p.Type, id: p.User.ID}, nil
+	}
+	return assignmentActor{}, errors.New("an assignment route was reached without a caller")
+}
+
+// emitAssignment records, in tx, the event eventType of the agent agentID,
+// whose username is username, on the workspace slug, with by as its actor,
+// so that the event commits or rolls back with the change it reports. An
+// emitter's failure is returned, and fails the caller's transaction.
+func (s *Service) emitAssignment(ctx context.Context, tx *sql.Tx, eventType, slug string, by assignmentActor, username, agentID string) error {
+	if s.deps.Events == nil {
+		return errNoAssignmentEmitter
+	}
+	if err := s.deps.Events.Emit(ctx, tx, assignmentEvent(eventType, slug, by, username, agentID)); err != nil {
+		return fmt.Errorf("record %s of %q on %q: %w", eventType, username, slug, err)
+	}
+	return nil
 }
