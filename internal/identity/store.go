@@ -10,12 +10,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/agent-fox-dev/parley/internal/store"
-
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
-
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // ErrNotFound is returned by a lookup whose record does not exist.
@@ -245,7 +241,7 @@ WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at >
 func updateUserLogin(ctx context.Context, tx *sql.Tx, u User) error {
 	_, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, email = ?, updated_at = ? WHERE id = ?`,
 		u.Username, u.Email, u.UpdatedAt.UnixNano(), u.ID)
-	if isUniqueViolation(err) {
+	if store.IsUniqueViolation(err) {
 		return conflictError{"the username or the e-mail is taken"}
 	}
 	if err != nil {
@@ -365,7 +361,7 @@ func scanAPIKey(row interface{ Scan(dest ...any) error }) (APIKey, error) {
 	if err := row.Scan(&k.KeyID, &k.UserID, &k.hash, &k.ExpiresDays, &expires, &revoked, &created); err != nil {
 		return APIKey{}, err
 	}
-	k.ExpiresAt, k.RevokedAt, k.CreatedAt = nullTime(expires), nullTime(revoked), fromNanos(created)
+	k.ExpiresAt, k.RevokedAt, k.CreatedAt = store.TimeOf(expires), store.TimeOf(revoked), fromNanos(created)
 	return k, nil
 }
 
@@ -402,7 +398,7 @@ func scanPAT(row interface{ Scan(dest ...any) error }) (PAT, error) {
 		}
 	}
 	p.Workspace = workspace.String
-	p.ExpiresAt, p.RevokedAt, p.CreatedAt = nullTime(expires), nullTime(revoked), fromNanos(created)
+	p.ExpiresAt, p.RevokedAt, p.CreatedAt = store.TimeOf(expires), store.TimeOf(revoked), fromNanos(created)
 	return p, nil
 }
 
@@ -414,14 +410,6 @@ func lookupErr(what string, err error) error {
 }
 
 func fromNanos(n int64) time.Time { return time.Unix(0, n).UTC() }
-
-func nullTime(n sql.NullInt64) *time.Time {
-	if !n.Valid {
-		return nil
-	}
-	t := fromNanos(n.Int64)
-	return &t
-}
 
 func utc(t *time.Time) *time.Time {
 	if t == nil {
@@ -490,7 +478,7 @@ VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 	} {
 		if _, err := tx.ExecContext(ctx, w.stmt, w.args...); err != nil {
 			// The checks above leave this only to an id drawn twice.
-			if isUniqueViolation(err) {
+			if store.IsUniqueViolation(err) {
 				return User{}, Org{}, conflictError{"the " + w.what + " is taken"}
 			}
 			return User{}, Org{}, fmt.Errorf("store the %s: %w", w.what, err)
@@ -522,11 +510,4 @@ func exists(ctx context.Context, q Querier, query string, args ...any) (bool, er
 		return false, fmt.Errorf("check uniqueness: %w", err)
 	}
 	return n > 0, nil
-}
-
-// isUniqueViolation reports whether err is SQLite refusing a duplicate of a
-// unique column or primary key.
-func isUniqueViolation(err error) bool {
-	var e *sqlite.Error
-	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 }

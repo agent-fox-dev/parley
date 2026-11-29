@@ -10,11 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/store"
-
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // The refusals of a redelivery.
@@ -298,7 +297,7 @@ func insertPing(ctx context.Context, q querier, sub string, d delivery, at time.
 	_, err := q.ExecContext(ctx, `INSERT INTO webhook_deliveries (id, subscription_id, seq, type, status, attempts,
 		response_code, error, duration_ms, created_at, first_attempt_at, last_attempt_at)
 		VALUES (?, ?, 0, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
-		d.ID, sub, d.Type, statusOf(out), nullIfZero(int64(out.responseCode)), nullIfEmpty(out.failure),
+		d.ID, sub, d.Type, statusOf(out), nullIfZero(int64(out.responseCode)), store.NullString(out.failure),
 		out.durationMS, at.UnixNano(), at.UnixNano(), at.UnixNano())
 	if err != nil {
 		return fmt.Errorf("record ping %s of event webhook %s: %w", d.ID, sub, err)
@@ -316,7 +315,7 @@ func recordRedelivery(ctx context.Context, q querier, id string, at time.Time, o
 		SET status = ?, attempts = attempts + 1, response_code = ?, error = ?, duration_ms = ?,
 			last_attempt_at = ?, next_attempt_at = NULL
 		WHERE id = ? AND status != 'pending'`,
-		statusOf(out), nullIfZero(int64(out.responseCode)), nullIfEmpty(out.failure), out.durationMS,
+		statusOf(out), nullIfZero(int64(out.responseCode)), store.NullString(out.failure), out.durationMS,
 		at.UnixNano(), id)
 	if err != nil {
 		return false, fmt.Errorf("record a redelivery of delivery %s: %w", id, err)

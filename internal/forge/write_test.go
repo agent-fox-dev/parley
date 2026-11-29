@@ -812,14 +812,14 @@ func TestWriteRoute_RunsToItsEndWhenTheCallerLeaves(t *testing.T) {
 				}
 				left <- err
 			}()
-			waitUntil(t, "the forge to receive "+row.held, func() bool { return w.fake.Count() == before+1 })
+			hubtest.Eventually(t, "the forge to receive "+row.held, func() bool { return w.fake.Count() == before+1 })
 			cancel()
 			if err := <-left; !errors.Is(err, context.Canceled) {
 				t.Fatalf("the caller did not leave before the answer: %v", err)
 			}
 			close(release)
 
-			waitUntil(t, "the write's event", func() bool { return w.rec.count() == n+1 })
+			hubtest.Eventually(t, "the write's event", func() bool { return w.rec.count() == n+1 })
 			if !row.done() {
 				t.Error("the forge does not hold what the write did")
 			}

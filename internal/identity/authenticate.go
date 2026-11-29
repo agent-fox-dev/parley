@@ -231,18 +231,31 @@ func (s *Service) withUser(ctx context.Context, p Principal, userID string) (Pri
 	if err != nil {
 		return Principal{}, err
 	}
-	if u.Status == StatusBlocked {
-		return Principal{}, server.Forbidden("user is blocked")
+	ok, err := MayAct(ctx, s.deps.Store.Main(), u)
+	if err != nil {
+		return Principal{}, err
 	}
-	if u.Kind == KindAgent {
-		manager, err := UserByID(ctx, s.deps.Store.Main(), u.ManagedBy)
-		if err != nil {
-			return Principal{}, err
-		}
-		if manager.Status == StatusBlocked {
-			return Principal{}, server.Forbidden("user is blocked")
-		}
+	if !ok {
+		return Principal{}, server.Forbidden("user is blocked")
 	}
 	p.User = &u
 	return p, nil
+}
+
+// MayAct reports whether the user u may act: it is not blocked and, for an
+// agent, neither is its manager, read through q, so that an agent never
+// acts for longer than the person who answers for it. A manager that
+// cannot be read is the error, ErrNotFound for one that is gone.
+func MayAct(ctx context.Context, q Querier, u User) (bool, error) {
+	if u.Status == StatusBlocked {
+		return false, nil
+	}
+	if u.Kind != KindAgent {
+		return true, nil
+	}
+	manager, err := UserByID(ctx, q, u.ManagedBy)
+	if err != nil {
+		return false, err
+	}
+	return manager.Status != StatusBlocked, nil
 }

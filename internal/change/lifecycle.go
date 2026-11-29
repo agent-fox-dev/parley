@@ -11,6 +11,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // EventRestore is the event of an abandoned change brought back to open.
@@ -45,7 +46,7 @@ type Restacker interface {
 func (c *Component) RegisterRestacker(r Restacker) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.restacker = r
+	c.co.restacker = r
 }
 
 // abandonRoute abandons the change :number of the workspace :slug, through
@@ -292,7 +293,7 @@ func (c *Component) restore(ctx context.Context, tx *sql.Tx, ch Change, caller C
 		}
 	}
 	if err := update(ctx, tx, ch.WorkspaceSlug, ch.Number, c.now(), `state = 'open', abandon_reason = NULL`); err != nil {
-		if isUniqueViolation(err) {
+		if store.IsUniqueViolation(err) {
 			return c.changeExists(ctx, tx, source.WorkspaceSlug, source.Branch)
 		}
 		return err

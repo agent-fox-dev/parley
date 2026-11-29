@@ -165,11 +165,7 @@ func (u policyUsers) IsAgent(ctx context.Context, username string) (bool, error)
 }
 
 func (u policyUsers) AssignedAgent(ctx context.Context, slug, username string) (bool, error) {
-	user, found, err := u.user(ctx, username)
-	if err != nil || !found || user.Kind != identity.KindAgent {
-		return false, err
-	}
-	_, assigned, err := access.AssignmentOf(ctx, u.q, slug, user.ID)
+	_, assigned, err := access.AssignedAgent(ctx, u.q, slug, username)
 	return assigned, err
 }
 

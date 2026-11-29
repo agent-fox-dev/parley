@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -196,11 +194,10 @@ func (c *client) processLog(ctx context.Context, sandbox string, gated bool, q r
 		}
 		return nil
 	}
-	opts := v1.ExecOptions{NoLoginShell: true}
 	name := runtimeName(sandbox)
 	// The index as it is now: no index yet is no output read yet.
 	var index []mark
-	if r, err := c.sdk.Exec().Run(ctx, c.ws, name, []string{"cat", c.dir + "/" + fileIndex}, opts); err != nil {
+	if r, err := c.sdk.Exec().Run(ctx, c.ws, name, []string{"cat", c.dir + "/" + fileIndex}, plainExec); err != nil {
 		return err
 	} else if r.ExitCode == 0 {
 		index = parseIndex(r.Stdout)
@@ -210,27 +207,20 @@ func (c *client) processLog(ctx context.Context, sandbox string, gated bool, q r
 		since = q.Since.Unix()
 	}
 	lines := &outputLines{index: index}
-	var from [2]int64
 	for _, m := range index {
 		if m.time < since {
 			lines.start = m.size
 		}
 	}
-	for i := range from {
-		from[i] = max(0, lines.start[i]-lineBack)
-	}
-	lines.pos = from
-
-	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return err
+	for i := range lines.pos {
+		lines.pos[i] = max(0, lines.start[i]-lineBack)
 	}
 	follow := ""
 	if q.Follow {
 		follow = "1"
 	}
 	s, err := c.sdk.Exec().Stream(ctx, c.ws, name, []string{"sh", "-c", readerScript, "parley-logs", c.dir,
-		strconv.FormatInt(from[0], 10), strconv.FormatInt(from[1], 10), follow, hex.EncodeToString(id[:])}, opts)
+		strconv.FormatInt(lines.pos[0], 10), strconv.FormatInt(lines.pos[1], 10), follow, randomID()}, plainExec)
 	if err != nil {
 		return err
 	}

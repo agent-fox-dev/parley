@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // pings are the requests of d that are pings.
@@ -174,7 +176,7 @@ func TestPingAndRedeliver_RecordTheReceiversAnswerWhenTheCallerLeaves(t *testing
 			path := hookPath(demo, id) + "/ping"
 			if call == "redeliver" {
 				w.emit(t, demo, typ, "")
-				waitFor(t, "the event to be delivered", func() bool { return w.settled(t, id) })
+				hubtest.Eventually(t, "the event to be delivered", func() bool { return w.settled(t, id) })
 				path = redeliverPath(id, w.deliveries(t, id)[0].id)
 			}
 			before := len(w.deliveries(t, id))
@@ -206,7 +208,7 @@ func TestPingAndRedeliver_RecordTheReceiversAnswerWhenTheCallerLeaves(t *testing
 			h.release()
 
 			var got deliveryRow
-			waitFor(t, "the attempt to be recorded", func() bool {
+			hubtest.Eventually(t, "the attempt to be recorded", func() bool {
 				for _, d := range w.deliveries(t, id) {
 					if (call == "ping" && d.typ == "parley.webhook.ping" && len(w.deliveries(t, id)) > before) ||
 						(call == "redeliver" && d.attempts == 2) {
@@ -244,7 +246,7 @@ func TestPingAndRedeliver_AnswerNotFoundWhenTheSubscriptionGoesMeanwhile(t *test
 			path := hookPath(demo, id) + "/ping"
 			if tc.call == "redeliver" {
 				w.emit(t, demo, typ, "")
-				waitFor(t, "the event to be delivered", func() bool { return w.settled(t, id) })
+				hubtest.Eventually(t, "the event to be delivered", func() bool { return w.settled(t, id) })
 				path = redeliverPath(id, w.deliveries(t, id)[0].id)
 			}
 			h.hold.Store(true)

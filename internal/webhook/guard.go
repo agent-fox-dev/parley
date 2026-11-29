@@ -16,7 +16,6 @@ const (
 
 // The refusals of the guard.
 const (
-	errorTypeNotOnFork       = "not_supported_on_fork"
 	errorTypeWebhookNotFound = "webhook_not_found"
 	// msgWebhookNotFound is the not-found answer's message, built from a
 	// constant alone, so that its bytes are the same for an id of another
@@ -64,8 +63,7 @@ func (c *Component) guard(h handler) server.HandlerFunc {
 			return server.Internal("the webhook route found no access decision")
 		}
 		if d.Record.Kind == access.KindFork {
-			return server.NewError(errorTypeNotOnFork, http.StatusBadRequest,
-				"a task fork has no event webhooks; subscribe on its parent "+d.Record.ParentSlug+" with include_forks")
+			return server.NotSupportedOnFork("a task fork has no event webhooks; subscribe on its parent " + d.Record.ParentSlug + " with include_forks")
 		}
 		m, _ := server.MatchedRoute(r)
 		for _, name := range []string{"id", "delivery_id"} {

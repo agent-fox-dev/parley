@@ -99,7 +99,7 @@ func (c *client) RunMain(ctx context.Context, sandbox string, command []string) 
 // inside runs a command of the client's own in the sandbox and fails, as
 // unavailable, unless it exits 0: what names the step in the error.
 func (c *client) inside(ctx context.Context, op, sandbox, what string, command []string) error {
-	r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), command, v1.ExecOptions{NoLoginShell: true})
+	r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), command, plainExec)
 	if err != nil {
 		return err
 	}
@@ -183,14 +183,22 @@ func (c *client) Upload(ctx context.Context, sandbox, file string, mode fs.FileM
 	return c.result(ctx, runtime.OpUpload, err)
 }
 
+// plainExec runs a command of the hub's inside the sandbox as it is given,
+// with no login shell around it.
+var plainExec = v1.ExecOptions{NoLoginShell: true}
+
+// randomID is 16 random hexadecimal digits, which tell apart the files and
+// the readers of one sandbox.
+func randomID() string {
+	var id [8]byte
+	_, _ = rand.Read(id[:]) // crypto/rand.Read never fails
+	return hex.EncodeToString(id[:])
+}
+
 // inputFile writes input to a new file of the sandbox directory and returns
 // its path.
 func (c *client) inputFile(ctx context.Context, op, sandbox string, input []byte) (string, error) {
-	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", err
-	}
-	file := path.Join(c.dir, "stdin-"+hex.EncodeToString(id[:]))
+	file := path.Join(c.dir, "stdin-"+randomID())
 	if err := c.writeFile(ctx, op, sandbox, file, bytes.NewReader(input)); err != nil {
 		// The command that would have removed the file never runs.
 		_ = c.inside(context.WithoutCancel(ctx), op, sandbox, "remove the input file", []string{"rm", "-f", file})
@@ -209,7 +217,7 @@ func withInput(file string, command []string) []string {
 // not a file is not found.
 func (c *client) Download(ctx context.Context, sandbox, file string) (io.ReadCloser, error) {
 	err := c.do(ctx, runtime.OpDownload, func(ctx context.Context) error {
-		r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), []string{"test", "-f", file}, v1.ExecOptions{NoLoginShell: true})
+		r, err := c.sdk.Exec().Run(ctx, c.ws, runtimeName(sandbox), []string{"test", "-f", file}, plainExec)
 		if err != nil {
 			return err
 		}
@@ -221,7 +229,7 @@ func (c *client) Download(ctx context.Context, sandbox, file string) (io.ReadClo
 	if err != nil {
 		return nil, err
 	}
-	s, err := c.sdk.Exec().Stream(ctx, c.ws, runtimeName(sandbox), []string{"cat", "--", file}, v1.ExecOptions{NoLoginShell: true})
+	s, err := c.sdk.Exec().Stream(ctx, c.ws, runtimeName(sandbox), []string{"cat", "--", file}, plainExec)
 	if err := c.result(ctx, runtime.OpDownload, err); err != nil {
 		return nil, err
 	}

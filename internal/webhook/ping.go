@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"time"
-
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/event"
@@ -44,7 +43,7 @@ func (c *Component) ping(w http.ResponseWriter, r *http.Request, q request) erro
 		return err
 	}
 	at := c.deps.Clock.Now().UTC().Truncate(time.Second)
-	actorType, actorID := actorOf(caller)
+	actorType, actorID := event.ActorOf(caller)
 	body, err := event.Record{
 		ID: uuid.NewV4().String(), Type: EventPing, Time: at, Workspace: &sub.Workspace,
 		ActorType: actorType, ActorID: actorID, ResourceType: resourceType, ResourceID: sub.ID,

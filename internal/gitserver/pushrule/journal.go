@@ -146,7 +146,7 @@ func InsertJournalEntry(ctx context.Context, tx *sql.Tx, e JournalEntry) (int64,
 	err = tx.QueryRowContext(ctx, `
 INSERT INTO push_journal (workspace, parent_slug, actor_type, actor_id, credential_id, session_id, via, updates, events, committed)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		e.Workspace, nullString(e.Parent), e.ActorType, nullString(e.ActorID), nullString(e.CredentialID),
+		e.Workspace, store.NullString(e.Parent), e.ActorType, store.NullString(e.ActorID), store.NullString(e.CredentialID),
 		e.SessionID, e.Via, string(updates), string(eventsJSON), e.Committed).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("push journal: add the entry of %s: %w", e.Workspace, err)
@@ -314,5 +314,3 @@ func refsMoved(ctx context.Context, repos func(context.Context, string) (*gitrep
 	}
 	return moved, neither && !moved, nil
 }
-
-func nullString(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }

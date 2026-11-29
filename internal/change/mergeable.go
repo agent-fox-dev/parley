@@ -470,10 +470,17 @@ func (c *Component) rederiveLanding(ctx context.Context, tx *sql.Tx, co collabor
 	if err != nil {
 		return err
 	}
-	if err := storeLanding(ctx, tx, workspace, number, landing, c.now()); err != nil {
+	now := c.now()
+	if err := storeLanding(ctx, tx, workspace, number, landing, now); err != nil {
 		return err
 	}
-	return co.landingStored(ctx, tx, workspace, number)
+	if co.landings == nil {
+		return nil
+	}
+	// Nothing else is written since ch was read, so it is the change as
+	// stored once it has the landing and the time of the store.
+	ch.Landing, ch.UpdatedAt = landing, time.Unix(0, now.UnixNano()).UTC()
+	return co.landings.LandingStored(ctx, tx, ch)
 }
 
 // reasonDraft is the reason a draft cannot land for.

@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
 	"uuid"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/webhook"
 )
@@ -195,7 +195,7 @@ func TestRedeliver_SendsTheEventOnceMoreUnderItsDeliveryID(t *testing.T) {
 			id := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": []string{typ}})
 			w.emit(t, demo, typ, "")
 			if tc.first == "succeeded" {
-				waitFor(t, "the event to be delivered", func() bool { return w.settled(t, id) })
+				hubtest.Eventually(t, "the event to be delivered", func() bool { return w.settled(t, id) })
 			} else {
 				w.retrying(t, id, 1)
 				w.switchOff(t, id)
@@ -270,7 +270,7 @@ func TestRedeliver_RefusesWhatCannotBeSentAgain(t *testing.T) {
 	id := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": []string{"parley.test.*"}})
 	otherID := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": []string{"parley.none"}})
 	gone := w.emit(t, demo, "parley.test.gone", "")
-	waitFor(t, "the event to be delivered", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the event to be delivered", func() bool { return w.settled(t, id) })
 	ping := func(sub string) string {
 		status, raw := w.Call(t, http.MethodPost, hookPath(demo, sub)+"/ping", w.ownerKey, nil)
 		if status != http.StatusOK {
@@ -409,12 +409,12 @@ func TestSigning_SendsNothingWhileTheSecretCannotBeOpened(t *testing.T) {
 	in := newInbox(t, answerOK)
 	id := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": []string{"parley.test.*"}})
 	e0 := w.emit(t, demo, "parley.test.event", "")
-	waitFor(t, "the first event to be delivered", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the first event to be delivered", func() bool { return w.settled(t, id) })
 	succeeded := w.deliveries(t, id)[0]
 
 	keysOff.Store(1)
 	e1 := w.emit(t, demo, "parley.test.event", "")
-	waitFor(t, "the loop to wait for the secret", func() bool {
+	hubtest.Eventually(t, "the loop to wait for the secret", func() bool {
 		ds := w.deliveries(t, id)
 		return len(ds) == 2 && ds[1].seq == e1 && w.clock.armed(w.clock.Now().Add(time.Minute))
 	})
@@ -456,7 +456,7 @@ func TestSigning_SendsNothingWhileTheSecretCannotBeOpened(t *testing.T) {
 
 	keysOff.Store(0)
 	w.clock.advance(time.Minute)
-	waitFor(t, "e1 to be delivered once the key is back", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "e1 to be delivered once the key is back", func() bool { return w.settled(t, id) })
 	if got := in.seqs(); !reflect.DeepEqual(got, []int64{e0, e1}) {
 		t.Errorf("the receiver got seqs %v, want %d then %d once", got, e0, e1)
 	}

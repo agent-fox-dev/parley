@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // Backoff bounds: the n-th retry of a job waits min(firstDelay × 2ⁿ,
@@ -66,8 +68,8 @@ func (q *Queue) settle(ctx context.Context, d Deps, h Handler, id string, runErr
 		}
 		outcome(d, &j, runErr)
 		_, err = tx.ExecContext(ctx, `UPDATE jobs SET status = ?, retry_count = ?, next_attempt_at = ?, error = ?, detail = ?,
-	completed_at = ?, updated_at = ? WHERE id = ?`, j.Status, j.RetryCount, timeArg(j.NextAttemptAt), j.Error,
-			docArg(j.Detail), timeArg(j.CompletedAt), j.UpdatedAt.UnixNano(), j.ID)
+	completed_at = ?, updated_at = ? WHERE id = ?`, j.Status, j.RetryCount, store.Nanos(j.NextAttemptAt), j.Error,
+			docArg(j.Detail), store.Nanos(j.CompletedAt), j.UpdatedAt.UnixNano(), j.ID)
 		if err != nil {
 			return fmt.Errorf("record the outcome: %w", err)
 		}
@@ -171,12 +173,4 @@ func docArg(doc json.RawMessage) any {
 		return nil
 	}
 	return string(doc)
-}
-
-// timeArg is a time as the argument of a nullable UnixNano column.
-func timeArg(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UnixNano()
 }

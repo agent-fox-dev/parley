@@ -82,7 +82,6 @@ func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
 	if more {
 		items = items[min(len(items), sort.Search(len(items), func(i int) bool { return items[i].Name > after.Name })):]
 	}
-	items = items[:min(len(items), page.Limit+1)]
 	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Name} })
 }
 

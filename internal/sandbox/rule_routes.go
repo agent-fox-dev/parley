@@ -120,8 +120,7 @@ func (s *Service) deleteRule(w http.ResponseWriter, r *http.Request) error {
 		return server.Internal("the rule delete found no access decision")
 	}
 	if d.Record.Kind == access.KindFork {
-		return server.NewError("not_supported_on_fork", http.StatusBadRequest,
-			"a task fork holds no sandbox rules; delete the rule on its parent "+d.Record.ParentSlug)
+		return server.NotSupportedOnFork("a task fork holds no sandbox rules; delete the rule on its parent " + d.Record.ParentSlug)
 	}
 	caller, ok := identity.PrincipalOf(r.Context())
 	if !ok {

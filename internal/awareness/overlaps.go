@@ -89,7 +89,6 @@ func (c *Component) overlapsRoute(w http.ResponseWriter, r *http.Request) error 
 		}
 		entries = entries[i:]
 	}
-	entries = entries[:min(len(entries), page.Limit+1)]
 	return server.WritePage(w, page, entries, func(e Entry) any { return positionOf(e) })
 }
 

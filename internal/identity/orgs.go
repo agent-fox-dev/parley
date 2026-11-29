@@ -10,8 +10,8 @@ import (
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/server"
-
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // RowsQuerier is what a read of several rows goes through: the store's
@@ -171,7 +171,7 @@ func createOrg(ctx context.Context, tx *sql.Tx, o Org) (Org, error) {
 	at := o.CreatedAt.UTC().UnixNano()
 	_, err = tx.ExecContext(ctx, `INSERT INTO orgs (id, name, slug, url, owner_id, status, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, o.ID, o.Name, o.Slug, o.URL, owner, o.Status, at, at)
-	if isUniqueViolation(err) {
+	if store.IsUniqueViolation(err) {
 		// The checks above leave this only to an id drawn twice.
 		return Org{}, conflictError{"the org is taken"}
 	}

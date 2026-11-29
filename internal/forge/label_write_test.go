@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // labelForge is a forge the label tests run on: its workspace in
@@ -260,7 +261,7 @@ func (w *world) ensureTwiceAtOnce(t *testing.T, f labelForge) {
 		})
 	}
 	// Both lookups find no label before either caller creates it.
-	waitUntil(t, "both lookups", func() bool { return w.fake.Count() == before+2 })
+	hubtest.Eventually(t, "both lookups", func() bool { return w.fake.Count() == before+2 })
 	close(release)
 	wg.Wait()
 	slices.Sort(statuses[:])

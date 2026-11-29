@@ -14,12 +14,23 @@ import (
 // target workspace, which holds the head of every version, a fork's
 // included. The base is the change's own, which for a change stacked on
 // another is the head of the change below, so that a stacked change is
-// judged by its own commits only. Component is the evaluation's
-// ChangeFiles.
+// judged by its own commits only. The paths the change stores are those
+// files, computed when its base or head was last written, so the
+// repository is read only when they were cut at change.MaxPaths. Component
+// is the evaluation's ChangeFiles.
 func (c *Component) Files(ctx context.Context, q Querier, workspace string, number int64) ([]string, error) {
 	ch, err := c.deps.Changes.ReadChange(ctx, q, workspace, number)
 	if err != nil {
 		return nil, err
+	}
+	return c.filesOf(ctx, ch)
+}
+
+// filesOf are the files of the current version of ch, read in the same
+// transaction as ch, as Files reads them.
+func (c *Component) filesOf(ctx context.Context, ch change.Change) ([]string, error) {
+	if !ch.PathsTruncated {
+		return ch.Paths, nil
 	}
 	base := ""
 	if ch.BaseSHA != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // errorTypeNotFound answers a read of a sandbox the workspace does not
@@ -326,7 +327,7 @@ func listRecords(ctx context.Context, q access.Querier, rq recordQuery) ([]Recor
 		args  []any
 	)
 	in := func(column string, values []string) {
-		where = append(where, column+` IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(values)), ", ")+`)`)
+		where = append(where, column+` IN (`+store.Placeholders(len(values))+`)`)
 		for _, v := range values {
 			args = append(args, v)
 		}

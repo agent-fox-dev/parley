@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -293,7 +293,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 	// route can address.
 	sub := w.subscribe(t, demo, body)
 	w.emit(t, demo, "parley.test.one", "")
-	waitFor(t, "the subscription to deliver its event", func() bool { return w.settled(t, sub) })
+	hubtest.Eventually(t, "the subscription to deliver its event", func() bool { return w.settled(t, sub) })
 	delivery := w.deliveries(t, sub)[0].id
 
 	pat := func(permissions ...string) string {
@@ -338,7 +338,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 	t.Run("everyone else is refused before the handler", func(t *testing.T) {
 		readOnly, unrelated := pat(scopeReadName), pat("changes:read")
 		bound := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{scopeWriteName}, Workspace: demo})
-		waitFor(t, "the subscription to examine every event", func() bool { return w.settled(t, sub) })
+		hubtest.Eventually(t, "the subscription to examine every event", func() bool { return w.settled(t, sub) })
 		configured, deliveries := w.configured(t), deliveryRows(w.webhookRows(t))
 		seq, sent := w.lastSeq(t), len(in.requests())
 		for _, caller := range []struct {
@@ -403,7 +403,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 
 	t.Run("an id that names no subscription of the workspace", func(t *testing.T) {
 		elsewhere := w.subscribe(t, other, body)
-		waitFor(t, "the subscription of other to examine every event", func() bool { return w.settled(t, elsewhere) })
+		hubtest.Eventually(t, "the subscription of other to examine every event", func() bool { return w.settled(t, elsewhere) })
 		ofOther := func(rows map[string]string) map[string]string {
 			out := map[string]string{}
 			for k, v := range rows {

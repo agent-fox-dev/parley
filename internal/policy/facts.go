@@ -2,10 +2,8 @@ package policy
 
 import (
 	"context"
-	"errors"
 
 	"github.com/agent-fox-dev/parley/internal/access"
-	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
 // Facts is the evidence source of the verdicts and check results the
@@ -74,7 +72,7 @@ func agentStatuses(ctx context.Context, q Querier, in EvidenceQuery, verdicts []
 	}
 	out := map[string]string{}
 	for _, name := range in.Agents {
-		id, found, err := assignedAgent(ctx, q, in.Workspace, name)
+		id, found, err := access.AssignedAgent(ctx, q, in.Workspace, name)
 		if err != nil {
 			return nil, err
 		}
@@ -92,29 +90,6 @@ func agentStatuses(ctx context.Context, q Querier, in EvidenceQuery, verdicts []
 		}
 	}
 	return out, nil
-}
-
-// assignedAgent is the id of the user of kind agent whose username is
-// exactly username and who is assigned to workspace, read through q, the
-// caller's transaction, so that an evaluation inside the transaction that
-// removes an assignment or deletes an agent no longer finds it. found is
-// false when nobody has the username, when its user is a person, and when
-// the agent is not assigned to workspace.
-func assignedAgent(ctx context.Context, q Querier, workspace, username string) (id string, found bool, err error) {
-	u, err := identity.UserByUsername(ctx, q, username)
-	if errors.Is(err, identity.ErrNotFound) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if u.Kind != identity.KindAgent {
-		return "", false, nil
-	}
-	if _, found, err = access.AssignmentOf(ctx, q, workspace, u.ID); err != nil || !found {
-		return "", false, err
-	}
-	return u.ID, true, nil
 }
 
 // checkStatuses is the status of each check in.Checks names that has a

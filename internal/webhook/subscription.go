@@ -648,7 +648,7 @@ func (c *Component) seal(id, plain string) ([]byte, error) {
 // metadata, inside tx, and returns the stored record. The metadata names the
 // destination by its host alone (hostOf).
 func (c *Component) emit(ctx context.Context, tx *sql.Tx, typ string, s Subscription, caller identity.Principal, metadata map[string]any) (event.Record, error) {
-	actorType, actorID := actorOf(caller)
+	actorType, actorID := event.ActorOf(caller)
 	return c.deps.Events.Emit(ctx, tx, event.Input{
 		Type: typ, Workspace: &s.Workspace, ActorType: actorType, ActorID: actorID,
 		ResourceType: resourceType, ResourceID: s.ID, Metadata: metadata,
@@ -689,18 +689,6 @@ func createdBy(p identity.Principal) *string {
 	return &id
 }
 
-// actorOf is the actor of an event the caller p causes.
-func actorOf(p identity.Principal) (string, *string) {
-	switch p.Type {
-	case identity.TypeAdmin:
-		return event.ActorAdminToken, nil
-	case identity.TypePAT:
-		return event.ActorPAT, createdBy(p)
-	default:
-		return event.ActorAPIKey, createdBy(p)
-	}
-}
-
 // querier is what the store functions read and write through: a
 // transaction or the store's database.
 type querier interface {
@@ -721,8 +709,8 @@ func insert(ctx context.Context, q querier, s Subscription) error {
 	_, err = q.ExecContext(ctx, `INSERT INTO webhook_subscriptions (`+subscriptionColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Workspace, s.URL, string(types), s.IncludeForks, s.Description, s.State, s.CreatedBy,
-		s.CreatedAt.UnixNano(), s.UpdatedAt.UnixNano(), nanosOrNil(s.LastDeliveryAt), s.LastStatus,
-		nanosOrNil(s.FailingSince), s.Sealed, s.Position)
+		s.CreatedAt.UnixNano(), s.UpdatedAt.UnixNano(), store.Nanos(s.LastDeliveryAt), s.LastStatus,
+		store.Nanos(s.FailingSince), s.Sealed, s.Position)
 	if err != nil {
 		return fmt.Errorf("store event webhook %s: %w", s.ID, err)
 	}
@@ -815,11 +803,4 @@ func scanSubscription(row interface{ Scan(dest ...any) error }) (Subscription, e
 		s.LastStatus = &lastStatus.String
 	}
 	return s, nil
-}
-
-func nanosOrNil(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UnixNano()
 }

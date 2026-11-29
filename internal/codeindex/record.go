@@ -70,12 +70,8 @@ FROM code_index_records WHERE workspace_slug = ?`, slug).Scan(&indexed, &r.Parti
 		return Record{}, false, fmt.Errorf("read the code index record of %s: %w", slug, err)
 	}
 	r.IndexedSHA, r.FailedSHA, r.Error = indexed.String, failed.String, text.String
-	if built.Valid {
-		r.BuiltAt = new(time.Unix(0, built.Int64).UTC())
-	}
-	if failedAt.Valid {
-		r.FailedAt = new(time.Unix(0, failedAt.Int64).UTC())
-	}
+	r.BuiltAt = store.TimeOf(built)
+	r.FailedAt = store.TimeOf(failedAt)
 	return r, true, nil
 }
 

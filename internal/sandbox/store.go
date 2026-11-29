@@ -107,7 +107,7 @@ func Insert(ctx context.Context, tx *sql.Tx, rec Record) error {
 	if enc.err != nil {
 		return fmt.Errorf("store sandbox %s: %w", rec.ID, enc.err)
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(values)), ", ")
+	placeholders := store.Placeholders(len(values))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sandboxes (`+recordColumns+`) VALUES (`+placeholders+`)`, values...); err != nil {
 		return fmt.Errorf("store sandbox %s: %w", rec.ID, err)
 	}
@@ -149,7 +149,7 @@ func ListByState(ctx context.Context, q access.Querier, states ...string) ([]Rec
 	for i, s := range states {
 		args[i] = s
 	}
-	in := strings.TrimSuffix(strings.Repeat("?, ", len(states)), ", ")
+	in := store.Placeholders(len(states))
 	rows, err := q.QueryContext(ctx, `SELECT `+recordColumns+` FROM sandboxes WHERE state IN (`+in+`) ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list sandboxes: %w", err)

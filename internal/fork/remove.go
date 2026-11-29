@@ -335,14 +335,10 @@ func (rm removal) event(f Fork, revoked []string) (event.Input, error) {
 	}
 	in.Type = EventDelete
 	in.Metadata = deleteEventMeta{Kind: access.KindFork, ParentSlug: parent, RevokedTokens: revoked}
-	switch p := rm.actor; {
-	case p.Type == identity.TypeAdmin:
-		in.ActorType = event.ActorAdminToken
-	case p.User != nil:
-		in.ActorType, in.ActorID = p.Type, new(p.User.ID)
-	default:
+	if p := rm.actor; p.Type != identity.TypeAdmin && p.User == nil {
 		return event.Input{}, fmt.Errorf("remove fork %q: the removal names no caller", slug)
 	}
+	in.ActorType, in.ActorID = event.ActorOf(rm.actor)
 	return in, nil
 }
 

@@ -400,114 +400,89 @@ func TestReviewRequests_SkipANameThatIsNoAssignedAgent(t *testing.T) {
 
 func TestReviewRequests_FailTheStoreOfTheLandingWhenTheyCannotBeWritten(t *testing.T) {
 	t.Parallel()
-	gate := &requestGate{}
-	w := newWorld(t, func(d *policy.Deps) {
-		gate.EventWriter = d.Events
-		d.Events = gate
-	})
-	w.agent(t, w.dana, "sec")
-	const secByDefault = `{"default": {"agents": ["sec"]}}`
-	n := w.openPushed(t, "work").number
-	before, revision := w.readChange(t, "api", n), w.revisionOf(t, policyPath)
+	// Each case breaks one of the two writes of a review request and counts
+	// what the other one left behind.
+	cases := []struct {
+		name string
+		// start starts the world and returns breaks, which makes the write
+		// fail or work again, and written, which counts the requests the
+		// other write stored.
+		start func(t *testing.T) (w *world, breaks func(t *testing.T, broken bool), written func(t *testing.T) int)
+	}{
+		{"the event", func(t *testing.T) (*world, func(*testing.T, bool), func(*testing.T) int) {
+			gate := &requestGate{}
+			w := newWorld(t, func(d *policy.Deps) {
+				gate.EventWriter = d.Events
+				d.Events = gate
+			})
+			return w, func(_ *testing.T, broken bool) { gate.fail.Store(broken) },
+				func(t *testing.T) int { return w.count(t, "change_review_requests") }
+		}},
+		{"the record", func(t *testing.T) (*world, func(*testing.T, bool), func(*testing.T) int) {
+			w := newWorld(t)
+			// The table of the records is moved away, so that none can be
+			// written, or back.
+			breaks := func(t *testing.T, broken bool) {
+				t.Helper()
+				from, to := "change_review_requests", "change_review_requests_away"
+				if !broken {
+					from, to = to, from
+				}
+				w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `ALTER TABLE `+from+` RENAME TO `+to)
+					return err
+				})
+			}
+			return w, breaks, func(t *testing.T) int { return len(w.requests(t, 0)) }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, breaks, written := tc.start(t)
+			w.agent(t, w.dana, "sec")
+			const secByDefault = `{"default": {"agents": ["sec"]}}`
+			n := w.openPushed(t, "work").number
+			before, revision := w.readChange(t, "api", n), w.revisionOf(t, policyPath)
 
-	// A policy replacement whose pass cannot ask sec stores nothing.
-	gate.fail.Store(true)
-	if r := w.put(t, policyPath, w.danaKey, secByDefault, ""); r.status != http.StatusInternalServerError || r.errorType() != "internal" {
-		t.Fatalf("PUT a policy that newly names sec = %d %s, want 500 internal", r.status, r.body)
-	}
-	if got := w.revisionOf(t, policyPath); got != revision {
-		t.Errorf("the policy is at revision %v, was %v", got, revision)
-	}
-	if after := w.readChange(t, "api", n); !reflect.DeepEqual(asJSON(t, after.Landing), asJSON(t, before.Landing)) {
-		t.Errorf("the landing is %+v, was %+v", after.Landing, before.Landing)
-	}
-	if got := w.count(t, "change_review_requests"); got != 0 {
-		t.Errorf("%d requests are recorded after the failure, want none", got)
-	}
+			// A policy replacement whose pass cannot ask sec stores nothing.
+			breaks(t, true)
+			if r := w.put(t, policyPath, w.danaKey, secByDefault, ""); r.status != http.StatusInternalServerError || r.errorType() != "internal" {
+				t.Fatalf("PUT a policy that newly names sec = %d %s, want 500 internal", r.status, r.body)
+			}
+			if got := w.revisionOf(t, policyPath); got != revision {
+				t.Errorf("the policy is at revision %v, was %v", got, revision)
+			}
+			if after := w.readChange(t, "api", n); !reflect.DeepEqual(asJSON(t, after.Landing), asJSON(t, before.Landing)) {
+				t.Errorf("the landing is %+v, was %+v", after.Landing, before.Landing)
+			}
+			if got := written(t); got != 0 {
+				t.Errorf("%d requests are stored after the failure, want none", got)
+			}
 
-	// A version whose landing cannot ask sec is not recorded.
-	gate.fail.Store(false)
-	w.putPolicy(t, secByDefault)
-	if got := w.asked(t, 0, n, 1, "sec"); got != 1 {
-		t.Fatalf("%d requests for sec and version 1 once the log takes them, want 1", got)
-	}
-	gate.fail.Store(true)
-	head := commit(t, w.api, "work", "work", map[string]string{"work.txt": "edited\n"})
-	ctx := context.Background()
-	err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: "work", Head: head,
-			Kind: change.KindCommit, Caller: w.danaCaller()})
-		return err
-	})
-	if err == nil {
-		t.Error("a version was recorded although its review request could not be written")
-	}
-	versions, verr := w.changes.ReadVersions(ctx, nil, "api", n)
-	if ch := w.readChange(t, "api", n); verr != nil || ch.Version != 1 || len(versions) != 1 || w.count(t, "change_review_requests") != 1 {
-		t.Errorf("after the failure the change is at version %d with %d versions (%v) and %d requests recorded, want version 1 alone and 1",
-			ch.Version, len(versions), verr, w.count(t, "change_review_requests"))
-	}
-}
-
-func TestReviewRequests_FailTheStoreOfTheLandingWhenTheirRecordCannotBeWritten(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.agent(t, w.dana, "sec")
-	const secByDefault = `{"default": {"agents": ["sec"]}}`
-	n := w.openPushed(t, "work").number
-	before, revision := w.readChange(t, "api", n), w.revisionOf(t, policyPath)
-	// records moves the table of the records away, so that none can be
-	// written, or back.
-	records := func(t *testing.T, there bool) {
-		t.Helper()
-		from, to := "change_review_requests", "change_review_requests_away"
-		if there {
-			from, to = to, from
-		}
-		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `ALTER TABLE `+from+` RENAME TO `+to)
-			return err
+			// A version whose landing cannot ask sec is not recorded.
+			breaks(t, false)
+			w.putPolicy(t, secByDefault)
+			if got := w.asked(t, 0, n, 1, "sec"); got != 1 {
+				t.Fatalf("%d requests for sec and version 1 once both writes work, want 1", got)
+			}
+			breaks(t, true)
+			head := commit(t, w.api, "work", "work", map[string]string{"work.txt": "edited\n"})
+			ctx := context.Background()
+			err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: "work", Head: head,
+					Kind: change.KindCommit, Caller: w.danaCaller()})
+				return err
+			})
+			if err == nil {
+				t.Error("a version was recorded although its review request could not be stored")
+			}
+			versions, verr := w.changes.ReadVersions(ctx, nil, "api", n)
+			if ch := w.readChange(t, "api", n); verr != nil || ch.Version != 1 || len(versions) != 1 || written(t) != 1 {
+				t.Errorf("after the failure the change is at version %d with %d versions (%v) and %d requests stored, want version 1 alone and 1",
+					ch.Version, len(versions), verr, written(t))
+			}
 		})
-	}
-
-	// A policy replacement whose pass cannot record that it asked sec
-	// stores nothing.
-	records(t, false)
-	if r := w.put(t, policyPath, w.danaKey, secByDefault, ""); r.status != http.StatusInternalServerError || r.errorType() != "internal" {
-		t.Fatalf("PUT a policy that newly names sec = %d %s, want 500 internal", r.status, r.body)
-	}
-	if got := w.revisionOf(t, policyPath); got != revision {
-		t.Errorf("the policy is at revision %v, was %v", got, revision)
-	}
-	if after := w.readChange(t, "api", n); !reflect.DeepEqual(asJSON(t, after.Landing), asJSON(t, before.Landing)) {
-		t.Errorf("the landing is %+v, was %+v", after.Landing, before.Landing)
-	}
-	if got := w.requests(t, 0); len(got) != 0 {
-		t.Errorf("%d review requests were written without their record, want none: %+v", len(got), got)
-	}
-
-	// A version whose landing cannot record that it asked sec is not
-	// recorded.
-	records(t, true)
-	w.putPolicy(t, secByDefault)
-	if got := w.asked(t, 0, n, 1, "sec"); got != 1 {
-		t.Fatalf("%d requests for sec and version 1 once the record takes them, want 1", got)
-	}
-	records(t, false)
-	head := commit(t, w.api, "work", "work", map[string]string{"work.txt": "edited\n"})
-	ctx := context.Background()
-	err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: "work", Head: head,
-			Kind: change.KindCommit, Caller: w.danaCaller()})
-		return err
-	})
-	if err == nil {
-		t.Error("a version was recorded although its review request could not be recorded")
-	}
-	versions, verr := w.changes.ReadVersions(ctx, nil, "api", n)
-	if ch := w.readChange(t, "api", n); verr != nil || ch.Version != 1 || len(versions) != 1 || len(w.requests(t, 0)) != 1 {
-		t.Errorf("after the failure the change is at version %d with %d versions (%v) and %d requests written, want version 1 alone and 1",
-			ch.Version, len(versions), verr, len(w.requests(t, 0)))
 	}
 }
 

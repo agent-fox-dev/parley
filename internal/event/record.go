@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/server"
-
+	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/scrub"
+	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
@@ -27,6 +27,19 @@ const (
 	ActorForge      = "forge"
 	ActorSystem     = "system"
 )
+
+// ActorOf is the actor of an event the caller p causes: the admin token
+// with no actor id, otherwise the type of p's credential with the id of
+// the user it acts for, nil for none.
+func ActorOf(p identity.Principal) (actorType string, actorID *string) {
+	if p.Type == identity.TypeAdmin {
+		return ActorAdminToken, nil
+	}
+	if p.User == nil {
+		return p.Type, nil
+	}
+	return p.Type, new(p.User.ID)
+}
 
 // Input is what an emitting package supplies for one event. The component
 // adds seq, id, time and action.

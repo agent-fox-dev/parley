@@ -15,6 +15,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // Routes are the land routes, for the server's router: the land of a
@@ -112,7 +113,7 @@ func (c *Component) workspaceLands(w http.ResponseWriter, r *http.Request) error
 			}
 			args = append(args, s)
 		}
-		where = append(where, `a.status IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(wanted)), ", ")+`)`)
+		where = append(where, `a.status IN (`+store.Placeholders(len(wanted))+`)`)
 	}
 	if query.Has("target_branch") {
 		where, args = append(where, `a.target_branch = ?`), append(args, query.Get("target_branch"))

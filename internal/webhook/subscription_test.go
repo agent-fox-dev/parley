@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 )
 
@@ -562,7 +563,7 @@ func TestDelete_RemovesTheSubscriptionWithItsDeliveriesInAnyStatus(t *testing.T)
 			sent := len(failing.requests())
 			w.clock.advance(time.Hour)
 			seq := w.emit(t, tc.slug, "parley.test.two", "")
-			waitFor(t, "the other subscription to deliver the next event", func() bool { return slices.Contains(healthy.seqs(), seq) })
+			hubtest.Eventually(t, "the other subscription to deliver the next event", func() bool { return slices.Contains(healthy.seqs(), seq) })
 			time.Sleep(20 * time.Millisecond)
 			if n := len(failing.requests()); n != sent {
 				t.Errorf("the receiver of the deleted subscription got %d requests after the delete, want none", n-sent)
@@ -737,7 +738,7 @@ func TestSecret_IsShownOnlyByCreateAndRotateAndStoredSealed(t *testing.T) {
 		}
 	}
 	w.emit(t, demo, "parley.test.one", "")
-	waitFor(t, "the event to be delivered", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the event to be delivered", func() bool { return w.settled(t, id) })
 	delivery := w.deliveries(t, id)[0].id
 
 	answers := map[string][]byte{"replay": replay}

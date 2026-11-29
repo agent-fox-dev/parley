@@ -9,12 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/agent-fox-dev/parley/internal/store"
-
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // The values the list's filters accept.
@@ -172,7 +171,7 @@ func (c *Component) listStack(ctx context.Context, w http.ResponseWriter, q Quer
 	if err != nil {
 		return err
 	}
-	in := strings.TrimSuffix(strings.Repeat("?,", len(stack)), ",")
+	in := store.Placeholders(len(stack))
 	for _, n := range stack {
 		args = append(args, n)
 	}
@@ -364,7 +363,7 @@ func parseList(r *http.Request) (listQuery, error) {
 	}
 	// A stack is listed in every state.
 	if lq.stackOf == 0 {
-		lq.filter(`state IN (`+strings.TrimSuffix(strings.Repeat("?,", len(states)), ",")+`)`, store.Args(states)...)
+		lq.filter(`state IN (`+store.Placeholders(len(states))+`)`, store.Args(states)...)
 	}
 	for _, f := range []struct {
 		name, column string

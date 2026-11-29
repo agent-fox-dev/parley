@@ -512,19 +512,6 @@ func (in *inbox) seqs() []int64 {
 	return out
 }
 
-// waitFor polls cond until it holds, and fails the test when it does not
-// within 10 s.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("waited 10 s for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // subscribe creates a subscription of body on slug as the owner, fails the
 // test unless it is answered 201, and returns its id.
 func (w *world) subscribe(t *testing.T, slug string, body map[string]any) string {
@@ -611,7 +598,7 @@ func (w *world) settled(t *testing.T, id string) bool {
 func (w *world) retrying(t *testing.T, id string, attempts int) deliveryRow {
 	t.Helper()
 	var d deliveryRow
-	waitFor(t, fmt.Sprintf("attempt %d to fail and the next to be scheduled", attempts), func() bool {
+	hubtest.Eventually(t, fmt.Sprintf("attempt %d to fail and the next to be scheduled", attempts), func() bool {
 		for _, r := range w.deliveries(t, id) {
 			if r.status == "pending" && r.attempts == attempts && r.nextAttemptAt.Valid {
 				d = r
@@ -666,7 +653,7 @@ func (w *world) retryWhile(t *testing.T, id string, more func(next time.Time) bo
 		}
 		var next time.Time
 		var scheduled bool
-		waitFor(t, "the next attempt to be scheduled", func() bool {
+		hubtest.Eventually(t, "the next attempt to be scheduled", func() bool {
 			now := w.clock.Now().UnixNano()
 			for _, d := range w.deliveries(t, id) {
 				if d.status == "pending" {

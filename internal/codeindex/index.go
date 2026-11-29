@@ -107,14 +107,14 @@ var ErrUnsupported = codesearch.ErrUnsupported
 // nothing and touches no disk.
 type Opener func(tree, store, scratch string, b Bounds) (Index, error)
 
-// SearchTime is how long the hub's index may take for one search.
-const SearchTime = 10 * time.Second
+// searchTime is how long the hub's index may take for one search.
+const searchTime = 10 * time.Second
 
 // OpenSearchIndex is the Opener of the hub: agentkit-go's codesearch index,
-// which reads the tree's own ignore files and no other, with SearchTime for
+// which reads the tree's own ignore files and no other, with searchTime for
 // a search.
 func OpenSearchIndex(tree, store, scratch string, b Bounds) (Index, error) {
-	return SearchIndexWithin(SearchTime)(tree, store, scratch, b)
+	return SearchIndexWithin(searchTime)(tree, store, scratch, b)
 }
 
 // SearchIndexWithin is the Opener of OpenSearchIndex with limit as the time

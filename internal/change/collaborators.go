@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/agent-fox-dev/parley/internal/event"
 )
@@ -149,28 +150,28 @@ type ForkActivity interface {
 func (c *Component) RegisterSessionLinker(l SessionLinker) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sessions = l
+	c.co.sessions = l
 }
 
 // RegisterStackLinker makes l the stack linker; nil removes it.
 func (c *Component) RegisterStackLinker(l StackLinker) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.stack = l
+	c.co.stack = l
 }
 
 // RegisterLandingEvaluator makes e the landing evaluator; nil removes it.
 func (c *Component) RegisterLandingEvaluator(e LandingEvaluator) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.evaluator = e
+	c.co.evaluator = e
 }
 
 // RegisterLandingObserver makes o the landing observer; nil removes it.
 func (c *Component) RegisterLandingObserver(o LandingObserver) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.landings = o
+	c.co.landings = o
 }
 
 // AddVersionObserver adds o after the observers added before it; they are
@@ -179,7 +180,7 @@ func (c *Component) AddVersionObserver(o VersionObserver) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if o != nil {
-		c.observers = append(c.observers, o)
+		c.co.observers = append(c.co.observers, o)
 	}
 }
 
@@ -187,14 +188,14 @@ func (c *Component) AddVersionObserver(o VersionObserver) {
 func (c *Component) RegisterAutoLandGuard(g AutoLandGuard) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.guard = g
+	c.co.guard = g
 }
 
 // RegisterForkActivity makes a the fork activity recorder; nil removes it.
 func (c *Component) RegisterForkActivity(a ForkActivity) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.activity = a
+	c.co.activity = a
 }
 
 // collaborators are the registered collaborators at one moment.
@@ -206,14 +207,17 @@ type collaborators struct {
 	guard     AutoLandGuard
 	activity  ForkActivity
 	restacker Restacker
-	versions  VersionGuard
-	landings  LandingObserver
+	// versions judges the version of a manual restack.
+	versions VersionGuard
+	landings LandingObserver
 }
 
 func (c *Component) collaborators() collaborators {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return collaborators{c.sessions, c.stack, c.evaluator, append([]VersionObserver(nil), c.observers...), c.guard, c.activity, c.restacker, c.versionGuard, c.landings}
+	co := c.co
+	co.observers = slices.Clone(co.observers)
+	return co
 }
 
 // derivesLanding says whether a new version of the change ch has its

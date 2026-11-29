@@ -284,14 +284,7 @@ func (c *Component) record(ctx context.Context, call *Call, kind eventKind, ev w
 // token.
 func actorOf(ctx context.Context) (string, *string) {
 	p, _ := identity.PrincipalOf(ctx)
-	typ := p.Type
-	if typ == identity.TypeAdmin {
-		typ = event.ActorAdminToken
-	}
-	if p.User == nil {
-		return typ, nil
-	}
-	return typ, &p.User.ID
+	return event.ActorOf(p)
 }
 
 // archived refuses a write to an archived workspace, or through a task

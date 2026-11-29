@@ -92,8 +92,7 @@ func (c *Component) getPolicy(w http.ResponseWriter, r *http.Request) error {
 func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
 	ctx, slug := r.Context(), server.Param(r, "slug")
 	if d, _ := access.DecisionOf(r); d.Record.Kind == access.KindFork {
-		return server.NewError("not_supported_on_fork", http.StatusBadRequest,
-			fmt.Sprintf("workspace %q is a task fork, which has no policy of its own; set the policy of its parent", slug))
+		return server.NotSupportedOnFork(fmt.Sprintf("workspace %q is a task fork, which has no policy of its own; set the policy of its parent", slug))
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -231,11 +230,7 @@ func (c *Component) evaluatePolicy(w http.ResponseWriter, r *http.Request) error
 		if hiddenFromBoundFork(r, ch) {
 			return change.ErrChangeNotFound
 		}
-		base := ""
-		if ch.BaseSHA != nil {
-			base = *ch.BaseSHA
-		}
-		if files, err = c.filesBetween(ctx, ch.WorkspaceSlug, base, ch.HeadSHA); err != nil {
+		if files, err = c.filesOf(ctx, ch); err != nil {
 			return err
 		}
 		target = ch.TargetBranch

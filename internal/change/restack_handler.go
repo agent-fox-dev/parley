@@ -31,7 +31,7 @@ type VersionGuard interface {
 func (c *Component) RegisterVersionGuard(g VersionGuard) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.versionGuard = g
+	c.co.versions = g
 }
 
 // Statuses of the answer of the manual restack.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/fork"
+	"github.com/agent-fox-dev/parley/internal/store"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -185,13 +186,13 @@ func listIn(ctx context.Context, q access.Querier, slugs []string, states ...str
 	if len(slugs) == 0 {
 		return nil, nil
 	}
-	query := `SELECT ` + recordColumns + ` FROM sandboxes WHERE workspace IN (` + sqlMarks(len(slugs)) + `)`
+	query := `SELECT ` + recordColumns + ` FROM sandboxes WHERE workspace IN (` + store.Placeholders(len(slugs)) + `)`
 	args := make([]any, 0, len(slugs)+len(states))
 	for _, slug := range slugs {
 		args = append(args, slug)
 	}
 	if len(states) > 0 {
-		query += ` AND state IN (` + sqlMarks(len(states)) + `)`
+		query += ` AND state IN (` + store.Placeholders(len(states)) + `)`
 		for _, state := range states {
 			args = append(args, state)
 		}
@@ -213,9 +214,4 @@ func listIn(ctx context.Context, q access.Querier, slugs []string, states ...str
 		return nil, fmt.Errorf("list the sandboxes of %s: %w", strings.Join(slugs, ", "), err)
 	}
 	return out, nil
-}
-
-// sqlMarks is n query placeholders separated by commas.
-func sqlMarks(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
