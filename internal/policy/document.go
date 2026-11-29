@@ -19,6 +19,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -463,16 +464,9 @@ func (v validator) approver(a string) (bool, error) {
 	if !ok || username == "" {
 		return false, nil
 	}
-	exists, err := v.users.UserExists(v.ctx, username)
+	kind, err := v.users.UserKind(v.ctx, username)
 	if err != nil {
 		return false, fmt.Errorf("look up approver %q: %w", username, err)
 	}
-	if !exists {
-		return false, nil
-	}
-	agent, err := v.users.IsAgent(v.ctx, username)
-	if err != nil {
-		return false, fmt.Errorf("look up approver %q: %w", username, err)
-	}
-	return !agent, nil
+	return kind != "" && kind != identity.KindAgent, nil
 }

@@ -146,37 +146,25 @@ func (policyWorkspaces) Workspace(ctx context.Context, q policy.Querier, slug st
 
 // policyUsers answers what a policy document's validation asks about the
 // users it names, from the identity records and the assignments of agents
-// to workspaces: whether a user with that username exists, whatever its
-// status, since disabling or deleting a user later does not invalidate the
-// document either, whether it is an agent, and whether it is an agent
+// to workspaces: the kind of the user with that username, which says it
+// exists, whatever its status, since disabling or deleting a user later
+// does not invalidate the document either, and whether it is an agent
 // assigned to a workspace. Every lookup is by username alone, never by id
 // or e-mail, so that a reader trying out a candidate document cannot probe
 // the hub's e-mails and ids through it.
 type policyUsers struct{ q access.Querier }
 
-func (u policyUsers) UserExists(ctx context.Context, username string) (bool, error) {
-	_, found, err := u.user(ctx, username)
-	return found, err
-}
-
-func (u policyUsers) IsAgent(ctx context.Context, username string) (bool, error) {
-	user, found, err := u.user(ctx, username)
-	return found && user.Kind == identity.KindAgent, err
+func (u policyUsers) UserKind(ctx context.Context, username string) (string, error) {
+	user, err := identity.UserByUsername(ctx, u.q, username)
+	if errors.Is(err, identity.ErrNotFound) {
+		return "", nil
+	}
+	return user.Kind, err
 }
 
 func (u policyUsers) AssignedAgent(ctx context.Context, slug, username string) (bool, error) {
 	_, assigned, err := access.AssignedAgent(ctx, u.q, slug, username)
 	return assigned, err
-}
-
-// user reads the user with exactly the username; found is false when
-// nobody has it.
-func (u policyUsers) user(ctx context.Context, username string) (identity.User, bool, error) {
-	user, err := identity.UserByUsername(ctx, u.q, username)
-	if errors.Is(err, identity.ErrNotFound) {
-		return identity.User{}, false, nil
-	}
-	return user, err == nil, err
 }
 
 // Policy returns the hub's policy component, which serves once its start

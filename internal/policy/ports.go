@@ -17,16 +17,16 @@ type EventWriter interface {
 }
 
 // Users is what the validator asks about the users a document names, each
-// by exactly the username and whatever the user's status: whether a user
-// record exists, whether the user is an agent, and whether the user is an
+// by exactly the username and whatever the user's status: the kind of the
+// user, which says whether a user record exists, and whether the user is an
 // agent assigned to a workspace. A failure of a lookup is returned as an
-// error, never as false, so that a document is not refused for a user or
-// an assignment the store could not read.
+// error, never as a missing user, so that a document is not refused for a
+// user or an assignment the store could not read.
 type Users interface {
-	UserExists(ctx context.Context, username string) (bool, error)
-	// IsAgent reports whether the user username is an agent; it is false
-	// when nobody has the username.
-	IsAgent(ctx context.Context, username string) (bool, error)
+	// UserKind is the kind of the user username, identity.KindPerson or
+	// identity.KindAgent, read from one record; it is "" when nobody has
+	// the username.
+	UserKind(ctx context.Context, username string) (string, error)
 	// AssignedAgent reports whether username is that of an agent assigned
 	// to the workspace slug.
 	AssignedAgent(ctx context.Context, slug, username string) (bool, error)
