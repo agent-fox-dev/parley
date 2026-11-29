@@ -201,11 +201,25 @@ func freshID(ctx context.Context, tx *sql.Tx, table, column, prefix, alphabet st
 	return "", "", "", fmt.Errorf("no free %s after %d attempts", column, idAttempts)
 }
 
+// ErrAgentAPIKey is returned by IssueAPIKey for a user of kind agent.
+var ErrAgentAPIKey = errors.New("an agent has no API key")
+
 // IssueAPIKey generates an API key for the user userID, stores its record
 // in tx with the hash of its secret, and returns the key, which is shown
 // once, with its record. The key expires expiresDays × 24 hours after now;
-// with expiresDays 0 it never expires.
+// with expiresDays 0 it never expires. It returns ErrAgentAPIKey, and
+// writes nothing, for an agent: an API key is a person's, the credential a
+// login gives, so that no route has to refuse an agent's key. A user the
+// store does not have is not refused here: storing the key fails for it.
 func IssueAPIKey(ctx context.Context, tx *sql.Tx, userID string, expiresDays int, now time.Time) (string, APIKey, error) {
+	var kind string
+	err := tx.QueryRowContext(ctx, `SELECT kind FROM users WHERE id = ?`, userID).Scan(&kind)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", APIKey{}, fmt.Errorf("read the kind of user %s: %w", userID, err)
+	}
+	if kind == KindAgent {
+		return "", APIKey{}, ErrAgentAPIKey
+	}
 	key, id, secret, err := freshID(ctx, tx, "api_keys", "key_id", apiKeyPrefix, apiKeyAlphabet)
 	if err != nil {
 		return "", APIKey{}, err
