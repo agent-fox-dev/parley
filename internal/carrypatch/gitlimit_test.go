@@ -245,10 +245,10 @@ func TestRebuild_EndsAnAttemptWhoseGitOperationOutlastsTheLimitAsRetryable(t *te
 	// load of the whole suite, as in the fetch probe's test.
 	const limit = 2 * time.Second
 	up := startHangingRemote(t)
-	f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+	f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 		d.RebuildGitDeadline = limit
 		d.Git.Env = up.trustedBy(t, d.Git.Env)
-	})
+	}})
 	p := f.addPatch(t, "p1")
 	// From now on the upstream takes the fetch's request and never answers.
 	if _, err := f.Store.Main().Exec(`UPDATE workspaces SET upstream_url = ? WHERE slug = ?`, up.URL(), f.slug); err != nil {
@@ -292,7 +292,7 @@ func TestRebuild_EndsAnAttemptWhoseGitOperationOutlastsTheLimitAsRetryable(t *te
 	check(t, id, jobs.StatusFailed, 1, true, 1)
 
 	j := f.job(t, id)
-	f.advance(j.NextAttemptAt.Sub(f.clock()))
+	f.clock.Set(*j.NextAttemptAt)
 	f.rerun(t, id, func(ctx context.Context, j jobs.Job) {
 		if err := f.Store.Tx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.Exec(`UPDATE jobs SET retry_count = ? WHERE id = ?`, jobs.MaxRetries, j.ID)
@@ -311,7 +311,7 @@ func TestRebuild_HoldsEachGitOperationToTheLimitAndNotTheirSum(t *testing.T) {
 	// a replay of several git processes.
 	const limit, delay, delayed = 3 * time.Second, 1200 * time.Millisecond, 3
 	var ops atomic.Int64
-	f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+	f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 		d.RebuildGitDeadline = limit
 		d.BeforeRebuildGit = func(ctx context.Context) {
 			if ops.Add(1) > delayed {
@@ -322,7 +322,7 @@ func TestRebuild_HoldsEachGitOperationToTheLimitAndNotTheirSum(t *testing.T) {
 			case <-ctx.Done():
 			}
 		}
-	})
+	}})
 	for _, b := range []string{"p1", "p2", "p3"} {
 		f.addPatch(t, b)
 	}

@@ -43,7 +43,7 @@ func TestRebuild_RebaseReplaysCommitsInOrder(t *testing.T) {
 	for i, msg := range []string{"a1", "a2", "b1"} {
 		fields := strings.Split(log[i], "|")
 		ids[i] = fields[0]
-		want := []string{fields[0], parent, msg, authors[msg], fmt.Sprintf("Parley <parley@localhost> %d +0000", f.clock().Unix())}
+		want := []string{fields[0], parent, msg, authors[msg], fmt.Sprintf("Parley <parley@localhost> %d +0000", f.clock.Now().Unix())}
 		if !slices.Equal(fields, want) {
 			t.Errorf("commit %d of base..deploy = %q, want %q", i, fields, want)
 		}
@@ -298,7 +298,7 @@ func TestRebuild_CommitterComesFromConfiguration(t *testing.T) {
 	)
 	for _, strategy := range []string{"rebase", "merge"} {
 		t.Run(strategy, func(t *testing.T) {
-			f := startRebuildFixtureOn(t, "[land]\ncommitter_name = \"Hub Bot\"\ncommitter_email = \"bot@hub.example\"\n", nil)
+			f := startFixture(t, fixtureOptions{toml: "[land]\ncommitter_name = \"Hub Bot\"\ncommitter_email = \"bot@hub.example\"\n"})
 			gitrepotest.Git(t, f.copy, "config", "user.name", "Mallory")
 			gitrepotest.Git(t, f.copy, "config", "user.email", "mallory@example.com")
 			a1 := commitAs(t, f.copy, "a1", author+" 1600000000 +0200", map[string]string{"a1.txt": "a1\n"}, f.base)

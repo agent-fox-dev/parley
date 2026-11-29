@@ -143,7 +143,7 @@ func TestRebuild_CompletionRecordsCountsAndEmitsComplete(t *testing.T) {
 	if j.Status != jobs.StatusFailed || j.Error == nil || j.NextAttemptAt == nil {
 		t.Fatalf("the job after the first attempt is %+v, want failed with an error and a next attempt", j)
 	}
-	f.advance(j.NextAttemptAt.Sub(f.clock()))
+	f.clock.Set(*j.NextAttemptAt)
 
 	// What a reader outside the settlement's transaction sees while it is
 	// open, once the settlement hook has run.
@@ -167,8 +167,8 @@ func TestRebuild_CompletionRecordsCountsAndEmitsComplete(t *testing.T) {
 	}
 
 	j = f.job(t, id)
-	if j.Status != jobs.StatusCompleted || j.CompletedAt == nil || !j.CompletedAt.Equal(f.clock()) {
-		t.Errorf("the job has status %s, completed_at %v; want completed at %v", j.Status, j.CompletedAt, f.clock())
+	if j.Status != jobs.StatusCompleted || j.CompletedAt == nil || !j.CompletedAt.Equal(f.clock.Now()) {
+		t.Errorf("the job has status %s, completed_at %v; want completed at %v", j.Status, j.CompletedAt, f.clock.Now())
 	}
 	if j.Error != nil || j.Detail != nil {
 		t.Errorf("the job has error %v and conflict %s, want both null", j.Error, j.Detail)
@@ -316,7 +316,7 @@ func TestRebuild_FailureTextIsScrubbed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var failing atomic.Bool
-			f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+			f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 				g := d.Git
 				d.FetchRemote = func(ctx context.Context, dir, url, name string, cred gitrepo.Credential, deadline time.Duration) (map[string]string, error) {
 					if failing.Load() {
@@ -324,7 +324,7 @@ func TestRebuild_FailureTextIsScrubbed(t *testing.T) {
 					}
 					return g.FetchRemote(ctx, dir, url, name, cred, deadline)
 				}
-			})
+			}})
 			for name, value := range tc.secrets {
 				f.secrets.set(name, value)
 			}

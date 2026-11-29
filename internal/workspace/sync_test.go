@@ -350,11 +350,11 @@ func TestSync_RecordsCompletion(t *testing.T) {
 		if _, err := s.Store.Main().Exec(`UPDATE workspaces SET sync_error = 'old' WHERE slug = ?`, syncSlug); err != nil {
 			t.Fatal(err)
 		}
-		s.advance(time.Minute)
+		s.clock.Advance(time.Minute)
 		before, _ := s.workspace(t, syncSlug)
 		obj, _ := syncBranches(t, s.postSync(t, s.uKey, syncSlug, ""))
 		rec, _ := s.workspace(t, syncSlug)
-		at := s.clock().UTC().Truncate(time.Second)
+		at := s.clock.Now().UTC().Truncate(time.Second)
 		head := ref(t, s.copy, "refs/heads/main")
 		var originHead *string
 		if id := s.origin.Head("main"); id != "" {

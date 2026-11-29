@@ -50,7 +50,7 @@ func TestReorderPatches(t *testing.T) {
 			ps := h.carryList(t, slug, workspace.StatusReady, workspace.MarkerNone)
 			x := deletedPatch(slug, "patch/x", at(10, 0))
 			h.put(t, x)
-			h.advance(time.Minute)
+			h.clock.Advance(time.Minute)
 			ids := idsIn(ps, o.letters...)
 
 			r := h.reorder(t, slug, map[string]any{"patch_ids": ids})
@@ -76,7 +76,7 @@ func TestReorderPatches(t *testing.T) {
 			for j, l := range o.letters {
 				p, want := h.stored(t, slug, ps[l].ID), ps[l].UpdatedAt
 				if *ps[l].Position != j+1 {
-					want = h.clock().Truncate(time.Second)
+					want = h.clock.Now().Truncate(time.Second)
 				}
 				if !p.UpdatedAt.Equal(want) {
 					t.Errorf("%s moved from %d to %d and has updated_at %s, want %s", l, *ps[l].Position, j+1, p.UpdatedAt, want)

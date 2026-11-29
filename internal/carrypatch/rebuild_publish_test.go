@@ -210,8 +210,8 @@ func TestRebuild_PublishUpdatesThePatchList(t *testing.T) {
 	}
 
 	got := f.stored(t, p1.ID)
-	if got.Status != carrypatch.StatusDeleted || got.Position != nil || got.DeletedAt == nil || !got.DeletedAt.Equal(f.clock()) {
-		t.Errorf("p1 has status %s, position %s, deleted_at %v; want deleted, none, %v", got.Status, position(got.Position), got.DeletedAt, f.clock())
+	if got.Status != carrypatch.StatusDeleted || got.Position != nil || got.DeletedAt == nil || !got.DeletedAt.Equal(f.clock.Now()) {
+		t.Errorf("p1 has status %s, position %s, deleted_at %v; want deleted, none, %v", got.Status, position(got.Position), got.DeletedAt, f.clock.Now())
 	}
 	if got := f.stored(t, p2.ID); got.Status != carrypatch.StatusActive || got.ConflictFiles == nil || len(got.ConflictFiles) != 0 {
 		t.Errorf("p2 has status %s and conflict_files %q, want active and []", got.Status, got.ConflictFiles)

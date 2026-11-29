@@ -109,7 +109,7 @@ func TestPostmortem(t *testing.T) {
 		if code != http.StatusCreated {
 			t.Fatalf("POST /postmortem = %d %s, want 201", code, first)
 		}
-		w.clock.advance(time.Second)
+		w.clock.Advance(time.Second)
 		code, raw := postmortem(t, demo, run, with(map[string]any{"run_status": "cost_limit", "task_summary": map[string]any{"total": 9}}))
 		if code != http.StatusOK || !bytes.Equal(raw, first) {
 			t.Errorf("a second postmortem = %d %s, want 200 %s", code, raw, first)

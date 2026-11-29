@@ -209,7 +209,7 @@ func TestRebuild_UnreadableFollowUpInputsAreLogged(t *testing.T) {
 	t.Parallel()
 	log := &hubtest.LogBuffer{}
 	var copyDir string
-	f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+	f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 		d.Logger = slog.New(slog.NewTextHandler(log, nil))
 		// The push, the last step before the check of the inputs, takes the
 		// hub's copy away, so that neither a branch tip nor the upstream base
@@ -217,7 +217,7 @@ func TestRebuild_UnreadableFollowUpInputsAreLogged(t *testing.T) {
 		d.Push = func(context.Context, gitrepo.PushRequest) (gitrepo.PushResult, error) {
 			return gitrepo.PushPushed, os.Rename(copyDir, copyDir+".away")
 		}
-	}, pushOn)
+	}}, pushOn)
 	copyDir = f.copy
 	f.addPatch(t, "p1")
 

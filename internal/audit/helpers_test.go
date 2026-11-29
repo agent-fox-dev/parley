@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -34,24 +33,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// clock is a settable clock for the hub, which stamps every hub event.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) set(at time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = at
-}
-
 // key is an item of the audit list as the tests compare it: its source and
 // its id.
 type key struct{ source, id string }
@@ -70,7 +51,7 @@ type seeded struct {
 // through the ingestion route.
 type world struct {
 	*hubtest.Hub
-	clock   *clock
+	clock   *hubtest.JobClock
 	events  *event.Component
 	metrics *metrics.Registry
 	records map[string]seeded
@@ -80,7 +61,7 @@ type world struct {
 // newWorld starts the world's hub, its clock on start.
 func newWorld(t *testing.T, start time.Time) *world {
 	t.Helper()
-	w := &world{clock: &clock{now: start}, records: map[string]seeded{}}
+	w := &world{clock: hubtest.NewClock(start), records: map[string]seeded{}}
 	w.Hub = hubtest.StartWith(t, hubtest.Config{Now: w.clock.Now, Compose: func(c *hub.Composition) {
 		w.events, w.metrics = c.Events(), c.Metrics()
 	}})
@@ -107,7 +88,7 @@ func (w *world) waitForRetention(t *testing.T) {
 // hubEvent writes the hub event in at the time at as the record name.
 func (w *world) hubEvent(t *testing.T, name string, at time.Time, in event.Input) event.Record {
 	t.Helper()
-	w.clock.set(at)
+	w.clock.Set(at)
 	if in.ActorType == "" {
 		in.ActorType = event.ActorSystem
 	}
@@ -317,7 +298,7 @@ var retentionNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 type stores struct {
 	st         *store.Store
 	events     *event.Component
-	eventClock *clock
+	eventClock *hubtest.JobClock
 	sessions   *session.Component
 	telemetry  *telemetry.Component
 }
@@ -334,7 +315,7 @@ func openStores(t *testing.T) *stores {
 		t.Fatalf("open stores: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	eventClock := &clock{now: retentionNow}
+	eventClock := hubtest.NewClock(retentionNow)
 	ev, err := event.New(event.Deps{Store: st, Clock: event.SystemClock(eventClock.Now)})
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +348,7 @@ func (s *stores) workspace(t *testing.T, slug, parent string) {
 // time at and returns its record.
 func (s *stores) hubEvent(t *testing.T, slug string, at time.Time) event.Record {
 	t.Helper()
-	s.eventClock.set(at)
+	s.eventClock.Set(at)
 	in := event.Input{Type: "parley.test.event", ActorType: event.ActorSystem, ResourceType: "workspace", ResourceID: "x"}
 	if slug != "" {
 		in.Workspace = &slug

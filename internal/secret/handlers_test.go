@@ -177,7 +177,7 @@ func TestListSecrets_PagesTheKeysInCaseFoldedOrder(t *testing.T) {
 func TestCreateSecrets_StoresEveryEntryInRequestOrder(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	at := `"` + w.clock().Truncate(time.Second).Format(time.RFC3339) + `"`
+	at := `"` + w.clock.Now().Truncate(time.Second).Format(time.RFC3339) + `"`
 	long := strings.Repeat("k", 255)
 	cases := []struct {
 		name    string
@@ -270,7 +270,7 @@ func TestUpdateSecret_ReplacesTheValueInPlace(t *testing.T) {
 	w := newWorld(t)
 	values := []string{"new", "", strings.Repeat("x", secret.MaxValueSize)}
 	for i, pl := range w.places() {
-		created := w.clock().Truncate(time.Second)
+		created := w.clock.Now().Truncate(time.Second)
 		w.seed(t, pl.scope, pl.id, "Git_Pat")
 		now := w.advance(90 * time.Second).Truncate(time.Second)
 		a := w.do(t, w.ownerKey, http.MethodPatch, pl.path+"/git_pat", map[string]any{"value": values[i]})

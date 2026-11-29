@@ -67,7 +67,7 @@ func TestCreate_RecordsAPendingRepositoryAndAnswersTheWholeObject(t *testing.T) 
 	if got := slices.Sorted(maps.Keys(obj)); !slices.Equal(got, slices.Sorted(slices.Values(objectMembers))) {
 		t.Errorf("members = %v, want exactly %v", got, objectMembers)
 	}
-	at := timefmt.Format(w.clock())
+	at := timefmt.Format(w.clock.Now())
 	for member, want := range map[string]any{
 		"slug": "demo", "kind": "repository", "workspace_mode": "standard", "status": "pending", "access": "owner",
 		"owner_id": w.u, "org_id": w.uOrg.ID, "display_name": "demo", "description": "",
@@ -168,7 +168,7 @@ func TestCreate_RefusesASlugInUseWithoutTouchingTheWorkspace(t *testing.T) {
 	w.create(t, w.uKey, valid("demo")).object(t)
 	stored, _ := w.workspace(t, "demo")
 	events := len(w.eventsOf(t, createEvent))
-	w.advance(time.Minute)
+	w.clock.Advance(time.Minute)
 
 	again := func(when string) {
 		t.Helper()

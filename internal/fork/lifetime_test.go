@@ -93,7 +93,7 @@ func TestUpdate_TTLSetsExpiresAtFromTheRequestTime(t *testing.T) {
 	w := newWorld(t, nil)
 	const path = "/workspaces/demo--t1"
 	created(t, w.post(t, w.miaKey, forksPath, map[string]any{"name": "t1"}))
-	w.advance(time.Hour)
+	w.clock.Advance(time.Hour)
 	for _, caller := range []struct{ name, cred string }{{"creator", w.miaKey}, {"parent owner", w.devKey}, {"admin token", w.Token}} {
 		// Fourteen days is later than the expiry before it, five minutes
 		// earlier.
@@ -102,8 +102,8 @@ func TestUpdate_TTLSetsExpiresAtFromTheRequestTime(t *testing.T) {
 			d   time.Duration
 		}{{"14d", 14 * 24 * time.Hour}, {"5m", 5 * time.Minute}} {
 			t.Run(caller.name+" "+c.ttl, func(t *testing.T) {
-				w.advance(time.Second)
-				now := w.clock()
+				w.clock.Advance(time.Second)
+				now := w.clock.Now()
 				got := w.patch(t, caller.cred, path, map[string]any{"ttl": c.ttl}).object(t, http.StatusOK)
 				wantMembers(t, got, map[string]any{"expires_at": timefmt.Format(now.Add(c.d)), "updated_at": timefmt.Format(now)})
 				wantMembers(t, w.get(t, w.devKey, path).object(t, http.StatusOK), map[string]any{"expires_at": got["expires_at"]})
@@ -182,7 +182,7 @@ func TestUpdate_TTLNeedsWriteAccessToTheFork(t *testing.T) {
 			before := w.record(t, "demo--t1").ExpiresAt
 			r := w.patch(t, c.cred, path, map[string]any{"ttl": "1d"})
 			if c.want == "" {
-				wantMembers(t, r.object(t, c.status), map[string]any{"expires_at": timefmt.Format(w.clock().Add(24 * time.Hour))})
+				wantMembers(t, r.object(t, c.status), map[string]any{"expires_at": timefmt.Format(w.clock.Now().Add(24 * time.Hour))})
 				return
 			}
 			wantError(t, r, c.status, c.want)

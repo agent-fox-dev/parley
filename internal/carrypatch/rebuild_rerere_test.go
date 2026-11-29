@@ -91,12 +91,12 @@ func TestRebuild_RecordsUnresolvedConflicts(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("the rr-cache of the copy holds %q, want the one conflict", ids)
 	}
-	want := []carrypatch.RerereEntry{{ID: ids[0], Path: "a.txt", Resolved: false, RecordedAt: f.clock()}}
+	want := []carrypatch.RerereEntry{{ID: ids[0], Path: "a.txt", Resolved: false, RecordedAt: f.clock.Now()}}
 	if got := f.entries(t); !sameEntries(got, want) {
 		t.Errorf("the entries after the first run = %+v, want %+v", got, want)
 	}
 
-	f.advance(time.Minute)
+	f.clock.Advance(time.Minute)
 	if out, _ := f.attemptWith(t, continueRebase, nil); out.Kind != attemptCompleted {
 		t.Fatalf("the second attempt = %+v, want completed", out)
 	}
@@ -129,7 +129,7 @@ func TestRebuild_ResolutionsArePerWorkspace(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("the rr-cache of beta's copy holds %q, want its own conflict", ids)
 	}
-	want := []carrypatch.RerereEntry{{ID: ids[0], Path: "a.txt", Resolved: false, RecordedAt: b.clock()}}
+	want := []carrypatch.RerereEntry{{ID: ids[0], Path: "a.txt", Resolved: false, RecordedAt: b.clock.Now()}}
 	if got := b.entries(t); !sameEntries(got, want) {
 		t.Errorf("beta's entries = %+v, want its own unresolved one, %+v", got, want)
 	}
@@ -162,8 +162,8 @@ func TestRebuild_LearnsAResolutionFromAMergeOnThePatchBranch(t *testing.T) {
 	m := commitAs(t, f.copy, "Merge upstream", "Dev <dev@example.invalid> 1500000000 +0000",
 		map[string]string{"a.txt": resolvedA, "b.txt": "1\n2\n3 upstream\n"}, c, u2)
 	gitrepotest.SetRef(t, f.copy, "refs/heads/p1", m)
-	f.advance(time.Minute)
-	learnedAt := f.clock()
+	f.clock.Advance(time.Minute)
+	learnedAt := f.clock.Now()
 
 	out, id = f.attemptWith(t, continueRebase, nil)
 	if out.Kind != attemptCompleted {

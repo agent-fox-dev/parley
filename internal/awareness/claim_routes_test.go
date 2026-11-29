@@ -13,16 +13,17 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/awareness"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestReadClaim_ReportsExpiredFromExpiresAtOn(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	clk := &clock{now: at}
+	clk := hubtest.NewClock(at)
 	s := newServedWith(t, servedConfig{Now: clk.Now})
 	id := s.createClaim(t, "demo", map[string]any{"paths": []string{"api/**"}, "intent": "rework", "ttl": "5m"})
 
-	clk.advance(4*time.Minute + 59*time.Second)
+	clk.Advance(4*time.Minute + 59*time.Second)
 	cl, raw := s.claim(t, id)
 	if cl.State != awareness.ClaimActive || cl.ID != id || cl.Workspace != "demo" {
 		t.Errorf("claim at T+4m59s = %s, want the active claim %s of demo", raw, id)
@@ -32,7 +33,7 @@ func TestReadClaim_ReportsExpiredFromExpiresAtOn(t *testing.T) {
 		t.Errorf("claim = %s, want exactly the eleven members of a claim", raw)
 	}
 
-	clk.advance(time.Second)
+	clk.Advance(time.Second)
 	if cl, raw := s.claim(t, id); cl.State != awareness.ClaimExpired {
 		t.Errorf("claim at T+5m, before any expiry run = %s, want state expired", raw)
 	}
@@ -41,7 +42,7 @@ func TestReadClaim_ReportsExpiredFromExpiresAtOn(t *testing.T) {
 func TestListClaims_FiltersByStateSessionAndPathNewestFirst(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at).Now})
 	s.hub.AddWorkspace(t, access.Record{Slug: "other", OwnerID: s.owner, OrgID: s.org, Kind: access.KindRepository,
 		Status: access.StatusReady})
 	withSession := func(id string) func(*awareness.Claim) {
@@ -130,7 +131,7 @@ func TestListClaims_FiltersByStateSessionAndPathNewestFirst(t *testing.T) {
 func TestRenewClaim_SetsExpiresAtFromNowAndReplacesTheIntent(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at.Add(30 * time.Minute)}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at.Add(30 * time.Minute)).Now})
 	stamp := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
 	for i, tc := range []struct {
 		name        string
@@ -176,7 +177,7 @@ func TestRenewClaim_SetsExpiresAtFromNowAndReplacesTheIntent(t *testing.T) {
 
 func TestRenewClaim_RefusesAnInvalidBody(t *testing.T) {
 	t.Parallel()
-	s := newServedWith(t, servedConfig{Now: (&clock{now: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)).Now})
 	id := s.createClaim(t, "demo", map[string]any{"paths": []string{"api/**"}, "intent": "rework"})
 	for _, tc := range []struct {
 		name string
@@ -210,7 +211,7 @@ func TestRenewClaim_RefusesAnInvalidBody(t *testing.T) {
 func TestRenewClaim_RefusesAClaimThatIsNotActive(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at).Now})
 	for _, tc := range []struct {
 		name string
 		cl   awareness.Claim
@@ -239,10 +240,10 @@ func TestRenewClaim_RefusesAClaimThatIsNotActive(t *testing.T) {
 func TestReleaseClaim_ReleasesAnActiveClaimAndAnnouncesIt(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	clk := &clock{now: at}
+	clk := hubtest.NewClock(at)
 	s := newServedWith(t, servedConfig{Now: clk.Now})
 	id := s.createClaim(t, "demo", map[string]any{"paths": []string{"api/**"}, "intent": "rework"})
-	clk.advance(10 * time.Minute)
+	clk.Advance(10 * time.Minute)
 
 	status, raw := s.call(t, http.MethodDelete, "demo/claims/"+id, s.key, nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
@@ -271,7 +272,7 @@ func TestReleaseClaim_ReleasesAnActiveClaimAndAnnouncesIt(t *testing.T) {
 func TestReleaseClaim_ChangesNothingForAClaimThatIsNotActive(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at).Now})
 	for _, tc := range []struct {
 		name  string
 		cl    awareness.Claim
@@ -364,7 +365,7 @@ func TestModifyClaim_AllowsOnlyTheCreatorTheOwnerAndTheAdminToken(t *testing.T) 
 func TestClaimRoutes_RefuseAnIDThatNamesNoClaimOfTheWorkspace(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at).Now})
 	s.hub.AddWorkspace(t, access.Record{Slug: "other", OwnerID: s.owner, OrgID: s.org, Kind: access.KindRepository,
 		Status: access.StatusReady})
 	s.seedClaims(newClaim(claimF, at, func(cl *awareness.Claim) { cl.Workspace = "other" }))

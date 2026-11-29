@@ -16,7 +16,7 @@ import (
 func TestCreateVars_StoresEveryEntryInRequestOrder(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	at := stamp(w.clock())
+	at := stamp(w.clock.Now())
 	long, big := strings.Repeat("k", secret.MaxKeyLen), strings.Repeat("x", secret.MaxValueSize)
 	want := []variable{{"Zed", "1", "", at, at}, {"alpha", "", "", at, at}, {long, big, "", at, at}}
 	for _, pl := range w.varPlaces() {
@@ -173,7 +173,7 @@ func TestVarRoutes_ServeWithoutAnEncryptionKey(t *testing.T) {
 func TestListVars_PagesAScopesOwnVariablesInCaseFoldedOrder(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	at := stamp(w.clock())
+	at := stamp(w.clock.Now())
 	const col = "/workspaces/acme/vars"
 	w.create(t, w.ownerKey, col, "b=vb", "A=vA", "c=vc", "B2=vB2")
 	want := []variable{{"A", "vA", "", at, at}, {"b", "vb", "", at, at}, {"B2", "vB2", "", at, at}, {"c", "vc", "", at, at}}
@@ -207,7 +207,7 @@ func TestUpdateVar_ReplacesTheValueAndKeepsTheKey(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, pl := range w.varPlaces() {
-		created := stamp(w.clock())
+		created := stamp(w.clock.Now())
 		w.create(t, w.ownerKey, pl.path, "ApiUrl=a")
 		for _, v := range []string{"b", "", strings.Repeat("x", secret.MaxValueSize)} {
 			want := variable{"ApiUrl", v, "", created, stamp(w.advance(time.Minute))}

@@ -70,7 +70,7 @@ func TestRefresh_Outcomes(t *testing.T) {
 		f.put(t, p)
 		ids[i] = p.ID
 	}
-	at := f.clock().UTC().Truncate(time.Second)
+	at := f.clock.Now().UTC().Truncate(time.Second)
 
 	r := f.mustSync(t)
 	var want []string
@@ -233,7 +233,7 @@ func TestRefresh_SkipsMergedAndDeleted(t *testing.T) {
 	f.originAhead(t, "patch/m", "origin")
 	gone := gitrepotest.Commit(t, f.copy, "G1", map[string]string{"gone.txt": "1\n"}, f.base)
 	gitrepotest.SetRef(t, f.copy, "refs/heads/patch/gone", gone)
-	f.put(t, deletedPatch(f.slug, "patch/gone", f.clock()))
+	f.put(t, deletedPatch(f.slug, "patch/gone", f.clock.Now()))
 	f.originAhead(t, "patch/gone", "origin")
 
 	if names := f.mustSync(t).syncedNames(t); !slices.Equal(names, []string{"patch/a"}) {
@@ -400,7 +400,7 @@ func TestRefresh_OutcomeAndEventAreAtomic(t *testing.T) {
 	tip := refIn(f.copy, "refs/heads/patch/a")
 	f.originBranch(t, "patch/a", tip)
 	f.mustSync(t)
-	f.advance(time.Hour)
+	f.clock.Advance(time.Hour)
 	f.originAhead(t, "patch/a", "origin")
 	if _, err := f.Store.Main().Exec(`CREATE TRIGGER refuse_patch_sync BEFORE INSERT ON hub_events
 WHEN NEW.type = 'parley.patch.sync' AND NEW.resource_id = '` + a.ID + `'
@@ -443,7 +443,7 @@ func TestRefresh_LostSwap(t *testing.T) {
 	}
 	f.mustSync(t)
 	f.dropRebuilds(t)
-	f.advance(time.Hour)
+	f.clock.Advance(time.Hour)
 	// interfere makes another writer move branch to a commit of its own
 	// just before the refresh's swap of it.
 	interfere := func(t *testing.T, branch, label string) string {
