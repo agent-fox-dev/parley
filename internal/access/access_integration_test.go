@@ -5,13 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"slices"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
@@ -221,58 +219,5 @@ func TestHub_ShowsAnAgentExactlyTheWorkspacesItIsAssignedToAndTheirForks(t *test
 	}
 	if workspaces, events := sees(); len(workspaces) != 0 || len(events) != 0 {
 		t.Errorf("after the removal the agent lists the workspaces %v and events of %v, want none", workspaces, events)
-	}
-}
-
-func TestHub_StoresAnAssignmentOncePerWorkspaceAndAgentAndListsThemByUsername(t *testing.T) {
-	t.Parallel()
-	h := startAccessHub(t)
-	ctx := context.Background()
-	alice := h.CreateUser(t, "alice")
-	org := h.CreateOrg(t, "team")
-	seed(t, h.Store, repo("acme", alice, org, access.StatusReady), repo("beta", alice, org, access.StatusReady))
-	zed, amy, rev := h.CreateAgent(t, alice, "zed"), h.CreateAgent(t, alice, "amy"), h.CreateAgent(t, alice, "rev")
-	h.AssignAgent(t, "acme", zed, alice)
-	h.AssignAgent(t, "acme", amy, "")
-	h.AssignAgent(t, "acme", rev, alice)
-	h.AssignAgent(t, "beta", rev, alice)
-	db := h.Store.Main()
-
-	again := access.Assignment{WorkspaceSlug: "acme", UserID: rev, CreatedAt: time.Now()}
-	err := h.Store.Tx(ctx, func(tx *sql.Tx) error { return access.InsertAssignment(ctx, tx, again) })
-	if !errors.Is(err, access.ErrDuplicateAssignment) {
-		t.Errorf("a second assignment of the agent to the workspace = %v, want the duplicate refused", err)
-	}
-	if n, err := access.CountAssignments(ctx, db, "acme"); n != 3 || err != nil {
-		t.Errorf("the assignments of acme count %d, %v, want 3", n, err)
-	}
-	one, found, err := access.AssignmentOf(ctx, db, "acme", amy)
-	if err != nil || !found || one.UserID != amy || one.AssignedBy != "" || one.CreatedAt.IsZero() {
-		t.Errorf("the admin token's assignment = %+v, %t, %v, want it found with no assigning user", one, found, err)
-	}
-	if _, found, err := access.AssignmentOf(ctx, db, "beta", amy); found || err != nil {
-		t.Errorf("an assignment that was not made = %t, %v, want not found", found, err)
-	}
-
-	usernames := func(after string, limit int) []string {
-		list, err := access.ListAssignments(ctx, db, "acme", after, limit)
-		if err != nil {
-			t.Fatalf("list the assignments after %q: %v", after, err)
-		}
-		names := []string{}
-		for _, a := range list {
-			if stored, _, _ := access.AssignmentOf(ctx, db, "acme", a.UserID); a.WorkspaceSlug != "acme" ||
-				a.AssignedBy != stored.AssignedBy || !a.CreatedAt.Equal(stored.CreatedAt) {
-				t.Errorf("listed %+v, stored %+v, want the same assignment", a, stored)
-			}
-			names = append(names, a.Username)
-		}
-		return names
-	}
-	if got, want := usernames("", 10), []string{"amy", "rev", "zed"}; !slices.Equal(got, want) {
-		t.Errorf("the assignments of acme = %v, want %v", got, want)
-	}
-	if first, rest := usernames("", 2), usernames("rev", 2); !slices.Equal(first, []string{"amy", "rev"}) || !slices.Equal(rest, []string{"zed"}) {
-		t.Errorf("the assignments two at a time = %v then %v, want amy and rev, then zed", first, rest)
 	}
 }

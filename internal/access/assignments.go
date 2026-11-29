@@ -173,13 +173,8 @@ func StoreAssignments(q Querier) Assignments {
 type storeAssignments struct{ q Querier }
 
 func (s storeAssignments) Assigned(ctx context.Context, userID, slug string) (bool, error) {
-	var n int
-	err := s.q.QueryRowContext(ctx, `
-SELECT count(*) FROM workspace_agent_assignments WHERE workspace_slug = ? AND user_id = ?`, slug, userID).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("read an assignment: %w", err)
-	}
-	return n > 0, nil
+	_, found, err := AssignmentOf(ctx, s.q, slug, userID)
+	return found, err
 }
 
 func (s storeAssignments) AssignedSlugs(ctx context.Context, userID string) ([]string, error) {
@@ -295,14 +290,15 @@ func (s *Service) assignedWorkspace(r *http.Request) (Record, error) {
 // assigned like any other: a block acts where its tokens authenticate.
 // Assignment and event are written in one transaction, which also makes the
 // checks and the insert one step, so a failure of either leaves neither and
-// is answered 500.
+// is answered 500. The workspace's record is read again in that transaction,
+// since the one of the access decision was read before it: a workspace
+// deleted since then is the 404 of a slug with no workspace, so that no
+// assignment outlives its workspace to be found by the next one with the
+// slug, and one archived since then is the 409 of an archived one.
 func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
-	rec, err := s.assignedWorkspace(r)
+	granted, err := s.assignedWorkspace(r)
 	if err != nil {
 		return err
-	}
-	if rec.Status == StatusArchived {
-		return server.WorkspaceArchived(msgArchived)
 	}
 	by, err := actorOf(r)
 	if err != nil {
@@ -312,6 +308,16 @@ func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
 	status := http.StatusOK
 	var a Assignment
 	err = s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+		rec, found, err := RecordBySlug(ctx, tx, granted.Slug)
+		if err != nil {
+			return err
+		}
+		if !found || rec.Kind != KindRepository {
+			return server.NotFound(msgNotFound)
+		}
+		if rec.Status == StatusArchived {
+			return server.WorkspaceArchived(msgArchived)
+		}
 		u, err := identity.UserByUsername(ctx, tx, server.Param(r, "username"))
 		if errors.Is(err, identity.ErrNotFound) || err == nil && u.Kind != identity.KindAgent {
 			return server.NotFound(msgNoAgent)
@@ -319,7 +325,6 @@ func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		var found bool
 		if a, found, err = AssignmentOf(ctx, tx, rec.Slug, u.ID); err != nil {
 			return err
 		}
@@ -481,12 +486,12 @@ func (s *Service) RemoveUserAssignments(ctx context.Context, tx *sql.Tx, id stri
 	if err != nil || len(slugs) == 0 {
 		return err
 	}
-	var username string
-	if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, id).Scan(&username); err != nil {
+	u, err := identity.UserByID(ctx, tx, id)
+	if err != nil {
 		return fmt.Errorf("read the username of the assigned user %q: %w", id, err)
 	}
 	for _, slug := range slugs {
-		if err := s.emitAssignment(ctx, tx, UnassignEventType, slug, assignmentActor{kind: actorSystem}, username, id); err != nil {
+		if err := s.emitAssignment(ctx, tx, UnassignEventType, slug, assignmentActor{kind: actorSystem}, u.Username, id); err != nil {
 			return err
 		}
 	}

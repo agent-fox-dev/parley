@@ -365,7 +365,26 @@ func TestUnassign_RemovesTheAssignmentAndNothingElse(t *testing.T) {
 	for _, slug := range []string{"acme", "beta", "old"} {
 		h.AssignAgent(t, slug, rev, h.alice)
 	}
-	token := h.IssuePAT(t, identity.PATSpec{UserID: rev, Permissions: []string{"workspaces:read"}})
+	token, tokenID := h.IssuePATID(t, identity.PATSpec{UserID: rev, Permissions: []string{"workspaces:read"}})
+	// What the store holds of the agent and of its token.
+	type holding struct {
+		user identity.User
+		pat  identity.PAT
+	}
+	held := func() holding {
+		t.Helper()
+		ctx := context.Background()
+		u, err := identity.UserByID(ctx, h.Store.Main(), rev)
+		if err != nil {
+			t.Fatalf("read the agent: %v", err)
+		}
+		pat, err := identity.PATByID(ctx, h.Store.Main(), tokenID)
+		if err != nil {
+			t.Fatalf("read the agent's token: %v", err)
+		}
+		return holding{u, pat}
+	}
+	before := held()
 
 	// The archived workspace too: its owner can still shut a reviewer out.
 	for _, slug := range []string{"acme", "old"} {
@@ -390,6 +409,9 @@ func TestUnassign_RemovesTheAssignmentAndNothingElse(t *testing.T) {
 	}
 	if rows := h.rows(t); len(rows) != 1 {
 		t.Errorf("the stored assignments = %v, want the one to beta", rows)
+	}
+	if after := held(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the agent and its token after the removals = %+v, want them as stored before, %+v", after, before)
 	}
 }
 
@@ -509,5 +531,76 @@ func TestAgentDelete_KeepsTheAgentAndItsAssignmentsWhenTheEventCannotBeWritten(t
 	}
 	if n := len(h.events.all()); n != tried {
 		t.Errorf("the delete of a user who is assigned to nothing tried %d events, want none", n-tried)
+	}
+}
+
+func TestAssign_StoresNothingOnAWorkspaceDeletedOrArchivedAfterTheAccessCheck(t *testing.T) {
+	t.Parallel()
+	h := newGuardHub(t)
+	h.assignmentRoutes()
+	ctx := context.Background()
+	alice, org := h.user("alice")
+	h.agent(alice, "rev")
+	key := h.key(alice)
+	// The last access check runs after the one that reads the workspace and
+	// before the handler: what it does to the store is what another request
+	// committed between the two.
+	var meanwhile string
+	h.srv.AddAccessCheck(func(*http.Request) error {
+		if meanwhile == "" {
+			return nil
+		}
+		_, err := h.st.Main().ExecContext(ctx, meanwhile)
+		return err
+	})
+	missing := h.do(http.MethodPut, agentOn("nope", "rev"), key)
+
+	for _, tt := range []struct {
+		name, slug, meanwhile string
+		status                int
+		errorType             string
+	}{
+		{"deleted", "gone", `DELETE FROM workspaces WHERE slug = 'gone'`, http.StatusNotFound, "not_found"},
+		{"archived", "shut", `UPDATE workspaces SET status = 'archived' WHERE slug = 'shut'`, http.StatusConflict, "workspace_archived"},
+	} {
+		seed(t, h.st, repo(tt.slug, alice, org, access.StatusReady))
+		meanwhile = tt.meanwhile
+		a := h.do(http.MethodPut, agentOn(tt.slug, "rev"), key)
+		meanwhile = ""
+		if !refused(t, a, tt.status, tt.errorType) {
+			t.Errorf("assigning on a workspace %s meanwhile = %d %s, want %d %s", tt.name, a.status, a.body, tt.status, tt.errorType)
+		}
+		// A workspace that went is answered as one that never was.
+		if tt.status == http.StatusNotFound && !bytes.Equal(a.body, missing.body) {
+			t.Errorf("assigning on a workspace %s meanwhile = %s, want the answer of a slug with no workspace, %s", tt.name, a.body, missing.body)
+		}
+		if n, err := access.CountAssignments(ctx, h.st.Main(), tt.slug); err != nil || n != 0 {
+			t.Errorf("the workspace %s meanwhile has %d assignments (%v), want none", tt.name, n, err)
+		}
+	}
+	if events := h.events.all(); len(events) != 0 {
+		t.Errorf("the refused assignments wrote the events %+v, want none", events)
+	}
+}
+
+func TestInsertAssignment_RefusesAUserAssignedToTheWorkspaceAlready(t *testing.T) {
+	t.Parallel()
+	h := newGuardHub(t)
+	ctx := context.Background()
+	alice, _ := h.user("alice")
+	rev := h.agent(alice, "rev")
+	first := access.Assignment{WorkspaceSlug: "acme", UserID: rev, AssignedBy: alice, CreatedAt: time.Unix(1, 0).UTC()}
+	again := access.Assignment{WorkspaceSlug: "acme", UserID: rev, CreatedAt: time.Unix(2, 0).UTC()}
+	insert := func(a access.Assignment) error {
+		return h.st.Tx(ctx, func(tx *sql.Tx) error { return access.InsertAssignment(ctx, tx, a) })
+	}
+	if err := insert(first); err != nil {
+		t.Fatalf("store an assignment: %v", err)
+	}
+	if err := insert(again); !errors.Is(err, access.ErrDuplicateAssignment) {
+		t.Errorf("a second assignment of the agent to the workspace = %v, want the duplicate refused", err)
+	}
+	if got, found, err := access.AssignmentOf(ctx, h.st.Main(), "acme", rev); err != nil || !found || got != first {
+		t.Errorf("the assignment after the refusal = %+v, %t, %v, want the first, %+v", got, found, err, first)
 	}
 }
