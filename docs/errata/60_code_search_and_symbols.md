@@ -47,6 +47,20 @@ whole files for it and reports that as truncated; the hub has no other way
 to ask. Such an answer holds fewer files than `limit` and says
 `truncated: true`.
 
+## The hub keeps the time of a search
+
+The package answers `503` `scm_timeout` when "the index does not finish
+the search within its own time limit", and takes agentkit-go's
+`code_search` to report that as `search_failed`. It does not: zoekt stops
+reading files when its wall time is over and answers the files it found
+until then, without an error, and the tool passes that on as a result.
+A search that ran out of time would be answered `200` with some of the
+files that match, or none, and nothing in the answer says so. The hub
+therefore bounds a search itself, at the same 10 seconds, counted from
+before the index is asked: an answer the index gives once that time is
+over, whatever it holds, is `503` `scm_timeout`. A search that the read
+timeout or the caller ends first is answered as that.
+
 ## A workspace without a head is 404 ref_not_found
 
 The package answers such a workspace "as `GET …/scm/tree` without a ref

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agent-fox-dev/parley/internal/codeindex"
 )
@@ -246,6 +247,56 @@ func TestSearch_AnswersATimeoutWhenTheIndexDoesNotFinish(t *testing.T) {
 	if r := a.refusal(); a.code != http.StatusServiceUnavailable || r.Error.ErrorType != "scm_timeout" || !strings.Contains(r.Error.Message, "narrow the query") ||
 		a.header.Get("ETag") != "" {
 		t.Errorf("%d %s (ETag %q), want 503 scm_timeout saying to narrow the query, without an ETag", a.code, a.body, a.header.Get("ETag"))
+	}
+}
+
+func TestSearch_AnswersATimeoutWhenTheSearchOutlastsTheIndexsTime(t *testing.T) {
+	t.Parallel()
+	// Four files of nearly the megabyte the index takes, and a query no
+	// trigram narrows: the index reads every byte of every file with a
+	// costly expression, for some hundred milliseconds. Only the last line
+	// of each file matches, so an index that stops reading at its time and
+	// answers what it has found says that nothing matches.
+	body := strings.Repeat(strings.Repeat("ab", 400)+"\n", 1200) + "abc\n"
+	files := map[string]string{}
+	for i := range 4 {
+		files[fmt.Sprintf("f%d.txt", i)] = body
+	}
+	const slow = "(a|b)*(ab|ba)*(a|b)*(ab|ba)*(a|b)*(ab|ba)*(a|b)*c"
+	w := newWorld(t, enabled, func(d *codeindex.Deps) { d.Open = codeindex.SearchIndexWithin(50 * time.Millisecond) })
+	w.addWorkspace(t, "demo", files)
+	w.indexed(t, "demo")
+
+	a := w.ask(t, "demo", "code-search", "q="+url.QueryEscape(slow), w.key)
+	if r := a.refusal(); a.code != http.StatusServiceUnavailable || r.Error.ErrorType != "scm_timeout" || !strings.Contains(r.Error.Message, "narrow the query") ||
+		a.header.Get("ETag") != "" {
+		t.Errorf("%d %.200s (ETag %q), want 503 scm_timeout saying to narrow the query, without an ETag", a.code, a.body, a.header.Get("ETag"))
+	}
+}
+
+func TestQuery_AnswersATimeoutWhenTheIndexOutlastsTheReadTimeout(t *testing.T) {
+	t.Parallel()
+	s := newSeam()
+	w := newWorld(t, "[code_index]\n[scm]\nread_timeout = \"1s\"\n", s.adjust)
+	w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n\nfunc A() {}\n"})
+	w.indexed(t, "demo")
+	// The index is at the head, so neither request waits for a build: the
+	// time is spent in the index.
+	s.mu.Lock()
+	s.outlast = true
+	s.mu.Unlock()
+
+	for route, query := range map[string]string{"code-search": "q=package", "symbols": "name=a"} {
+		start := time.Now()
+		a := w.ask(t, "demo", route, query, w.key)
+		if r := a.refusal(); a.code != http.StatusServiceUnavailable || r.Error.ErrorType != "scm_timeout" || !strings.Contains(r.Error.Message, "read timeout of 1s") ||
+			a.header.Get("ETag") != "" || a.header.Get("Retry-After") != "" {
+			t.Errorf("%s: %d %s (ETag %q, Retry-After %q), want 503 scm_timeout naming the read timeout of 1s, without an ETag or a Retry-After",
+				route, a.code, a.body, a.header.Get("ETag"), a.header.Get("Retry-After"))
+		}
+		if took := time.Since(start); took < 900*time.Millisecond || took > 5*time.Second {
+			t.Errorf("%s answered after %s, want after the read timeout of 1s", route, took.Round(time.Millisecond))
+		}
 	}
 }
 
