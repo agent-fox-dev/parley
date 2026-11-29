@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,47 +107,88 @@ func newWorld(t *testing.T, adjust ...func(*policy.Deps)) *world {
 // returns its git directory.
 func (w *world) addWorkspace(t *testing.T, slug, owner string) string {
 	t.Helper()
-	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
-	rec := workspace.Workspace{
-		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
-		OwnerID: w.dana, OrgID: w.org, Status: workspace.StatusReady, DisplayName: slug,
-		Settings:  map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")},
-		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
-	}
 	if owner == "" {
-		gitrepotest.InitBare(t, dir, "main")
-		rec.HeadSHA = new(commit(t, dir, "main", "", map[string]string{"a.txt": "a\n"}))
-	} else {
-		if err := (gitrepo.Git{}).CreateFork(ctx, w.api, dir); err != nil {
-			t.Fatal(err)
-		}
-		gitrepotest.Git(t, dir, "update-ref", "refs/heads/main", w.base)
+		return w.addRepository(t, slug, w.dana, w.org)
 	}
-	err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
-		if owner == "" {
-			rec.GitURL = new("https://origin.test/" + slug + ".git")
-			return workspace.Insert(ctx, tx, rec)
-		}
-		rec.Kind, rec.OwnerID, rec.ParentSlug, rec.Settings = access.KindFork, owner, new("api"), nil
-		rec.ForkPoint = &workspace.ForkPoint{Ref: "main", SHA: w.base}
-		rec.ExpiresAt, rec.AutoChange = new(now.Add(7*24*time.Hour)), new(false)
-		return fork.Insert(ctx, tx, fork.Fork{Workspace: rec})
-	})
-	if err != nil {
+	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
+	if err := (gitrepo.Git{}).CreateFork(ctx, w.api, dir); err != nil {
+		t.Fatal(err)
+	}
+	gitrepotest.Git(t, dir, "update-ref", "refs/heads/main", w.base)
+	rec := workspace.Workspace{
+		Slug: slug, Kind: access.KindFork, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
+		OwnerID: owner, OrgID: w.org, Status: workspace.StatusReady, DisplayName: slug, ParentSlug: new("api"),
+		ForkPoint: &workspace.ForkPoint{Ref: "main", SHA: w.base}, ExpiresAt: new(now.Add(7 * 24 * time.Hour)),
+		AutoChange: new(false), CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
+	}
+	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return fork.Insert(ctx, tx, fork.Fork{Workspace: rec}) }); err != nil {
 		t.Fatalf("store the workspace %s: %v", slug, err)
 	}
 	return dir
 }
 
-// agent creates the agent username, managed by manager, assigns it to api,
-// and returns its id and a token of it holding changes:read and
-// changes:approve.
+// addRepository stores the ready repository workspace slug of the user
+// owner in the org, whose main holds one commit with a.txt (base: every
+// repository added starts at the same commit) and whose changes are never
+// restacked automatically, and returns its git directory.
+func (w *world) addRepository(t *testing.T, slug, owner, org string) string {
+	t.Helper()
+	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
+	gitrepotest.InitBare(t, dir, "main")
+	rec := workspace.Workspace{
+		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
+		GitURL: new("https://origin.test/" + slug + ".git"), OwnerID: owner, OrgID: org, Status: workspace.StatusReady,
+		DisplayName: slug, HeadSHA: new(commit(t, dir, "main", "", map[string]string{"a.txt": "a\n"})),
+		Settings:  map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")},
+		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
+	}
+	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) }); err != nil {
+		t.Fatalf("store the workspace %s: %v", slug, err)
+	}
+	return dir
+}
+
+// agent creates the agent username, managed by manager, assigns it to api
+// in the store, which tells no observer of assignments, and returns its id
+// and a token of it holding changes:read and changes:approve.
 func (w *world) agent(t *testing.T, manager, username string) (id, token string) {
 	t.Helper()
-	id = w.CreateAgent(t, manager, username)
+	id, token = w.unassignedAgent(t, manager, username)
 	w.AssignAgent(t, "api", id, w.dana)
+	return id, token
+}
+
+// unassignedAgent is agent for an agent assigned to no workspace.
+func (w *world) unassignedAgent(t *testing.T, manager, username string) (id, token string) {
+	t.Helper()
+	id = w.CreateAgent(t, manager, username)
 	return id, w.IssuePAT(t, identity.PATSpec{UserID: id, Permissions: []string{"changes:read", "changes:approve"}})
 }
+
+// agentsPath is the route of the assignment of the agent username to the
+// workspace slug.
+func agentsPath(slug, username string) string {
+	return "/api/v1/workspaces/" + slug + "/agents/" + username
+}
+
+// assign assigns the agent username to the workspace slug through the
+// route, as dana, and returns the answer's status and body: 201 for an
+// assignment it stored, 200 for one that was there.
+func (w *world) assign(t *testing.T, slug, username string) (int, []byte) {
+	t.Helper()
+	return w.Call(t, http.MethodPut, agentsPath(slug, username), w.danaKey, nil)
+}
+
+// assigned is assign that fails the test unless the assignment was stored.
+func (w *world) assigned(t *testing.T, slug, username string) {
+	t.Helper()
+	if status, body := w.assign(t, slug, username); status != http.StatusCreated {
+		t.Fatalf("PUT %s = %d %s, want 201", agentsPath(slug, username), status, body)
+	}
+}
+
+// deployNeedsSec is a policy whose rule deploy needs the agent sec.
+const deployNeedsSec = `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"]}}]}`
 
 // remove sends DELETE path to the hub with credential and fails the test
 // unless it answers 204.
@@ -224,6 +266,64 @@ func (w *world) open(t *testing.T, slug, branch string, adjust ...func(*change.O
 		t.Fatalf("open %s of %s: %v", branch, slug, err)
 	}
 	return ch
+}
+
+// openIn opens, through the change component, by dana, a change of the
+// workspace target from a new branch of the workspace source (the target
+// itself or a task fork of it), made on base, that sets each file of
+// files, with adjust run on the input, and returns its number.
+func (w *world) openIn(t *testing.T, target, source, branch string, files map[string]string, adjust ...func(*change.OpenInput)) int64 {
+	t.Helper()
+	commit(t, w.workspaces.RepoPath(source), branch, w.base, files)
+	from := func(in *change.OpenInput) { in.SourceWorkspace = source }
+	return w.open(t, target, branch, append([]func(*change.OpenInput){from}, adjust...)...).Number
+}
+
+// changePath is the route of the change number of the workspace slug.
+func changePath(slug string, number int64) string {
+	return "/api/v1/workspaces/" + slug + "/changes/" + strconv.FormatInt(number, 10)
+}
+
+// answered is the change number of the workspace slug as GET answers it
+// to dana.
+func (w *world) answered(t *testing.T, slug string, number int64) map[string]any {
+	t.Helper()
+	r := w.get(t, changePath(slug, number), w.danaKey)
+	if r.status != http.StatusOK {
+		t.Fatalf("GET %s = %d %s, want the change", change.Ref(slug, number), r.status, r.body)
+	}
+	return r.json
+}
+
+// landingIn is the landing GET answers for the change number of the
+// workspace slug.
+func (w *world) landingIn(t *testing.T, slug string, number int64) map[string]any {
+	t.Helper()
+	l, ok := w.answered(t, slug, number)["landing"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s is answered without a landing", change.Ref(slug, number))
+	}
+	return l
+}
+
+// wantLanding reports an error unless the landing of the change number of
+// the workspace slug has status and shows, in the requirement of rule, the
+// agents of pairs (see agentEntries).
+func (w *world) wantLanding(t *testing.T, when, slug string, number int64, status, rule string, pairs ...string) {
+	t.Helper()
+	l := w.landingIn(t, slug, number)
+	if got := agentsOf(l, rule); l["status"] != status || !reflect.DeepEqual(got, agentEntries(pairs...)) {
+		t.Errorf("%s, %s: landing %v, want %s with the agents %v of %s", when, change.Ref(slug, number), l, status, pairs, rule)
+	}
+}
+
+// land sends the land request of the change number of the workspace slug
+// with credential and body (nil for none) and returns the status and the
+// decoded answer.
+func (w *world) land(t *testing.T, slug string, number int64, credential string, body any) (int, map[string]any) {
+	t.Helper()
+	r := w.send(t, http.MethodPost, changePath(slug, number)+"/land", credential, body, nil)
+	return r.status, r.json
 }
 
 // inTx runs fn in a store transaction and fails the test on its error.
