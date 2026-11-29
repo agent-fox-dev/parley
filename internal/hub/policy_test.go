@@ -568,3 +568,85 @@ func TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain
 		})
 	}
 }
+
+func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	_, sec := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", `{"rules": [
+		{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"]}},
+		{"name": "vault", "paths": ["vault/**"], "require": {"agents": ["sec"], "block": true}}]}`)
+	override := map[string]any{"override": map[string]any{"reason": "hotfix"}}
+	// refused reports an error unless the answer of a land is the attempt
+	// the policy blocked, with no override recorded, and the change is
+	// still open.
+	refused := func(t *testing.T, when string, n int64, status int, a map[string]any) {
+		t.Helper()
+		errObj, _ := a["error"].(map[string]any)
+		details, _ := errObj["details"].(map[string]any)
+		recorded, present := details["override"]
+		if status != http.StatusConflict || errObj["error_type"] != "policy_blocked" || details["status"] != "blocked" || !present || recorded != nil {
+			t.Errorf("land %s = %d %v, want 409 policy_blocked with a blocked attempt and no override", when, status, a)
+		}
+		if got := w.read(t, "demo", n)["state"]; got != change.StateOpen {
+			t.Errorf("after the land %s, %s is %v, want open", when, change.Ref("demo", n), got)
+		}
+	}
+	for _, tc := range []struct {
+		name, path string
+		// verdict is the verdict of sec on the change, "" for none; status
+		// the landing's and entry that of sec in the requirement of rule.
+		verdict, rule, status, entry string
+		// lands says whether the override lands the change.
+		lands bool
+	}{
+		{"an agent that gave no verdict", "deploy/quiet", "", "deploy", change.LandingPending, "pending", true},
+		{"an agent that rejected", "deploy/refused", "reject", "deploy", change.LandingPending, "rejected", true},
+		{"a block that names an agent", "vault/key", "", "vault", change.LandingBlocked, "pending", false},
+		{"a block whose agent approved", "vault/seal", "approve", "vault", change.LandingBlocked, "approved", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			branch := strings.ReplaceAll(tc.path, "/", "-")
+			n := w.open(t, "demo", "demo", branch, map[string]string{tc.path: branch + "\n"})
+			w.checked(t, "demo", n)
+			if tc.verdict != "" {
+				w.verdict(t, "demo", n, sec, tc.verdict)
+			}
+			w.wantLanding(t, "before the land", "demo", n, tc.status, tc.rule, "sec", tc.entry)
+
+			status, a := w.land(t, "demo", n, w.ownerKey, nil)
+			refused(t, "without an override", n, status, a)
+
+			status, a = w.land(t, "demo", n, w.ownerKey, override)
+			if !tc.lands {
+				refused(t, "with an override", n, status, a)
+				return
+			}
+			if status != http.StatusOK || a["status"] != "landed" || !reflect.DeepEqual(a["override"], override["override"]) {
+				t.Fatalf("land with an override = %d %v, want 200 landed with the override %v", status, a, override["override"])
+			}
+			if got := w.read(t, "demo", n)["state"]; got != change.StateLanded {
+				t.Errorf("%s is %v, want landed", change.Ref("demo", n), got)
+			}
+			// The attempt the change is listed with carries the override.
+			_, raw := w.Call(t, http.MethodGet, changePath("demo", n)+"/lands", w.ownerKey, nil)
+			var lands struct {
+				Items []map[string]any `json:"items"`
+			}
+			if err := json.Unmarshal(raw, &lands); err != nil || len(lands.Items) == 0 {
+				t.Fatalf("GET the lands of %s = %s, want its attempts", change.Ref("demo", n), raw)
+			}
+			var recorded []any
+			for _, it := range lands.Items {
+				if it["status"] == "landed" {
+					recorded = append(recorded, it["override"])
+				}
+			}
+			if !reflect.DeepEqual(recorded, []any{override["override"]}) {
+				t.Errorf("the landed attempts of %s record the overrides %v, want %v alone: %s", change.Ref("demo", n), recorded, override["override"], raw)
+			}
+		})
+	}
+}

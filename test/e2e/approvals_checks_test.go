@@ -3,10 +3,14 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -197,5 +201,255 @@ func TestApprovalsChecks_EvidenceSurvivesAPureRebaseAndNotAContentChange(t *test
 		if got := h.items(t, checks+"?version="+v); len(got) != 1 || got[0]["status"] != "passed" {
 			t.Errorf("the checks of version %s are %v, want test passed still readable", v, got)
 		}
+	}
+}
+
+// mustAs is runAs of a command that must exit 0.
+func (h *lifecycleHub) mustAs(t *testing.T, credential string, args ...string) ran {
+	t.Helper()
+	r := h.runAs(t, credential, args...)
+	if r.code != 0 {
+		t.Fatalf("parley %v exited %d; stderr = %q", args, r.code, r.stderr)
+	}
+	return r
+}
+
+// addReviewer has the developer, from the shell, create the agent
+// sec-review, mint a token for it that reads changes and gives verdicts,
+// and assign it to demo, the order a policy that names it needs. It returns
+// the token's value.
+func (h *lifecycleHub) addReviewer(t *testing.T) string {
+	t.Helper()
+	h.mustAs(t, h.key, "agent", "create", "sec-review")
+	token, _ := h.mustAs(t, h.key, "agent", "token", "create", "sec-review", "--name", "ci",
+		"--permissions", "changes:read,changes:approve,git:read,workspaces:read").json(t)["token"].(string)
+	if token == "" {
+		t.Fatal("agent token create printed no token value")
+	}
+	h.mustAs(t, h.key, "workspace", "agent", "add", "demo", "sec-review")
+	return token
+}
+
+// setPolicy has the developer set doc as the policy of demo from a file,
+// and returns the revision the command printed.
+func (h *lifecycleHub) setPolicy(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return h.mustAs(t, h.key, "policy", "set", "demo", "--file", file).json(t)
+}
+
+// reviewed is what the requirement of rule shows in the landing of the
+// change number of demo: the landing's status, the approvals counted and
+// the status of the agent sec-review, "" when the requirement does not show
+// exactly that one agent.
+func (h *lifecycleHub) reviewed(t *testing.T, number, rule string) (status string, counted any, reviewer string) {
+	t.Helper()
+	landing, _ := h.read(t, h.key, number)["landing"].(map[string]any)
+	reqs, _ := landing["requirements"].([]any)
+	status, _ = landing["status"].(string)
+	for _, r := range reqs {
+		req, _ := r.(map[string]any)
+		if req["rule"] != rule {
+			continue
+		}
+		approvals, _ := req["approvals"].(map[string]any)
+		if agents, _ := req["agents"].([]any); len(agents) == 1 {
+			if entry, _ := agents[0].(map[string]any); entry["username"] == "sec-review" {
+				reviewer, _ = entry["status"].(string)
+			}
+		}
+		return status, approvals["counted"], reviewer
+	}
+	t.Fatalf("the landing of demo#%s is %v, want a requirement of %s", number, landing, rule)
+	return "", nil, ""
+}
+
+// deployNeedsReview is a policy whose rule deploy needs the agent
+// sec-review.
+var deployNeedsReview = map[string]any{"rules": []map[string]any{
+	{"name": "deploy", "paths": []string{"deploy/**"}, "require": map[string]any{"agents": []string{"sec-review"}}},
+}}
+
+// openDeployChange has the developer set deployNeedsReview on demo, once the
+// reviewer is assigned, and a contributor's agent open a change of demo from
+// its fork that touches deploy/. It returns the reviewer's token, the
+// revision policy set printed and the change's number, once the change's
+// mergeability is computed.
+func (h *lifecycleHub) openDeployChange(t *testing.T) (reviewer string, revision map[string]any, number string) {
+	t.Helper()
+	reviewer = h.addReviewer(t)
+	revision = h.setPolicy(t, deployNeedsReview)
+	agent := cloneAs(t, h.forkHub, h.agent, "demo--t1")
+	agent("checkout", "--quiet", "-b", "feat")
+	if err := os.MkdirAll(filepath.Join(strings.TrimSpace(agent("rev-parse", "--show-toplevel")), "deploy"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, agent, "deploy/x", "x\n", "Add deploy/x")
+	agent("push", "--quiet", "origin", "feat")
+	number = h.open(t, h.agent, "demo--t1", "feat", map[string]any{"intent": "why"})
+	h.until(t, number, "computed", computed)
+	return reviewer, revision, number
+}
+
+// A developer names a review agent in the policy of a part of the
+// repository; a change touching it waits for that agent, and the agent's
+// approval from the shell, with its own token, makes it ready and has it
+// announced once.
+func TestApprovalsChecks_ARequiredAgentsApprovalMakesAChangeReady(t *testing.T) {
+	parallel(t)
+	h := startLifecycleHub(t)
+	reviewer, _, n := h.openDeployChange(t)
+
+	rules, _ := h.mustAs(t, h.key, "policy", "get", "demo").json(t)["rules"].([]any)
+	if len(rules) != 1 {
+		t.Fatalf("policy get printed the rules %v, want deploy alone", rules)
+	}
+	deploy, _ := rules[0].(map[string]any)
+	require, _ := deploy["require"].(map[string]any)
+	if deploy["name"] != "deploy" || !reflect.DeepEqual(require["agents"], []any{"sec-review"}) || require["fresh_agents"] != false {
+		t.Errorf("policy get printed the rule %v, want deploy with agents [sec-review] and fresh_agents false", deploy)
+	}
+	if status, _, agent := h.reviewed(t, n, "deploy"); status != "pending" || agent != "pending" {
+		t.Fatalf("demo#%s opened with landing %s and the agent %q, want both pending", n, status, agent)
+	}
+	if ready := h.changeEvents(t, n, 0, change.EventReady); len(ready) != 0 {
+		t.Errorf("demo#%s was announced landable before the agent approved: %v", n, ready)
+	}
+	if diff := h.runAs(t, reviewer, "change", "diff", "demo", n); diff.code != 0 || !strings.Contains(diff.stdout, "deploy/x") {
+		t.Errorf("change diff with the agent's token exited %d with %s %s, want 0 and the diff of deploy/x", diff.code, diff.stdout, diff.stderr)
+	}
+
+	approve := h.runAs(t, reviewer, "change", "approve", "demo", n)
+	if approve.code != 0 || !reflect.DeepEqual(approve.json(t)["counts_for"], []any{"deploy"}) {
+		t.Fatalf("change approve with the agent's token exited %d with %s %s, want 0 and counts_for [deploy]", approve.code, approve.stdout, approve.stderr)
+	}
+	if status, counted, agent := h.reviewed(t, n, "deploy"); status != "ready" || agent != "approved" || counted != float64(0) {
+		t.Errorf("after the agent approved the landing is %s with the agent %q and %v approvals counted, want ready, approved and 0", status, agent, counted)
+	}
+	h.until(t, n, "announced landable", func(map[string]any) bool { return len(h.changeEvents(t, n, 0, change.EventReady)) > 0 })
+	if ready := h.changeEvents(t, n, 0, change.EventReady); len(ready) != 1 {
+		t.Errorf("the ready events of demo#%s = %v, want one", n, ready)
+	}
+}
+
+// The owner's approval counts as a person's and never as the agent's, so
+// the change still waits for the agent. The agent's verdict follows a
+// rebase that keeps the content, unless the policy asks for a verdict on
+// the version itself, which the agent then gives.
+func TestApprovalsChecks_APersonCannotStandInForARequiredAgentAndARebaseFollowsFreshAgents(t *testing.T) {
+	parallel(t)
+	h := startLifecycleHub(t)
+	reviewer := h.addReviewer(t)
+	policy := func(fresh bool) map[string]any {
+		return map[string]any{"default": map[string]any{
+			"approvals": 1, "approvers": []string{"owner"}, "agents": []string{"sec-review"}, "fresh_agents": fresh}}
+	}
+	h.setPolicy(t, policy(false))
+	agentpat := h.IssuePAT(t, identity.PATSpec{UserID: h.user, CreatedAt: time.Now(),
+		Permissions: []string{"changes:read", "changes:write", "git:write"}})
+	commits := "/api/v1/workspaces/demo/scm/commits"
+	work := scmWrite(t, h.workspaceHub, http.MethodPost, commits, agentpat, map[string]any{
+		"branch": "work", "base_ref": "main", "message": "Add work",
+		"operations": []map[string]any{{"op": "put", "path": "work.txt", "content": "work\n"}},
+	})
+	if work.status != http.StatusCreated {
+		t.Fatalf("the commit creating work = %d %s, want 201", work.status, work.body)
+	}
+	n := h.open(t, agentpat, "demo", "work", map[string]any{"intent": "why"})
+	approve := func(who, credential string) {
+		t.Helper()
+		if r := h.runAs(t, credential, "change", "approve", "demo", n); r.code != 0 {
+			t.Fatalf("change approve by %s exited %d: %s", who, r.code, r.stderr)
+		}
+	}
+	want := func(when, status string, counted float64, agent string) {
+		t.Helper()
+		if gotStatus, gotCounted, gotAgent := h.reviewed(t, n, "default"); gotStatus != status || gotCounted != counted || gotAgent != agent {
+			t.Errorf("%s the landing is %s with %v approvals counted and the agent %q, want %s, %v and %s",
+				when, gotStatus, gotCounted, gotAgent, status, counted, agent)
+		}
+	}
+
+	approve("the owner", h.key)
+	want("after the owner's approval alone", "pending", 1, "pending")
+	approve("the agent", reviewer)
+	want("after the agent's approval", "ready", 1, "approved")
+
+	main := scmWrite(t, h.workspaceHub, http.MethodPost, commits, h.key, map[string]any{
+		"branch": "main", "expected_head_sha": refHead(t, h.workspaceHub, "demo", "main", h.key), "message": "Elsewhere",
+		"operations": []map[string]any{{"op": "put", "path": "other.txt", "content": "other\n"}},
+	})
+	if main.status != http.StatusCreated {
+		t.Fatalf("the owner's commit on main = %d %s, want 201", main.status, main.body)
+	}
+	if rb := scmWrite(t, h.workspaceHub, http.MethodPost, "/api/v1/workspaces/demo/scm/rebase", agentpat,
+		map[string]any{"branch": "work", "onto": "main"}); rb.status != http.StatusOK || rb.json["status"] != "rebased" {
+		t.Fatalf("the rebase of work = %d %s, want 200 rebased", rb.status, rb.body)
+	}
+	h.until(t, n, "reached version 2", func(c map[string]any) bool { return c["version"] == float64(2) })
+	if pe := h.version(t, n, "2")["patch_equivalent_to"]; pe != float64(1) {
+		t.Fatalf("version 2 is patch-equivalent to %v, want 1", pe)
+	}
+	want("after the pure rebase, at version 2,", "ready", 1, "approved")
+
+	if rev := h.setPolicy(t, policy(true)); rev["revision"] != float64(2) {
+		t.Fatalf("policy set printed %v, want revision 2", rev)
+	}
+	want("once the policy wants a fresh verdict of the agent", "pending", 1, "pending")
+	approve("the agent, of version 2", reviewer)
+	want("after the agent approved version 2", "ready", 1, "approved")
+}
+
+// A change is ready on the review agent's approval when the owner shuts the
+// agent out of the workspace: the change waits again for the agent the
+// policy still names, a land is refused, and the owner lands it with an
+// override and a reason, which the land attempt records.
+func TestApprovalsChecks_AnOverrideLandsPastARemovedReviewer(t *testing.T) {
+	parallel(t)
+	h := startLifecycleHub(t)
+	reviewer, revision, n := h.openDeployChange(t)
+	h.mustAs(t, reviewer, "change", "approve", "demo", n)
+	if status, _, agent := h.reviewed(t, n, "deploy"); status != "ready" || agent != "approved" {
+		t.Fatalf("after the agent approved the landing is %s with the agent %q, want ready and approved", status, agent)
+	}
+
+	h.mustAs(t, h.key, "workspace", "agent", "remove", "demo", "sec-review")
+
+	if status, _, agent := h.reviewed(t, n, "deploy"); status != "pending" || agent != "pending" {
+		t.Errorf("after the removal the landing is %s with the agent %q, want both pending", status, agent)
+	}
+	if got := h.mustAs(t, h.key, "policy", "get", "demo").json(t); !reflect.DeepEqual(got, revision) || got["revision"] != float64(1) {
+		t.Errorf("after the removal policy get printed %v, want revision 1 as policy set printed it, naming sec-review: %v", got, revision)
+	}
+
+	refused := h.runAs(t, h.key, "change", "land", "demo", n, "--wait")
+	if refused.code == 0 || refused.errorType(t) != "policy_blocked" {
+		t.Errorf("change land without an override exited %d with %s %s, want a failure of type policy_blocked", refused.code, refused.stdout, refused.stderr)
+	}
+	if c := h.read(t, h.key, n); c["state"] != "open" {
+		t.Fatalf("after the refused land demo#%s is %v, want open", n, c["state"])
+	}
+
+	landed := h.runAs(t, h.key, "change", "land", "demo", n, "--override", "hotfix", "--wait")
+	if landed.code != 0 {
+		t.Fatalf("change land --override exited %d: %s", landed.code, landed.stderr)
+	}
+	a := landed.json(t)
+	if a["status"] != "landed" || str(a, "override", "reason") != "hotfix" {
+		t.Errorf("change land --override printed %s, want a landed attempt with the override reason hotfix", landed.stdout)
+	}
+	shown := h.mustAs(t, h.key, "land", "show", "demo", str(a, "id")).json(t)
+	if shown["status"] != "landed" || str(shown, "override", "reason") != "hotfix" {
+		t.Errorf("land show printed %v, want the landed attempt with the override reason hotfix", shown)
+	}
+	if c := h.read(t, h.key, n); c["state"] != "landed" || str(c, "landed", "land_id") != str(a, "id") {
+		t.Errorf("demo#%s is %v with landed %v, want landed by the attempt %v", n, c["state"], c["landed"], a["id"])
 	}
 }

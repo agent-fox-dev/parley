@@ -3,7 +3,7 @@
   "spec_id": "64",
   "spec_name": "required_agents_in_policy",
   "schema_version": 3,
-  "updated_at": "2026-11-29T02:15:00Z",
+  "updated_at": "2026-11-29T02:22:44Z",
   "tasks": [
     {
       "id": 1,
@@ -964,7 +964,22 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.5",
+          "no_red": "the override rule passes every pending landing since it was written, and a landing held back only by required agents is pending since the status of required agents was added to the requirement; no production code changes for this criterion",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne",
+              "passed": {
+                "at": "2026-11-29T02:22:42Z",
+                "tree": "1755f1a1b55939ec5df20f2a4e66d220eea41af1"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
