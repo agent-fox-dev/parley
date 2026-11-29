@@ -19,5 +19,5 @@ func (s *Service) WithMarker(ctx context.Context, slug string, m Marker, fn func
 func (t *Teardown) Clear() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.revoker, t.removers, t.closer, t.sandboxes, t.observers, t.forks = nil, nil, nil, nil, nil, nil
+	t.co = teardownSet{}
 }
