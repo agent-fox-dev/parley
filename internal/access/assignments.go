@@ -338,11 +338,12 @@ func (s *Service) assignedWorkspace(r *http.Request) (Record, error) {
 // Assignment and event are written in one transaction, which also makes the
 // checks and the insert one step, and the assignment observers are told in
 // it once both are written, so a failure of any of them leaves nothing and
-// is answered 500. An assignment that was there already tells no observer. The workspace's record is read again in that transaction,
-// since the one of the access decision was read before it: a workspace
-// deleted since then is the 404 of a slug with no workspace, so that no
-// assignment outlives its workspace to be found by the next one with the
-// slug, and one archived since then is the 409 of an archived one.
+// is answered 500. An assignment that was there already tells no observer.
+// The workspace's record is read again in that transaction, since the one
+// of the access decision was read before it: a workspace deleted since then
+// is the 404 of a slug with no workspace, so that no assignment outlives
+// its workspace to be found by the next one with the slug, and one archived
+// since then is the 409 of an archived one.
 func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
 	granted, err := s.assignedWorkspace(r)
 	if err != nil {
@@ -439,8 +440,10 @@ func (s *Service) listAssignments(w http.ResponseWriter, r *http.Request) error 
 // workspace: it removes the assignment of the agent with exactly that
 // username and answers 204. An agent that is not assigned, a person and a
 // username nobody has are one 404: each is no such assignment. It works on
-// an archived workspace, since it takes access away and writes nothing of
-// the workspace, and an owner must be able to shut a reviewer out of one.
+// an archived workspace, since it takes access away, and an owner must be
+// able to shut a reviewer out of one; what the assignment observers write
+// there is theirs, as the landings of the workspace's draft and open
+// changes, which are evaluated again without the agent.
 // Removal and event are written in one transaction, and the assignment
 // observers are told in it once both are written, so a failure of any of
 // them leaves the assignment and is answered 500.

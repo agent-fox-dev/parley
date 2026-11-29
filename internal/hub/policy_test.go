@@ -81,22 +81,29 @@ func commitFiles(t *testing.T, dir, branch, from string, files map[string]string
 	return gitrepotest.Refs(t, dir, "refs/heads/")[branch]
 }
 
+// readyRepository is the record of the ready repository workspace slug of
+// the owner and the org, whose main is at head, created now.
+func readyRepository(slug, owner, org, head string) workspace.Workspace {
+	now := time.Now().UTC()
+	return workspace.Workspace{
+		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard,
+		GitURL: new("https://origin.test/" + slug + ".git"), DefaultBranch: new("main"), OwnerID: owner, OrgID: org,
+		Status: workspace.StatusReady, DisplayName: slug, HeadSHA: &head,
+		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
+	}
+}
+
 // repository adds the owner's ready repository workspace slug of the org
 // acme, whose main holds one commit with a.txt and whose changes are never
 // restacked automatically, so that nothing but the test moves a change's
 // branch.
 func (w *policyWorld) repository(t *testing.T, slug string) {
 	t.Helper()
-	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
+	ctx, dir := context.Background(), w.workspaces.RepoPath(slug)
 	gitrepotest.InitBare(t, dir, "main")
 	head := commitFiles(t, dir, "main", "", map[string]string{"a.txt": "a\n"})
-	rec := workspace.Workspace{
-		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard,
-		GitURL: new("https://origin.test/" + slug + ".git"), DefaultBranch: new("main"), OwnerID: w.owner, OrgID: w.org,
-		Status: workspace.StatusReady, DisplayName: slug, HeadSHA: &head,
-		Settings:  map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")},
-		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
-	}
+	rec := readyRepository(slug, w.owner, w.org, head)
+	rec.Settings = map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")}
 	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) }); err != nil {
 		t.Fatal(err)
 	}
@@ -152,22 +159,17 @@ func (w *policyWorld) open(t *testing.T, target, source, branch string, files ma
 func asDraft(in *change.OpenInput) { in.Draft = true }
 
 // checked waits until the mergeability check of the change number of the
-// workspace slug has computed its mergeable, at most 30 s; until another
+// workspace slug has computed its mergeable; until another
 // trigger nothing but a request writes the change again.
 func (w *policyWorld) checked(t *testing.T, slug string, number int64) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	hubtest.Eventually(t, "the mergeable of "+change.Ref(slug, number)+" is computed", func() bool {
 		ch, err := w.changes.ReadChange(context.Background(), nil, slug, number)
 		if err != nil {
 			t.Fatalf("read %s: %v", change.Ref(slug, number), err)
 		}
-		if ch.Mergeable != change.MergeableUnknown {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the mergeable of %s stayed unknown", change.Ref(slug, number))
-		}
-	}
+		return ch.Mergeable != change.MergeableUnknown
+	})
 }
 
 // agent creates the agent username, managed by the user manager, and
@@ -428,6 +430,30 @@ func TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsTh
 	}
 }
 
+// An owner shuts a reviewer out of an archived workspace too, and the
+// changes that were open when it was archived wait for the agent again.
+func TestPolicy_RemovingAnAssignmentOnAnArchivedWorkspaceEvaluatesItsChangesAgain(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	_, sec := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", deployNeedsSec)
+	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "demo", n)
+	w.verdict(t, "demo", n, sec, "approve")
+	w.wantLanding(t, "before", "demo", n, change.LandingReady, "deploy", "sec", "approved")
+	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/demo/archive", w.ownerKey, nil); status != http.StatusOK {
+		t.Fatalf("POST the archive of demo = %d %s, want 200", status, body)
+	}
+
+	if status, body := w.Call(t, http.MethodDelete, agentsPath("demo", "sec"), w.ownerKey, nil); status != http.StatusNoContent {
+		t.Fatalf("DELETE the assignment of sec to the archived demo = %d %s, want 204", status, body)
+	}
+
+	w.wantLanding(t, "after", "demo", n, change.LandingPending, "deploy", "sec", "pending")
+}
+
 func TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -460,6 +486,11 @@ func TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedT
 				w.wantLanding(t, "before", slug, changes[slug], change.LandingReady, "default", "sec", "approved")
 			}
 			untouched := w.updatedAt(t, "other", changes["other"])
+			policies := map[string][]byte{}
+			for _, slug := range []string{"demo", "beta"} {
+				_, policies[slug] = w.Call(t, http.MethodGet, "/api/v1/workspaces/"+slug+"/policy", w.ownerKey, nil)
+			}
+			updates := len(w.eventsOf(t, "parley.policy.update"))
 
 			path, credential := tc.request(w, w.IssueKey(t, boss))
 			if status, body := w.Call(t, http.MethodDelete, path, credential, nil); status != http.StatusNoContent {
@@ -468,6 +499,13 @@ func TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedT
 
 			for _, slug := range []string{"demo", "beta"} {
 				w.wantLanding(t, "after", slug, changes[slug], change.LandingPending, "default", "sec", "pending")
+				status, after := w.Call(t, http.MethodGet, "/api/v1/workspaces/"+slug+"/policy", w.ownerKey, nil)
+				if status != http.StatusOK || !bytes.Equal(after, policies[slug]) || !bytes.Contains(after, []byte(`"agents":["sec"]`)) {
+					t.Errorf("GET the policy of %s = %d %s, want it as before, naming sec: %s", slug, status, after, policies[slug])
+				}
+			}
+			if got := len(w.eventsOf(t, "parley.policy.update")); got != updates {
+				t.Errorf("%d parley.policy.update events, want the %d of before", got, updates)
 			}
 			if got := w.updatedAt(t, "other", changes["other"]); got != untouched {
 				t.Errorf("the change of a workspace sec was not assigned to was written: updated_at %d, was %d", got, untouched)

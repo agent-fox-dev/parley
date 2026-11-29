@@ -95,12 +95,18 @@ func TestAgents_ACarriedVerdictGivesTheStatusUnlessTheRuleWantsFreshAgents(t *te
 	for _, tc := range []struct {
 		name  string
 		fresh bool
+		// verdict is the one sec gives on version 1, and given sec's entry
+		// there, in a landing of the status givenStatus.
+		verdict            map[string]any
+		given, givenStatus string
 		// want is sec's entry on the patch-equivalent version 2, in a
 		// landing of the status wantStatus.
 		want, wantStatus string
 	}{
-		{"a carried verdict counts", false, "approved", change.LandingReady},
-		{"fresh agents", true, "pending", change.LandingPending},
+		{"a carried verdict counts", false, approves, "approved", change.LandingReady, "approved", change.LandingReady},
+		{"fresh agents", true, approves, "approved", change.LandingReady, "pending", change.LandingPending},
+		{"a carried rejection counts", false, rejects, "rejected", change.LandingPending, "rejected", change.LandingPending},
+		{"fresh agents drop a carried rejection", true, rejects, "rejected", change.LandingPending, "pending", change.LandingPending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -108,9 +114,9 @@ func TestAgents_ACarriedVerdictGivesTheStatusUnlessTheRuleWantsFreshAgents(t *te
 			_, sec := w.agent(t, w.dana, "sec")
 			w.putPolicy(t, `{"default": {"agents": ["sec"], "fresh_agents": `+strconv.FormatBool(tc.fresh)+`}}`)
 			p := w.openPushed(t, "work")
-			w.give(t, p.number, sec, approves)
-			if l := w.landing(t, p.number); l["status"] != change.LandingReady || !reflect.DeepEqual(agentsOf(l, "default"), agentEntries("sec", "approved")) {
-				t.Fatalf("landing of version 1 after sec approved = %v, want ready with sec approved", l)
+			w.give(t, p.number, sec, tc.verdict)
+			if l := w.landing(t, p.number); l["status"] != tc.givenStatus || !reflect.DeepEqual(agentsOf(l, "default"), agentEntries("sec", tc.given)) {
+				t.Fatalf("landing of version 1 after the verdict of sec = %v, want %s with sec %s", l, tc.givenStatus, tc.given)
 			}
 
 			w.record(t, "work", w.rebased(t, "work", map[string]string{"work.txt": "work\n"}), change.KindRebase, w.danaCaller())
@@ -166,7 +172,7 @@ func TestAgents_AUsernameThatNamesNoAssignedAgentIsPending(t *testing.T) {
 			each("after sec approved", "approved", change.LandingReady, w.landing)
 
 			tc.gone(t, w)
-			each("once sec is gone", "pending", change.LandingPending, w.reevaluated)
+			each("once sec is gone", "pending", change.LandingPending, w.landing)
 			if !tc.deleted {
 				w.remove(t, "/api/v1/user/agents/sec", w.danaKey)
 			}

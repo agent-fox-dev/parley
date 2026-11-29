@@ -79,3 +79,14 @@ entry in `agents` does not follow a block: a stored verdict keeps its
 status while the agent or its manager is blocked, as a blocked person's
 stored approval keeps counting, and no block evaluates a change again.
 Test: `TestAutoLand_ClearsTheFlagWhenTheSetterMayNoLongerLand`.
+
+## The creator rule does not apply to a required agent
+
+A person's approval does not count when its credential created the version
+or an earlier one. The status of a required agent is taken from the agent's
+verdict without that rule. It cannot be met: an agent's token holds only
+`workspaces:read`, `git:read`, `changes:read`, `audit:read`,
+`sessions:read` and `changes:approve` (`agentScopes`,
+`internal/identity/scope.go`), none of which pushes, commits, opens a
+change or creates a fork, so no agent creates a version it could then
+approve.

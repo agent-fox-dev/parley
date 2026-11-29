@@ -118,10 +118,11 @@ type Check struct {
 // Evaluate computes the landing of a change from doc: the files of its
 // current version, read through files, are grouped by the rule each
 // selects; each group becomes a requirement whose approvals, checks and
-// agents are counted from ev, asked once per requirement through q. A draft, or a
-// change with a structural cause, is blocked whatever its requirements say,
-// and they are still listed. A failure to read the files or the evidence,
-// or the end of ctx, fails the evaluation as a whole, with the zero Result.
+// agents are counted from ev, asked once per requirement through q. A
+// draft, or a change with a structural cause, is blocked whatever its
+// requirements say, and they are still listed. A failure to read the files
+// or the evidence, or the end of ctx, fails the evaluation as a whole, with
+// the zero Result.
 func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, files ChangeFiles, ev Evidence) (Result, error) {
 	paths, err := files.Files(ctx, q, ch.Workspace, ch.Number)
 	if err != nil {

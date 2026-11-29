@@ -40,7 +40,8 @@ type storedVerdict struct {
 	CreatedAt   time.Time
 }
 
-// counting is what the counting rule knows of the verdict.
+// counting is what the counting rule knows of the verdict, but for the
+// kind of its user, which the verdict does not store.
 func (v storedVerdict) counting() verdict {
 	return verdict{UserID: v.UserID, Username: v.Username, Credential: v.Credential, Version: v.Version}
 }
@@ -301,15 +302,17 @@ func (k *counter) countsFor(ctx context.Context, v storedVerdict) ([]string, err
 
 // counts reports whether v counts toward a requirement whose approvers are
 // approvers. Only a verdict on the counter's version can: the requirement
-// is that version's. A verdict of an agent never does. The kind is read
-// from the user's record, since the verdict stores none; a user who no
-// longer exists is counted as the verdict's stored username says.
+// is that version's. A verdict of an agent never does, by the counting
+// rule, which is told the kind here: it is read from the user's record,
+// since the verdict stores none; a user who no longer exists is counted as
+// the verdict's stored username says.
 func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []string) (bool, error) {
 	if v.Version != k.current || len(approvers) == 0 {
 		return false, nil
 	}
-	agent, err := k.isAgent(ctx, v.UserID)
-	if err != nil || agent {
+	cv := v.counting()
+	var err error
+	if cv.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
 		return false, err
 	}
 	member, err := k.isMember(ctx, v.UserID)
@@ -317,7 +320,7 @@ func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []strin
 		return false, err
 	}
 	pool := approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}
-	return counts(v.counting(), approvers, pool, k.creators), nil
+	return counts(cv, approvers, pool, k.creators), nil
 }
 
 // decides reports whether an entry of r's agents takes its status from v:

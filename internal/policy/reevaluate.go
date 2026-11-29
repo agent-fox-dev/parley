@@ -120,7 +120,7 @@ func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspa
 	}
 	for _, n := range numbers {
 		if _, _, err := c.ReevaluateIn(ctx, tx, workspace, n); err != nil {
-			return fmt.Errorf("re-evaluate %s with the changes of %s: %v", change.Ref(workspace, n), workspace, err)
+			return fmt.Errorf("re-evaluate %s of the workspace %s: %v", change.Ref(workspace, n), workspace, err)
 		}
 	}
 	return nil

@@ -1,10 +1,10 @@
 // Package policy decides what may land by path. A workspace owner states
 // once, as a document of ordered rules, what each part of the repository
 // needs before a change touching it may land: nothing, named checks, a
-// person's approval, the verdict of named agents, or a block. The package validates such a document and
-// keeps it in one normal form, so that what is stored is always a document
-// the evaluation can apply and a refused one names the rule and member to
-// fix.
+// person's approval, the verdict of named agents, or a block. The package
+// validates such a document and keeps it in one normal form, so that what
+// is stored is always a document the evaluation can apply and a refused
+// one names the rule and member to fix.
 package policy
 
 import (

@@ -503,7 +503,12 @@ func TestPutPolicy_GivesConcurrentReplacementsConsecutiveRevisions(t *testing.T)
 	}
 }
 
-// evalWorld is the world with the threeRules document stored as api's
+// auditedRules is threeRules with a last rule, audited, that names the
+// agents sec and rev for audit/.
+var auditedRules = strings.Replace(threeRules, `{"block": true}}`,
+	`{"block": true}}, {"name": "audited", "paths": ["audit/**"], "require": {"agents": ["sec", "rev"]}}`, 1)
+
+// evalWorld is the world with the auditedRules document stored as api's
 // revision 1, an evidence source that would count an approval and pass
 // every check of every change, and api's changes: billing, open, touching
 // billing/a.go, whose stored landing that evidence makes ready; draft, a
@@ -520,7 +525,7 @@ type evalWorld struct {
 func newEvalWorld(t *testing.T) *evalWorld {
 	t.Helper()
 	w := &evalWorld{world: newWorld(t)}
-	w.setPolicy(t, "api", threeRules, w.byDana(), time.Now())
+	w.setPolicy(t, "api", auditedRules, w.byDana(), time.Now())
 	w.policy.RegisterEvidence(&evidence{approvals: 1, pass: true})
 	w.billing = w.openBilling(t, "billing")
 	w.draft = w.openTouching(t, "draft", "docs/a.md", func(in *change.OpenInput) { in.Draft = true })
@@ -685,6 +690,9 @@ func TestEvaluatePolicy(t *testing.T) {
 				status: http.StatusOK, landing: "pending", rules: []string{"billing"}, revision: 1},
 			{name: "secrets", body: map[string]any{"paths": []string{"deploy/secrets/k"}},
 				status: http.StatusOK, landing: "blocked", rules: []string{"secrets"}, revision: 1},
+			{name: "paths of a rule that names agents", body: map[string]any{"paths": []string{"audit/log.go", "src/a.go"}},
+				status: http.StatusOK, landing: "pending", rules: []string{"audited", "default"}, revision: 1,
+				agents: map[string][]string{"audited": {"sec", "rev"}, "default": {}}},
 			{name: "2 000 paths", body: map[string]any{"paths": manyPaths(2000)},
 				status: http.StatusOK, landing: "ready", rules: []string{"default"}, revision: 1},
 			{name: "secrets on a fork's own slug", slug: "api--m1", body: map[string]any{"paths": []string{"deploy/secrets/k"}},
@@ -744,6 +752,13 @@ func TestEvaluatePolicy(t *testing.T) {
 			{name: "an agent as an approver", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(
 				`{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"approvers": ["user:rev"]}}]}`)},
 				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "deploy", "index": 0.0, "field": "require.approvers[0]"}},
+			{name: "agents that are no list", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(`{"default": {"agents": "sec"}}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "default", "index": nil, "field": "agents"}},
+			{name: "agents of a rule that are no list", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(
+				`{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": {"sec": true}}}]}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "deploy", "index": 0.0, "field": "require.agents"}},
+			{name: "11 agents", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(`{"default": {"agents": ` + agentList(11) + `}}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "default", "index": nil, "field": "agents"}},
 		}},
 		{"hides a change of another source from a fork-bound token", []evalRow{
 			foreign,
