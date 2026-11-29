@@ -81,8 +81,14 @@ func TestCounts_MatchesTheOwnerTheOrganizationsMembersAndExactUsernames(t *testi
 		{[]string{}, map[string]bool{"alice": false, "bob": false, "carol": false}},
 	} {
 		for user, want := range tc.want {
-			if got := counts(by(user, change.CredentialAPIKey, "k-"+user, 1), tc.approvers, pool, hubOnly); got != want {
+			v := by(user, change.CredentialAPIKey, "k-"+user, 1)
+			if got := counts(v, tc.approvers, pool, hubOnly); got != want {
 				t.Errorf("counts(verdict of %s, %q) = %v, want %v", user, tc.approvers, got, want)
+			}
+			// An agent is among no approvers, whatever form would name it.
+			v.Agent = true
+			if counts(v, tc.approvers, pool, hubOnly) {
+				t.Errorf("counts(verdict of the agent %s, %q) = true, want false", user, tc.approvers)
 			}
 		}
 	}

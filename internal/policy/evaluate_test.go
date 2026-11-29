@@ -146,10 +146,10 @@ func rules(res Result) []string {
 func TestEvaluate_ListsOneRequirementPerSelectedRule(t *testing.T) {
 	res := evaluate(t, example("test"), openChange, []string{"src/a.go", "billing/b.go", "billing/a.go", "docs/x.md"}, NoEvidence)
 	want := []Requirement{
-		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true},
+		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}},
 		{Rule: "billing", Paths: []string{"billing/a.go", "billing/b.go"}, Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}},
-			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}},
-		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}},
+			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}, Agents: []AgentStatus{}},
+		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}, Agents: []AgentStatus{}},
 	}
 	if !reflect.DeepEqual(res.Requirements, want) {
 		t.Errorf("requirements = %+v\nwant %+v", res.Requirements, want)
@@ -175,32 +175,59 @@ func TestEvaluate_ListsOneRequirementPerSelectedRule(t *testing.T) {
 
 func TestEvaluate_SatisfiesARequirementOnItsEvidence(t *testing.T) {
 	gate := Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "e2e"}, FreshChecks: true}
+	reviewed := Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{"sec", "rev"}, FreshAgents: true}
+	stopped := Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{"sec"}}
 	both := func(test, e2e string) map[string]string { return map[string]string{"test": test, "e2e": e2e} }
+	passed := map[string]string{"test": "passed"}
+	agents := func(pairs ...string) []AgentStatus {
+		out := []AgentStatus{}
+		for i := 0; i+1 < len(pairs); i += 2 {
+			out = append(out, AgentStatus{Username: pairs[i], Status: pairs[i+1]})
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		name       string
 		require    Require
 		answer     EvidenceAnswer
 		satisfied  bool
 		wantChecks []Check
+		wantAgents []AgentStatus
 	}{
-		{"no approval counted", gate, EvidenceAnswer{0, false, both("passed", "passed")}, false, []Check{{"test", "passed"}, {"e2e", "passed"}}},
-		{"approved, checks passed", gate, EvidenceAnswer{1, false, both("passed", "passed")}, true, []Check{{"test", "passed"}, {"e2e", "passed"}}},
-		{"more approvals than required", gate, EvidenceAnswer{2, false, both("passed", "passed")}, true, []Check{{"test", "passed"}, {"e2e", "passed"}}},
-		{"a rejection outstanding", gate, EvidenceAnswer{1, true, both("passed", "passed")}, false, []Check{{"test", "passed"}, {"e2e", "passed"}}},
-		{"a check failed", gate, EvidenceAnswer{1, false, both("passed", "failed")}, false, []Check{{"test", "passed"}, {"e2e", "failed"}}},
-		{"a check pending", gate, EvidenceAnswer{1, false, both("passed", "pending")}, false, []Check{{"test", "passed"}, {"e2e", "pending"}}},
-		{"a check with no result", gate, EvidenceAnswer{1, false, map[string]string{"test": "passed"}}, false, []Check{{"test", "passed"}, {"e2e", "pending"}}},
-		{"nothing required", Require{Approvers: []string{"owner"}, Checks: []string{}}, EvidenceAnswer{}, true, []Check{}},
-		{"a block", Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true}, EvidenceAnswer{Counted: 5}, false, []Check{}},
+		{"no approval counted", gate, EvidenceAnswer{Checks: both("passed", "passed")}, false, []Check{{"test", "passed"}, {"e2e", "passed"}}, agents()},
+		{"approved, checks passed", gate, EvidenceAnswer{Counted: 1, Checks: both("passed", "passed")}, true, []Check{{"test", "passed"}, {"e2e", "passed"}}, agents()},
+		{"more approvals than required", gate, EvidenceAnswer{Counted: 2, Checks: both("passed", "passed")}, true, []Check{{"test", "passed"}, {"e2e", "passed"}}, agents()},
+		{"a rejection outstanding", gate, EvidenceAnswer{Counted: 1, RejectionOutstanding: true, Checks: both("passed", "passed")}, false, []Check{{"test", "passed"}, {"e2e", "passed"}}, agents()},
+		{"a check failed", gate, EvidenceAnswer{Counted: 1, Checks: both("passed", "failed")}, false, []Check{{"test", "passed"}, {"e2e", "failed"}}, agents()},
+		{"a check pending", gate, EvidenceAnswer{Counted: 1, Checks: both("passed", "pending")}, false, []Check{{"test", "passed"}, {"e2e", "pending"}}, agents()},
+		{"a check with no result", gate, EvidenceAnswer{Counted: 1, Checks: map[string]string{"test": "passed"}}, false, []Check{{"test", "passed"}, {"e2e", "pending"}}, agents()},
+		{"nothing required", Require{Approvers: []string{"owner"}, Checks: []string{}}, EvidenceAnswer{}, true, []Check{}, agents()},
+		{"a block", Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true}, EvidenceAnswer{Counted: 5}, false, []Check{}, agents()},
+		{"every agent approved", reviewed, EvidenceAnswer{Counted: 1, Checks: passed, Agents: map[string]string{"rev": "approved", "sec": "approved"}},
+			true, []Check{{"test", "passed"}}, agents("sec", "approved", "rev", "approved")},
+		{"an agent with no verdict", reviewed, EvidenceAnswer{Counted: 1, Checks: passed, Agents: map[string]string{"sec": "approved"}},
+			false, []Check{{"test", "passed"}}, agents("sec", "approved", "rev", "pending")},
+		{"an agent that rejected", reviewed, EvidenceAnswer{Counted: 1, Checks: passed, Agents: map[string]string{"sec": "rejected", "rev": "approved"}},
+			false, []Check{{"test", "passed"}}, agents("sec", "rejected", "rev", "approved")},
+		{"every agent approved, no approval counted", reviewed, EvidenceAnswer{Checks: passed, Agents: map[string]string{"sec": "approved", "rev": "approved"}},
+			false, []Check{{"test", "passed"}}, agents("sec", "approved", "rev", "approved")},
+		{"every agent approved, a check pending", reviewed, EvidenceAnswer{Counted: 1, Agents: map[string]string{"sec": "approved", "rev": "approved"}},
+			false, []Check{{"test", "pending"}}, agents("sec", "approved", "rev", "approved")},
+		{"a block whose agent approved", stopped, EvidenceAnswer{Agents: map[string]string{"sec": "approved"}}, false, []Check{}, agents("sec", "approved")},
+		{"an agent the rule does not name", gate, EvidenceAnswer{Counted: 1, Checks: both("passed", "passed"), Agents: map[string]string{"sec": "rejected"}},
+			true, []Check{{"test", "passed"}, {"e2e", "passed"}}, agents()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := &Document{Default: NeverSet.Default, Rules: []Rule{{Name: "r", Paths: []string{"**"}, Exclude: []string{}, Require: tc.require}}}
 			ev := &evidenceStub{answer: tc.answer}
 			got := requirementOf(t, evaluate(t, doc, openChange, []string{"a.go"}, ev), "r")
-			if got.Satisfied != tc.satisfied || got.Block != tc.require.Block || got.Approvals.Counted != tc.answer.Counted || !reflect.DeepEqual(got.Checks, tc.wantChecks) {
-				t.Errorf("requirement = %+v, want satisfied %v, block %v, counted %d, checks %+v", got, tc.satisfied, tc.require.Block, tc.answer.Counted, tc.wantChecks)
+			if got.Satisfied != tc.satisfied || got.Block != tc.require.Block || got.Approvals.Counted != tc.answer.Counted ||
+				!reflect.DeepEqual(got.Checks, tc.wantChecks) || !reflect.DeepEqual(got.Agents, tc.wantAgents) {
+				t.Errorf("requirement = %+v, want satisfied %v, block %v, counted %d, checks %+v, agents %+v",
+					got, tc.satisfied, tc.require.Block, tc.answer.Counted, tc.wantChecks, tc.wantAgents)
 			}
-			want := []EvidenceQuery{{Workspace: "api", Number: 7, Version: 3, Approvers: tc.require.Approvers, Checks: tc.require.Checks, FreshChecks: tc.require.FreshChecks}}
+			want := []EvidenceQuery{{Workspace: "api", Number: 7, Version: 3, Approvers: tc.require.Approvers, Checks: tc.require.Checks,
+				FreshChecks: tc.require.FreshChecks, Agents: tc.require.Agents, FreshAgents: tc.require.FreshAgents}}
 			if !reflect.DeepEqual(ev.asked, want) {
 				t.Errorf("evidence asked %+v, want %+v", ev.asked, want)
 			}
@@ -213,26 +240,61 @@ func TestEvaluate_DerivesTheStatusFromTheRequirements(t *testing.T) {
 		{Name: "ok", Paths: []string{"ok/**"}, Exclude: []string{}, Require: NeverSet.Default},
 		{Name: "wait", Paths: []string{"wait/**"}, Exclude: []string{}, Require: Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}}},
 		{Name: "stop", Paths: []string{"stop/**"}, Exclude: []string{}, Require: Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true}},
+		{Name: "review", Paths: []string{"review/**"}, Exclude: []string{}, Require: Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}}},
+		{Name: "guard", Paths: []string{"guard/**"}, Exclude: []string{}, Require: Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{"sec"}}},
 	}}
+	approved := map[string]string{"sec": "approved", "rev": "approved"}
 	for _, tc := range []struct {
 		files []string
-		want  string
+		// agents is the status the evidence gives each agent.
+		agents map[string]string
+		state  string
+		cause  *string
+		want   string
+		// wantReason is the reason of a blocked landing, nil for none.
+		wantReason *string
+		// wantAgents, when not nil, are the entries of the one requirement.
+		wantAgents []AgentStatus
 	}{
-		{[]string{"ok/a", "elsewhere/b"}, change.LandingReady},
-		{[]string{"ok/a", "wait/a"}, change.LandingPending},
-		{[]string{"wait/a", "stop/a"}, change.LandingBlocked},
-		{[]string{"stop/a"}, change.LandingBlocked},
-		{[]string{"ok/a", "stop/a"}, change.LandingBlocked},
+		{files: []string{"ok/a", "elsewhere/b"}, want: change.LandingReady},
+		{files: []string{"ok/a", "wait/a"}, want: change.LandingPending},
+		{files: []string{"wait/a", "stop/a"}, want: change.LandingBlocked},
+		{files: []string{"stop/a"}, want: change.LandingBlocked},
+		{files: []string{"ok/a", "stop/a"}, want: change.LandingBlocked},
+		{files: []string{"review/a"}, agents: approved, want: change.LandingReady,
+			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "approved"}}},
+		{files: []string{"review/a", "ok/a"}, agents: approved, want: change.LandingReady},
+		{files: []string{"review/a"}, agents: map[string]string{"sec": "approved"}, want: change.LandingPending,
+			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "pending"}}},
+		{files: []string{"review/a"}, agents: map[string]string{"sec": "approved", "rev": "rejected"}, want: change.LandingPending,
+			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "rejected"}}},
+		{files: []string{"review/a"}, want: change.LandingPending, wantAgents: []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}},
+		{files: []string{"guard/a"}, agents: approved, want: change.LandingBlocked, wantAgents: []AgentStatus{{"sec", "approved"}}},
+		{files: []string{"review/a"}, state: change.StateDraft, want: change.LandingBlocked, wantReason: new("draft"),
+			wantAgents: []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}},
+		{files: []string{"review/a"}, agents: map[string]string{"sec": "rejected"}, cause: new("merge_commits"), want: change.LandingBlocked,
+			wantReason: new("merge_commits"), wantAgents: []AgentStatus{{"sec", "rejected"}, {"rev", "pending"}}},
 	} {
-		res := evaluate(t, doc, openChange, tc.files, NoEvidence)
-		if res.Status != tc.want || res.Reason != nil {
-			t.Errorf("files %q: status %q, reason %v, want %q and no reason", tc.files, res.Status, res.Reason, tc.want)
+		ch := openChange
+		if tc.state != "" {
+			ch.State = tc.state
+		}
+		ch.Cause = tc.cause
+		res := evaluate(t, doc, ch, tc.files, &evidenceStub{answer: EvidenceAnswer{Agents: tc.agents}})
+		if res.Status != tc.want || !reflect.DeepEqual(res.Reason, tc.wantReason) {
+			t.Errorf("files %q with agents %v: status %q, reason %s, want %q and reason %s", tc.files, tc.agents, res.Status, deref(res.Reason), tc.want, deref(tc.wantReason))
+		}
+		if tc.wantAgents == nil {
+			continue
+		}
+		if len(res.Requirements) != 1 || !reflect.DeepEqual(res.Requirements[0].Agents, tc.wantAgents) {
+			t.Errorf("files %q with agents %v: requirements %+v, want one with the agents %+v", tc.files, tc.agents, res.Requirements, tc.wantAgents)
 		}
 	}
 }
 
 func TestEvaluate_BlocksForADraftOrAStructuralCauseAndStillListsTheRequirements(t *testing.T) {
-	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true}}
+	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}
 	for _, tc := range []struct {
 		state      string
 		cause      *string
@@ -266,7 +328,7 @@ func TestEvaluate_IsReadyWithNoFileOrUnderTheNeverSetDocument(t *testing.T) {
 	}{
 		{"never set, no file", &NeverSet, nil, []Requirement{}},
 		{"never set, two files", &NeverSet, []string{"b/c", "a"},
-			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true}}},
+			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}},
 		{"three rules, no file", example("test"), []string{}, []Requirement{}},
 	} {
 		res := evaluate(t, tc.doc, openChange, tc.files, NoEvidence)
@@ -342,6 +404,21 @@ func TestPreview_EvaluatesWithoutEvidenceOrCause(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rules(got), []string{"docs", "default"}) || !reflect.DeepEqual(requirementOf(t, got, "default").Paths, []string{"billing/a.go"}) {
 		t.Errorf("Preview on dev with a repeated path: %+v", got)
 	}
+
+	// No evidence applies, so every agent a rule names is pending.
+	reviewed := &Document{Default: NeverSet.Default, Rules: []Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
+		Require: Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}}}}}
+	got, err = Preview(context.Background(), reviewed, "main", []string{"deploy/a.yaml", "src/a.go"})
+	if err != nil {
+		t.Fatalf("Preview of a document that names agents: %v", err)
+	}
+	deploy, other := requirementOf(t, got, "deploy"), requirementOf(t, got, "default")
+	if got.Status != change.LandingPending || deploy.Satisfied || !reflect.DeepEqual(deploy.Agents, []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}) {
+		t.Errorf("Preview of a rule that names sec and rev: status %q, requirement %+v; want pending with both agents pending", got.Status, deploy)
+	}
+	if !other.Satisfied || other.Agents == nil || len(other.Agents) != 0 {
+		t.Errorf("Preview of the default beside it: %+v; want it satisfied with no agent", other)
+	}
 }
 
 // crafted is a document of 190 rules, each one glob of 255 characters made
@@ -412,7 +489,7 @@ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
 	res := Result{Status: change.LandingPending, Requirements: []Requirement{{Rule: "billing", Paths: []string{"billing/a.go"},
 		Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}}, Checks: []Check{{"test", "pending"}}}}}
 	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"]},` +
-		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false}`
+		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[]}`
 	for _, tc := range []struct {
 		res  Result
 		want string

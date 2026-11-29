@@ -147,4 +147,13 @@ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T
 	if n := w.count(t, "policy_revisions"); n != 1 || stored != text {
 		t.Errorf("after the reads %d revisions are stored, the document %s; want the one revision as it was written", n, stored)
 	}
+
+	// A change evaluated under that document names no agent.
+	n := w.openPushedFiles(t, "work", map[string]string{"docs/a.md": "work\n", "src/a.go": "package src\n"}).number
+	l := w.landing(t, n)
+	for _, rule := range []string{"docs", "default"} {
+		if req := requirementFor(l, rule); req == nil || !reflect.DeepEqual(req["agents"], []any{}) {
+			t.Errorf("the requirement %s of a change under the document = %v, want it with agents []", rule, req)
+		}
+	}
 }

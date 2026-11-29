@@ -8,12 +8,13 @@ import (
 
 // verdict is what the counting rule knows of a verdict: the user who gave
 // it, with the username stored on it, the credential it was given with,
-// and the version it is on (for a carried copy, the version it was
-// carried to).
+// the version it is on (for a carried copy, the version it was carried
+// to), and whether its user is an agent.
 type verdict struct {
 	UserID, Username string
 	Credential       change.Credential
 	Version          int64
+	Agent            bool
 }
 
 // approverPool is who the approver forms owner and member name in a
@@ -38,8 +39,15 @@ func counts(v verdict, approvers []string, pool approverPool, creators []version
 // isApprover reports whether the user of v is among approvers: owner is the
 // workspace's owner, member every member of its organization, and
 // user:<username> the user whose stored username is exactly that, compared
-// case-sensitively, as the document names users. No form matches nobody.
+// case-sensitively, as the document names users. No form matches nobody,
+// and no form matches an agent: an agent's verdict counts only where a
+// rule names the agent, or assigning a reviewer would satisfy rules
+// written for people, and a user: entry stored before its username became
+// an agent's would count that agent.
 func isApprover(v verdict, approvers []string, pool approverPool) bool {
+	if v.Agent {
+		return false
+	}
 	for _, a := range approvers {
 		switch a {
 		case "owner":

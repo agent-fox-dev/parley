@@ -509,8 +509,8 @@ func TestPutPolicy_GivesConcurrentReplacementsConsecutiveRevisions(t *testing.T)
 // billing/a.go, whose stored landing that evidence makes ready; draft, a
 // draft touching docs/a.md; fromF1 and fromM1, open, from the forks api--f1
 // and api--m1. web is pending with no default branch yet, wsWrite is a
-// PAT of dana with only workspaces:write, and rev is an agent of dana
-// assigned to api.
+// PAT of dana with only workspaces:write, and rev and sec are agents of
+// dana assigned to api.
 type evalWorld struct {
 	*world
 	billing, draft, fromF1, fromM1 int64
@@ -537,6 +537,7 @@ func newEvalWorld(t *testing.T) *evalWorld {
 	})
 	w.wsWrite = w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"workspaces:write"}})
 	w.agent(t, w.dana, "rev")
+	w.agent(t, w.dana, "sec")
 	return w
 }
 
@@ -544,7 +545,8 @@ func newEvalWorld(t *testing.T) *evalWorld {
 // slug (api for ""), with body, a value sent as JSON or a string sent as
 // it is, and the answer it wants: status, with errorType and details
 // (when not nil) for a refusal, and for 200 the landing status, the rules
-// of the requirements in order and the policy revision.
+// of the requirements in order and the policy revision, and, when agents
+// is not nil, the agents of each requirement by its rule, in order.
 type evalRow struct {
 	name, slug, credential string
 	body                   any
@@ -554,6 +556,7 @@ type evalRow struct {
 	landing                string
 	rules                  []string
 	revision               float64
+	agents                 map[string][]string
 }
 
 // evaluate sends the row's request.
@@ -565,7 +568,8 @@ func (w *evalWorld) evaluate(t *testing.T, r evalRow) answer {
 
 // check sends the row's request, asserts the answer it wants and returns
 // it. Every 200 holds exactly policy_revision, status and requirements,
-// counts no approval and has every check pending.
+// counts no approval, has every check pending and lists its agents, each
+// of them pending.
 func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 	t.Helper()
 	a := w.evaluate(t, r)
@@ -594,6 +598,22 @@ func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 				t.Errorf("requirement %v has the check %v, want it pending", req["rule"], c)
 			}
 		}
+		var want []string
+		for _, name := range r.agents[req["rule"].(string)] {
+			want = append(want, name, "pending")
+		}
+		agents, listed := req["agents"].([]any)
+		if !listed {
+			t.Errorf("requirement %v has the agents %v, want a list", req["rule"], req["agents"])
+		}
+		for _, a := range agents {
+			if a.(map[string]any)["status"] != "pending" {
+				t.Errorf("requirement %v has the agent %v, want it pending", req["rule"], a)
+			}
+		}
+		if r.agents != nil && !reflect.DeepEqual(agents, agentEntries(want...)) {
+			t.Errorf("requirement %v has the agents %v, want %v pending", req["rule"], req["agents"], r.agents[req["rule"].(string)])
+		}
 	}
 	if len(a.json) != 3 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
 		t.Errorf("= %s, want only policy_revision %v, status %s and the requirements %v", a.body, r.revision, r.landing, r.rules)
@@ -609,6 +629,11 @@ func manyPaths(n int) []string {
 	}
 	return out
 }
+
+// reviewed names the agents sec and rev for deploy/ and for billing/, the
+// second in the other order.
+const reviewed = `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec", "rev"]}},
+{"name": "billing", "paths": ["billing/**"], "require": {"agents": ["rev", "sec"], "fresh_agents": true}}]}`
 
 // stop blocks every file.
 const stop = `{"rules": [{"name": "stop", "paths": ["**"], "require": {"block": true}}]}`
@@ -677,6 +702,12 @@ func TestEvaluatePolicy(t *testing.T) {
 				status: http.StatusOK, landing: "pending", rules: []string{"all"}, revision: 1},
 			{name: "a change against a candidate", body: map[string]any{"change": w.billing, "policy": json.RawMessage(stop)},
 				status: http.StatusOK, landing: "blocked", rules: []string{"stop"}, revision: 1},
+			{name: "paths against a candidate that names agents", body: map[string]any{"paths": []string{"deploy/a.yaml", "src/a.go"}, "policy": json.RawMessage(reviewed)},
+				status: http.StatusOK, landing: "pending", rules: []string{"deploy", "default"}, revision: 1,
+				agents: map[string][]string{"deploy": {"sec", "rev"}, "default": {}}},
+			{name: "a change whose evidence approves the agents a candidate names", body: map[string]any{"change": w.billing, "policy": json.RawMessage(reviewed)},
+				status: http.StatusOK, landing: "pending", rules: []string{"billing"}, revision: 1,
+				agents: map[string][]string{"billing": {"rev", "sec"}}},
 		}},
 		{"refuses an invalid request", []evalRow{
 			refused("neither paths nor change", map[string]any{}),

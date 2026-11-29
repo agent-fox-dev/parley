@@ -98,7 +98,9 @@ type ChangeFiles interface {
 
 // EvidenceQuery is what the evidence source is asked about one requirement
 // of a change: the approvals of its approvers and the results of its named
-// checks on the current version (or carried over to it, unless FreshChecks).
+// checks on the current version (or carried over to it, unless FreshChecks),
+// and the verdicts of the agents it names by username on that version
+// (a verdict carried over to it included, unless FreshAgents).
 type EvidenceQuery struct {
 	Workspace   string
 	Number      int64
@@ -106,16 +108,22 @@ type EvidenceQuery struct {
 	Approvers   []string
 	Checks      []string
 	FreshChecks bool
+	Agents      []string
+	FreshAgents bool
 }
 
 // EvidenceAnswer is what counts toward one requirement: the approvals
 // counted, whether a counted rejection is outstanding, and the status
-// ("passed", "failed" or "pending") of each named check that has a result.
-// A named check missing from Checks has none and is pending.
+// ("passed", "failed" or "pending") of each named check that has a result,
+// and the status ("approved" or "rejected") of each named agent that has a
+// verdict. A named check missing from Checks has no result and is pending,
+// and so is a named agent missing from Agents: it has no verdict, or its
+// username names no agent assigned to the workspace.
 type EvidenceAnswer struct {
 	Counted              int
 	RejectionOutstanding bool
 	Checks               map[string]string
+	Agents               map[string]string
 }
 
 // Evidence is where the evaluator reads approvals and check results, asked
