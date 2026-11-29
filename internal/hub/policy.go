@@ -58,6 +58,9 @@ func composePolicy(c *Composition) {
 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
 				return git.Open(ctx, c.workspaces.RepoPath(slug))
 			},
+			Covered: func(ctx context.Context, tokenID, slug string) ([]string, error) {
+				return c.access.CoveredSet(ctx, access.Caller{TokenID: tokenID, Workspace: slug})
+			},
 			Now: rt.Now, Logger: rt.Logger,
 		}
 		for _, adjust := range c.policyAdjusters {

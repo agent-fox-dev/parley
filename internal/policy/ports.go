@@ -71,6 +71,11 @@ type Changes interface {
 // Repos opens the repository of the workspace slug.
 type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 
+// Covered returns the workspaces the binding of the token tokenID, bound to
+// the workspace slug, reaches in full: what a route that names no workspace
+// confines its answer to for such a caller.
+type Covered func(ctx context.Context, tokenID, slug string) ([]string, error)
+
 // ChangeFacts is what the evaluator knows of a change besides its files.
 type ChangeFacts struct {
 	// Workspace is the slug the change lives under, its target workspace.

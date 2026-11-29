@@ -1,15 +1,20 @@
 package policy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/identity"
+	"github.com/agent-fox-dev/parley/internal/server"
 )
 
 // eventReviewRequested is the type of the event that tells an agent a
@@ -128,4 +133,130 @@ type reviewRequester struct{ c *Component }
 
 func (o reviewRequester) LandingStored(ctx context.Context, tx *sql.Tx, ch change.Change) error {
 	return o.c.requestReviews(ctx, tx, ch)
+}
+
+// reviewRequestItem is an entry of GET /user/review-requests: a change
+// whose current version waits for the caller, with the rules of the
+// requirements in which the caller's entry is pending, in the landing's
+// order.
+type reviewRequestItem struct {
+	Workspace string   `json:"workspace"`
+	Number    int64    `json:"number"`
+	Ref       string   `json:"ref"`
+	Version   int64    `json:"version"`
+	HeadSHA   string   `json:"head_sha"`
+	Rules     []string `json:"rules"`
+
+	// recorded is the instant the current version was recorded, which the
+	// list is ordered by and the entry does not show.
+	recorded int64
+}
+
+// reviewRequestPosition is the place of an entry in the list's order: the
+// instant its current version was recorded, then its workspace and number.
+type reviewRequestPosition struct {
+	Recorded  int64  `json:"t"`
+	Workspace string `json:"w"`
+	Number    int64  `json:"n"`
+}
+
+func (i reviewRequestItem) position() reviewRequestPosition {
+	return reviewRequestPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
+}
+
+func (p reviewRequestPosition) compare(o reviewRequestPosition) int {
+	return cmp.Or(cmp.Compare(p.Recorded, o.Recorded), cmp.Compare(p.Workspace, o.Workspace), cmp.Compare(p.Number, o.Number))
+}
+
+// listReviewRequests answers GET /user/review-requests: a page of the
+// changes that wait for the caller, the one whose current version was
+// recorded first at the head, then by workspace and number. It is read
+// from the stored landings and not from the requests written, so that it
+// holds a change exactly while it waits: again after the agent withdrew
+// its verdict, although it is not asked twice for a version, and no
+// longer once the change is a draft, blocked or closed, or the agent's
+// assignment is gone.
+//
+// Only an agent is waited for, so a person gets an empty page, whatever a
+// policy names. A token bound to a workspace gets the entries of the
+// workspaces its binding covers. The page is read first, so a bad limit or
+// cursor is 400 whoever calls.
+func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) error {
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	var after reviewRequestPosition
+	resumed, err := page.After(&after)
+	if err != nil {
+		return err
+	}
+	var items []reviewRequestItem
+	if p, ok := identity.PrincipalOf(r.Context()); ok && p.User != nil && p.User.Kind == identity.KindAgent {
+		if items, err = c.waitingFor(r, *p.User); err != nil {
+			return err
+		}
+	}
+	slices.SortFunc(items, func(a, b reviewRequestItem) int { return a.position().compare(b.position()) })
+	if resumed {
+		items = slices.DeleteFunc(items, func(i reviewRequestItem) bool { return i.position().compare(after) <= 0 })
+	}
+	items = items[:min(len(items), page.Limit+1)]
+	return server.WritePage(w, page, items, func(i reviewRequestItem) any { return i.position() })
+}
+
+// waitingFor are the entries of the changes that wait for the agent, the
+// caller of r, in no order: the open changes with a pending landing, in
+// the workspaces the agent is assigned to and the caller's binding covers,
+// in which an entry of the agent's username is pending.
+func (c *Component) waitingFor(r *http.Request, agent identity.User) ([]reviewRequestItem, error) {
+	ctx, q := r.Context(), c.deps.Store.Main()
+	slugs, err := access.StoreAssignments(q).AssignedSlugs(ctx, agent.ID)
+	if err != nil {
+		return nil, err
+	}
+	if b, bound := access.BindingOf(r); bound {
+		covered, err := c.deps.Covered(ctx, b.TokenID, b.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		slugs = slices.DeleteFunc(slugs, func(slug string) bool { return !slices.Contains(covered, slug) })
+	}
+	var items []reviewRequestItem
+	for _, slug := range slugs {
+		numbers, err := c.deps.Changes.DraftAndOpen(ctx, q, slug)
+		if err != nil {
+			return nil, err
+		}
+		for _, number := range numbers {
+			ch, err := c.deps.Changes.ReadChange(ctx, q, slug, number)
+			if err != nil {
+				return nil, err
+			}
+			if ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+				continue
+			}
+			waiting, err := waitingAgents(ch.Landing)
+			if err != nil {
+				return nil, err
+			}
+			i := slices.IndexFunc(waiting, func(a waitingAgent) bool { return a.Username == agent.Username })
+			if i < 0 {
+				continue
+			}
+			versions, err := c.deps.Changes.ReadVersions(ctx, q, slug, number)
+			if err != nil {
+				return nil, err
+			}
+			v := slices.IndexFunc(versions, func(v change.Version) bool { return v.Number == ch.Version })
+			if v < 0 {
+				return nil, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
+			}
+			items = append(items, reviewRequestItem{
+				Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
+				Rules: waiting[i].Rules, recorded: versions[v].CreatedAt.UnixNano(),
+			})
+		}
+	}
+	return items, nil
 }

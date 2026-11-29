@@ -15,9 +15,10 @@ type allowedRoute struct {
 
 // allowlist are the cross-workspace routes an agent needs inside its
 // workspace: the workspace list, the event stream and log, the audit log,
-// the sandbox profiles and the session routes. Each confines what it
-// returns to the binding's covered set itself (CoveredSet); the guard only
-// lets the request through, with the Binding.
+// the sandbox profiles, the session routes and the list of the changes
+// that wait for the caller. Each confines what it returns to the binding's
+// covered set itself (CoveredSet); the guard only lets the request through,
+// with the Binding.
 var allowlist = []allowedRoute{
 	{http.MethodGet, "/workspaces"},
 	{http.MethodGet, "/events"},
@@ -30,6 +31,7 @@ var allowlist = []allowedRoute{
 	{http.MethodPost, "/sessions/:id/complete"},
 	{http.MethodPost, "/sessions/:id/usage"},
 	{http.MethodGet, "/sessions/:id/usage"},
+	{http.MethodGet, "/user/review-requests"},
 }
 
 // isAllowlisted reports whether method and pattern, relative to /api/v1,

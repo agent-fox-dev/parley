@@ -35,7 +35,8 @@ const eventUpdate = "parley.policy.update"
 // a token bound to a task fork reaches them on the fork's parent, where the
 // table does not let it replace the policy; the scope, the binding and the
 // access decision come from the shared pipeline before a handler runs. The
-// routes of the evidence it counts follow them.
+// list of what waits for the caller and the routes of the evidence it
+// counts follow them.
 func (c *Component) Routes() []server.Route {
 	return append([]server.Route{{
 		Method: http.MethodGet, Pattern: "/workspaces/:slug/policy", Scope: "changes:read",
@@ -48,6 +49,11 @@ func (c *Component) Routes() []server.Route {
 		Method: http.MethodPost, Pattern: "/workspaces/:slug/policy/evaluate", Scope: "changes:read",
 		Marks: map[string]string{access.MarkNeed: string(access.NeedRead)}, Handler: c.evaluatePolicy,
 		MaxBodySize: maxRequestBytes,
+	}, {
+		// The route names no workspace: it needs a user, whom the list is
+		// for, and no access decision.
+		Method: http.MethodGet, Pattern: "/user/review-requests", Scope: "changes:read",
+		Marks: map[string]string{identity.MarkNeedsUser: "true"}, Handler: c.listReviewRequests,
 	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes())...)
 }
 

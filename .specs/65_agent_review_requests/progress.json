@@ -3,7 +3,7 @@
   "spec_id": "65",
   "spec_name": "agent_review_requests",
   "schema_version": 3,
-  "updated_at": "2026-11-29T03:16:11Z",
+  "updated_at": "2026-11-29T03:31:47Z",
   "tasks": [
     {
       "id": 1,
@@ -147,7 +147,146 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_ListWhatWaitsForTheAgentOldestCurrentVersionFirst",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_ListAChangeExactlyWhileItWaitsForTheAgent",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/a_person's_API_key",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            },
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/a_person's_token_that_reads_changes",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/an_agent's_token_that_does_not_read_changes",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            },
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/the_admin_token",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/an_agent's_token_bound_to_a_workspace",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            },
+            {
+              "test": "./internal/hub:TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers/an_agent's_token_bound_to_none",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            },
+            {
+              "test": "./internal/access:TestGuard_PassesTheAllowlistAndRefusesEveryOtherRouteThatNamesNoWorkspaceBeforeTheScopeCheck",
+              "failed": {
+                "at": "2026-11-29T03:19:31Z",
+                "tree": "39cbea95f69fdbaa5050b4f53242f103fae1cc27"
+              },
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "no_red": "no production change for this criterion: the event component already decides the visibility of every event by its workspace and applies the types filter; the test passes on the tree of task 1",
+          "tests": [
+            {
+              "test": "./internal/hub:TestReviewRequests_AreShownToTheReadersOfTheWorkspaceAndToNobodyElse",
+              "passed": {
+                "at": "2026-11-29T03:31:32Z",
+                "tree": "f3e61663353cc8e69fe2ec960da9ae59acafab14"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,

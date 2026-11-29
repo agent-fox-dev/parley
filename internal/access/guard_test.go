@@ -83,6 +83,7 @@ var allowlist = []route{
 	{http.MethodPost, "/sessions/:id/complete", "/sessions/s1/complete"},
 	{http.MethodPost, "/sessions/:id/usage", "/sessions/s1/usage"},
 	{http.MethodGet, "/sessions/:id/usage", "/sessions/s1/usage"},
+	{http.MethodGet, "/user/review-requests", "/user/review-requests"},
 }
 
 // cred is a stored PAT: its value, its token_id, the workspace it is bound
