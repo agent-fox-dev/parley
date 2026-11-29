@@ -149,6 +149,11 @@ type Hub struct {
 	// run is the current run's hold on it.
 	socket *net.TCPListener
 	run    *runListener
+	// ticks start the maintenance passes of a hub started with
+	// Config.ManualMaintenance, and passEnded receives from the task that
+	// runs last in each of them; both are nil otherwise.
+	ticks     chan time.Time
+	passEnded chan struct{}
 }
 
 // runListener is one run's hold on the hub's socket. A stop closes it, as
@@ -207,6 +212,12 @@ type Config struct {
 	// MaintenanceInterval is the time between two maintenance passes of
 	// every run; zero for the hub's hour.
 	MaintenanceInterval time.Duration
+	// ManualMaintenance leaves the maintenance passes to the test: a run
+	// passes once when it starts, and StartWith, Restart and RestartEnv
+	// return only once that pass has ended; after it, a pass runs only when
+	// Hub.MaintenancePass asks for one. MaintenanceInterval is then not
+	// used.
+	ManualMaintenance bool
 }
 
 // Start bootstraps a hub with an admin token in a fresh data directory,
@@ -259,6 +270,9 @@ func StartWith(t testing.TB, cfg Config) *Hub {
 	// Registered before Serve's cleanup, so it runs after the hub stopped.
 	t.Cleanup(func() { _ = ln.Close() })
 	h := &Hub{Token: strings.TrimSpace(string(token)), baseEnv: baseEnv, socket: ln.(*net.TCPListener)}
+	if cfg.ManualMaintenance {
+		h.ticks, h.passEnded = make(chan time.Time), make(chan struct{})
+	}
 	h.opts = hub.Options{Env: env, WorkDir: dir, Now: cfg.Now, MaintenanceInterval: cfg.MaintenanceInterval, Compose: func(c *hub.Composition) {
 		c.AddStartHook("test-store", func(_ context.Context, rt *hub.Runtime) error {
 			h.Store = rt.Store
@@ -267,7 +281,21 @@ func StartWith(t testing.TB, cfg Config) *Hub {
 		if cfg.Compose != nil {
 			cfg.Compose(c)
 		}
+		if h.ticks != nil {
+			// Added after every other task under a name the maintenance
+			// order does not know, so it runs last in a pass.
+			c.AddMaintenanceTask("hubtest_pass_end", func(ctx context.Context, _ *hub.Runtime) error {
+				select {
+				case h.passEnded <- struct{}{}:
+				case <-ctx.Done():
+				}
+				return nil
+			})
+		}
 	}}
+	if h.ticks != nil {
+		h.opts.MaintenanceTicks = h.ticks
+	}
 	h.serve(t, h.opts)
 	return h
 }
@@ -281,6 +309,49 @@ func (h *Hub) serve(t testing.TB, opts hub.Options) {
 	h.run = &runListener{TCPListener: h.socket}
 	opts.Listener = h.run
 	h.Served = Serve(t, opts)
+	if h.ticks != nil {
+		h.waitPassEnd(t, "the first maintenance pass")
+	}
+}
+
+// MaintenancePass runs one maintenance pass of a hub started with
+// Config.ManualMaintenance and returns once it has ended, so that what the
+// test checks next sees all that the pass did.
+func (h *Hub) MaintenancePass(t testing.TB) {
+	t.Helper()
+	if h.ticks == nil {
+		t.Fatal("MaintenancePass needs a hub started with ManualMaintenance")
+	}
+	// The loop drops a tick that arrives before it has seen the previous
+	// pass end, which may still be ending when this is called, so the tick
+	// is sent again until the pass has ended. One that arrives while the
+	// pass runs is dropped as well, and starts no pass after it.
+	resend := time.NewTicker(10 * time.Millisecond)
+	defer resend.Stop()
+	deadline := time.After(startWait)
+	ticks := h.ticks
+	for {
+		select {
+		case ticks <- time.Now():
+			ticks = nil
+		case <-resend.C:
+			ticks = h.ticks
+		case <-h.passEnded:
+			return
+		case <-deadline:
+			t.Fatalf("the maintenance pass did not end within %v; stderr = %q", startWait, h.Log.String())
+		}
+	}
+}
+
+// waitPassEnd waits up to startWait for the end of the pass what names.
+func (h *Hub) waitPassEnd(t testing.TB, what string) {
+	t.Helper()
+	select {
+	case <-h.passEnded:
+	case <-time.After(startWait):
+		t.Fatalf("%s did not end within %v; stderr = %q", what, startWait, h.Log.String())
+	}
 }
 
 // withEnv is base with extra added, as an environment.

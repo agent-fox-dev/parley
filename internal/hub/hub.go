@@ -134,6 +134,10 @@ type Options struct {
 	// MaintenanceInterval replaces maintenance.Interval, the time between two
 	// maintenance passes, when it is not zero.
 	MaintenanceInterval time.Duration
+	// MaintenanceTicks, when set, is where the maintenance loop takes the
+	// ticks that start its passes from, in place of a ticker, so that a test
+	// decides when a pass runs; MaintenanceInterval is then not used.
+	MaintenanceTicks <-chan time.Time
 	// StopLimit replaces DefaultStopLimit, the longest a stop waits, when it
 	// is not zero.
 	StopLimit time.Duration
@@ -889,9 +893,10 @@ func (r *run) start(ctx context.Context, c *Composition, cfg *config.Config, st 
 }
 
 // startMaintenance starts the maintenance loop over tasks in the background,
-// without waiting for its first pass, with a ticker of maintenance.Interval
-// or Options.MaintenanceInterval. The returned channel is closed once the
-// loop has returned after ctx is cancelled.
+// without waiting for its first pass, with the ticks of
+// Options.MaintenanceTicks or else a ticker of maintenance.Interval or
+// Options.MaintenanceInterval. The returned channel is closed once the loop
+// has returned after ctx is cancelled.
 func (r *run) startMaintenance(ctx context.Context, tasks *maintenance.Registry) <-chan struct{} {
 	interval := r.opts.MaintenanceInterval
 	if interval <= 0 {
@@ -901,9 +906,13 @@ func (r *run) startMaintenance(ctx context.Context, tasks *maintenance.Registry)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		loop.Run(ctx, ticker.C)
+		ticks := r.opts.MaintenanceTicks
+		if ticks == nil {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			ticks = ticker.C
+		}
+		loop.Run(ctx, ticks)
 	}()
 	return done
 }
