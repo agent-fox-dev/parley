@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -244,19 +242,14 @@ type AssignmentObserver func(ctx context.Context, tx *sql.Tx, slug string) error
 // that two services, such as two hubs in one test binary, do not share them,
 // and not in its Deps, which Bind replaces after they were registered
 // (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
-type assignmentObservers struct {
-	mu  sync.Mutex
-	fns []AssignmentObserver
-}
+type assignmentObservers = store.Callbacks[AssignmentObserver]
 
 // AddAssignmentObserver adds fn to the observers told of a changed
 // assignment, after those added before it. A package whose data depends on
 // who is assigned to a workspace adds its observer while the hub is
 // composed, before any request; with none added, nothing is told.
 func (s *Service) AddAssignmentObserver(fn AssignmentObserver) {
-	s.observers.mu.Lock()
-	defer s.observers.mu.Unlock()
-	s.observers.fns = append(s.observers.fns, fn)
+	s.observers.Add(fn)
 }
 
 // assignmentsChanged tells every observer, in registration order, that the
@@ -267,13 +260,8 @@ func (s *Service) AddAssignmentObserver(fn AssignmentObserver) {
 // not-found or an API error included, it is the hub's failure and the
 // request answers 500 internal.
 func (s *Service) assignmentsChanged(ctx context.Context, tx *sql.Tx, slug string) error {
-	s.observers.mu.Lock()
-	fns := slices.Clone(s.observers.fns)
-	s.observers.mu.Unlock()
-	for _, fn := range fns {
-		if err := fn(ctx, tx, slug); err != nil {
-			return fmt.Errorf("tell the observers of the assignments to %q: %s", slug, err)
-		}
+	if err := s.observers.Run(ctx, tx, slug); err != nil {
+		return fmt.Errorf("tell the observers of the assignments to %q: %s", slug, err)
 	}
 	return nil
 }
