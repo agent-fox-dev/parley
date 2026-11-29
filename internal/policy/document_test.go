@@ -250,6 +250,7 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
 		{"eleven agents", `"agents": ` + agentList(11), "agents"},
 		{"eleven agents, one of them not a string", `"agents": [3, "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"]`, "agents"},
 		{"agent not a string", `"agents": ["rev", 3]`, "agents[1]"},
+		{"agent nobody is before one not a string", `"agents": ["nobody", 3]`, "agents[1]"},
 		{"agent named twice", `"agents": ["rev", "sec", "rev"]`, "agents[2]"},
 		{"agent nobody is", `"agents": ["rev", "nobody"]`, "agents[1]"},
 		{"agent that is a person", `"agents": ["dana"]`, "agents[0]"},

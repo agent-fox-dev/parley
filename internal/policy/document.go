@@ -399,55 +399,37 @@ func (v validator) require(obj map[string]any, rule *string, index *int, prefix 
 		}
 	}
 
-	if raw, present := obj["agents"]; present {
-		agents, field, reason, err := v.agents(raw)
+	// agents is a list of at most maxAgents distinct usernames, each exactly
+	// that of an agent assigned to the document's workspace when the
+	// document is validated, so that a policy never waits for a reviewer
+	// that cannot read the change. An empty list is valid. A list that is
+	// too long is refused for that before its entries are looked at.
+	if list, ok := obj["agents"].([]any); ok && len(list) > maxAgents {
+		return fail("agents", fmt.Sprintf("holds more than %d agents", maxAgents))
+	}
+	agents, _, field, reason := stringList(obj, "agents")
+	if field != "" {
+		return fail(field, reason)
+	}
+	for i, name := range agents {
+		if slices.Contains(agents[:i], name) {
+			return fail(entry("agents", i), "an earlier entry names the same agent")
+		}
+		assigned, err := v.users.AssignedAgent(v.ctx, v.workspace, name)
 		if err != nil {
-			return Require{}, err
+			return Require{}, fmt.Errorf("look up the agent %q of %s: %w", name, v.workspace, err)
 		}
-		if field != "" {
-			return fail(field, reason)
+		if !assigned {
+			return fail(entry("agents", i), "must be the username of an agent assigned to the workspace")
 		}
+	}
+	if agents != nil {
 		r.Agents = agents
 	}
 	if !flag("fresh_agents", &r.FreshAgents) {
 		return fail("fresh_agents", "is not a boolean")
 	}
 	return r, nil
-}
-
-// agents reads the agents member raw of a requirement: a list of at most
-// maxAgents distinct usernames, each exactly that of an agent assigned to
-// the document's workspace when the document is validated, so that a policy
-// never waits for a reviewer that cannot read the change. An empty list is
-// valid. A violation is returned as its field and reason, a failure of the
-// lookup as the error.
-func (v validator) agents(raw any) (agents []string, field, reason string, err error) {
-	list, ok := raw.([]any)
-	switch {
-	case !ok:
-		return nil, "agents", "is not a list", nil
-	case len(list) > maxAgents:
-		return nil, "agents", fmt.Sprintf("holds more than %d agents", maxAgents), nil
-	}
-	agents = make([]string, 0, len(list))
-	for i, item := range list {
-		name, ok := item.(string)
-		switch {
-		case !ok:
-			return nil, entry("agents", i), "is not a string", nil
-		case slices.Contains(agents, name):
-			return nil, entry("agents", i), "an earlier entry names the same agent", nil
-		}
-		assigned, err := v.users.AssignedAgent(v.ctx, v.workspace, name)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("look up the agent %q of %s: %w", name, v.workspace, err)
-		}
-		if !assigned {
-			return nil, entry("agents", i), "must be the username of an agent assigned to the workspace", nil
-		}
-		agents = append(agents, name)
-	}
-	return agents, "", "", nil
 }
 
 // approver reports whether a is an approver the format knows. A user entry
