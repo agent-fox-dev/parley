@@ -300,9 +300,10 @@ func (s *Service) ReconcileAtStart(ctx context.Context) error {
 
 // RunReconcile runs a pass of the reconciliation every
 // [sandbox].reconcile_interval on the hub's clock, until ctx ends. It
-// returns at once while sandboxes are off.
+// returns at once while sandboxes are off and when Deps.HoldReconcile is
+// set.
 func (s *Service) RunReconcile(ctx context.Context) {
-	if !s.Enabled() || s.client == nil || s.deps.Store == nil {
+	if !s.Enabled() || s.client == nil || s.deps.Store == nil || s.deps.HoldReconcile {
 		return
 	}
 	for {

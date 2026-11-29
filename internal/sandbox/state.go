@@ -108,6 +108,11 @@ type Deps struct {
 	// is not called for them. A test of what precedes the provisioning sets
 	// it.
 	HoldProvisioning bool
+	// HoldReconcile keeps the reconciliation's loop from running: no pass
+	// runs after the one of the start unless the test runs one. A test that
+	// moves the hub's clock sets it, so that no pass of the loop changes
+	// what it checks.
+	HoldReconcile bool
 }
 
 // logger is Deps.Logger, or a logger that writes nothing.

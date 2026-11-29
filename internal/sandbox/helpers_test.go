@@ -762,6 +762,11 @@ func newCreateHub(t *testing.T, rt *runtimetest.Fake, profiles string, provision
 			h.minter.next, d.Mint = d.Mint, h.minter.mint
 			d.NewTimer = func(d time.Duration) sandbox.Timer { return h.timers.track(d, h.clock.NewTimer(d)) }
 			d.HoldProvisioning = !provision
+			// A pass of the loop that ran while a test moves the clock would
+			// fail as lost a ready record the runtime does not hold, or
+			// delete what a failed deletion leaves there; the test of the
+			// loop sets it back.
+			d.HoldReconcile = true
 			d.Limits = func() sandbox.Limits { return h.limits.get(svc.Settings()) }
 			for _, fn := range adjust {
 				fn(d)
@@ -2620,6 +2625,9 @@ func newExecHub(t *testing.T, settings string, edit func(*hubtest.Config)) *exec
 		c.AdjustSandbox(func(d *sandbox.Deps) {
 			d.Now = h.clock.Now
 			d.NewTimer = func(x time.Duration) sandbox.Timer { return h.timers.track(x, h.clock.NewTimer(x)) }
+			// As in a create hub: no pass of the reconciliation's loop runs
+			// while a test moves the clock.
+			d.HoldReconcile = true
 		})
 	}
 	if edit != nil {
