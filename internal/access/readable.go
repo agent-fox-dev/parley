@@ -3,7 +3,6 @@ package access
 import (
 	"context"
 	"fmt"
-	"slices"
 )
 
 // ReadableSet is the set of workspaces a caller can read, which the
@@ -38,8 +37,9 @@ func (s ReadableSet) Level(slug string) Level {
 // Readable builds the readable set of the caller c. The admin token's is
 // the set of all workspaces. A user's holds, each once and in every status,
 // the workspaces they own, the forks of the repositories they own, and the
-// workspaces, forks included, of the active orgs they are a member of, each
-// at the level Level resolves for it; those at LevelNone, such as a fork
+// workspaces, forks included, of the active orgs they are a member of, and
+// the repositories they are assigned to with their forks, each at the level
+// Level resolves for it; those at LevelNone, such as a fork
 // whose owner has no level on its parent, are left out. A caller who is
 // neither gets the empty set. A bound PAT's is its user's set cut down to
 // the workspaces its binding covers; see CoveredSet. A failed read returns
@@ -68,19 +68,41 @@ func (s *Service) Readable(ctx context.Context, c Caller) (ReadableSet, error) {
 			owned = append(owned, rec.Slug)
 		}
 	}
-	forks, err := s.deps.Records.ForksOf(ctx, owned)
+	collected := make(map[string]Record, len(recs))
+	for _, rec := range recs {
+		collected[rec.Slug] = rec
+	}
+	assigned, err := s.assignedRepositories(ctx, c.UserID, collected)
 	if err != nil {
 		return ReadableSet{}, err
 	}
-	collected := make(map[string]Record, len(recs)+len(forks))
-	for _, rec := range slices.Concat(recs, forks) {
+	// The forks of a repository in one of the user's orgs are in recs, by
+	// their org; those of the others are read by their parent.
+	parents := owned
+	for slug, rec := range assigned {
+		if _, held := collected[slug]; !held {
+			collected[slug] = rec
+			parents = append(parents, slug)
+		}
+	}
+	forks, err := s.deps.Records.ForksOf(ctx, parents)
+	if err != nil {
+		return ReadableSet{}, err
+	}
+	for _, rec := range forks {
 		collected[rec.Slug] = rec
 	}
 	levels := userLevels{
 		userID: c.UserID,
 		orgs:   func(context.Context) ([]string, error) { return orgs, nil },
+		// The assignments were read once, above.
+		assigned: func(_ context.Context, slug string) (bool, error) {
+			_, ok := assigned[slug]
+			return ok, nil
+		},
 		// Every repository the user has a level on is collected, because
-		// they own it or it is in one of their active orgs. A parent that
+		// they own it, it is in one of their active orgs or they are
+		// assigned to it. A parent that
 		// is not collected is one the user has no level on, which the
 		// resolver answers as it answers a parent with no record: no level
 		// on the fork. So no record is read twice.
@@ -100,4 +122,32 @@ func (s *Service) Readable(ctx context.Context, c Caller) (ReadableSet, error) {
 		}
 	}
 	return ReadableSet{Entries: entries}, nil
+}
+
+// assignedRepositories returns the records, by slug, of the repositories
+// the user userID is assigned to, taking from held those it holds and
+// reading the others one by one, since an agent is assigned to a handful. A
+// slug whose record is gone or is no repository is left out: an assignment
+// to it grants nothing.
+func (s *Service) assignedRepositories(ctx context.Context, userID string, held map[string]Record) (map[string]Record, error) {
+	if s.deps.Assignments == nil {
+		return nil, nil
+	}
+	slugs, err := s.deps.Assignments.AssignedSlugs(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("read the assignments of the caller: %w", err)
+	}
+	assigned := make(map[string]Record, len(slugs))
+	for _, slug := range slugs {
+		rec, found := held[slug]
+		if !found {
+			if rec, found, err = s.deps.Records.Record(ctx, slug); err != nil {
+				return nil, err
+			}
+		}
+		if found && rec.Kind == KindRepository {
+			assigned[slug] = rec
+		}
+	}
+	return assigned, nil
 }

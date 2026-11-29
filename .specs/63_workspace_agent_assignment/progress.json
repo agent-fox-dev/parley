@@ -3,11 +3,132 @@
   "spec_id": "63",
   "spec_name": "workspace_agent_assignment",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-11-29T00:35:18Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/access:TestLevel_OnARepositoryComesFromTheOwnerAndTheActiveOrgsNeverTheStatus",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            },
+            {
+              "test": "./internal/access:TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/access:TestLevel_OnAForkNeverExceedsTheLevelOnItsParent",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            },
+            {
+              "test": "./internal/access:TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/access:TestLevel_OfAnAgentEndsWithTheNextResolutionAfterItsAssignmentIsRemoved",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            },
+            {
+              "test": "./internal/access:TestLevel_AFailedReadIsAnErrorWithLevelNone",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            },
+            {
+              "test": "./internal/access:TestLevel_ReadsTheSameSourcesForAMissingSlugAsForAnInvisibleRepository",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            },
+            {
+              "test": "./internal/access:TestCheck_GrantsByLevelAndNeedAndRefusesWithoutRunningTheHandler",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/access:TestHub_ShowsAnAgentExactlyTheWorkspacesItIsAssignedToAndTheirForks",
+              "failed": {
+                "at": "2026-11-29T00:16:05Z",
+                "tree": "072b97c58bcddb9280aebb40efe66562f2ad1255"
+              },
+              "passed": {
+                "at": "2026-11-29T00:35:16Z",
+                "tree": "5f7b3ae71b2053cec06f880e7bbac0664f9efba2"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

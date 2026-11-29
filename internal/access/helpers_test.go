@@ -139,10 +139,40 @@ var failingMemberships = access.MembershipsFunc(func(context.Context, string) ([
 	return nil, errRead
 })
 
-// newService is a service bound to records and m.
+// assignments is an assignment source stub: the repositories each user is
+// assigned to. A test that takes an assignment away removes it from the map.
+type assignments map[string][]string
+
+func (a assignments) Assigned(_ context.Context, userID, slug string) (bool, error) {
+	return slices.Contains(a[userID], slug), nil
+}
+
+func (a assignments) AssignedSlugs(_ context.Context, userID string) ([]string, error) {
+	return slices.Clone(a[userID]), nil
+}
+
+// failingAssignments is an assignment source whose every read fails with
+// errRead.
+type failingAssignments struct{}
+
+func (failingAssignments) Assigned(context.Context, string, string) (bool, error) {
+	return false, errRead
+}
+
+func (failingAssignments) AssignedSlugs(context.Context, string) ([]string, error) {
+	return nil, errRead
+}
+
+// newService is a service bound to records and m, in which nobody is
+// assigned to a workspace.
 func newService(records access.RecordReader, m access.Memberships) *access.Service {
+	return newAssignedService(records, m, nil)
+}
+
+// newAssignedService is a service bound to records, m and the assignments a.
+func newAssignedService(records access.RecordReader, m access.Memberships, a access.Assignments) *access.Service {
 	svc := &access.Service{}
-	svc.Bind(access.Deps{Records: records, Memberships: m})
+	svc.Bind(access.Deps{Records: records, Memberships: m, Assignments: a})
 	return svc
 }
 
@@ -251,7 +281,8 @@ func decode(t *testing.T, a answer) envelope {
 }
 
 // readLog records, in order, the reads of the sources it wraps: "record"
-// for the record of one slug, "orgs" for a user's active orgs.
+// for the record of one slug, "orgs" for a user's active orgs, "assigned"
+// for whether a user is assigned to one slug.
 type readLog struct {
 	reads []string
 }
@@ -267,6 +298,21 @@ func (l *readLog) memberships(m access.Memberships) access.Memberships {
 		l.reads = append(l.reads, "orgs")
 		return m.ActiveOrgIDs(ctx, userID)
 	})
+}
+
+// assignments wraps a so that its reads of one assignment are logged.
+func (l *readLog) assignments(a access.Assignments) access.Assignments {
+	return loggedAssignments{Assignments: a, log: l}
+}
+
+type loggedAssignments struct {
+	access.Assignments
+	log *readLog
+}
+
+func (a loggedAssignments) Assigned(ctx context.Context, userID, slug string) (bool, error) {
+	a.log.reads = append(a.log.reads, "assigned")
+	return a.Assignments.Assigned(ctx, userID, slug)
 }
 
 type loggedRecords struct {

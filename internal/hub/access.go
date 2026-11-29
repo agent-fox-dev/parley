@@ -13,10 +13,12 @@ import (
 )
 
 // composeAccess adds the workspace records the access rule reads, with the
-// creating token of a fork, to the transactional store, adds the rule's workspace access check to the access
+// creating token of a fork, and the assignments of agents to workspaces to
+// the transactional store, adds the rule's workspace access check to the access
 // checks, after identity's admin check, and binds the rule in a start hook,
-// before the hub serves its first request, to the records and to the
-// memberships of users in active orgs, which the identity service keeps.
+// before the hub serves its first request, to the records, to the
+// memberships of users in active orgs, which the identity service keeps,
+// and to the assignments.
 // It also refuses, at the start, a route that is public and declares a
 // workspace need, since no access check would run on it.
 // No remover is registered on the identity service: a workspace outlives
@@ -47,6 +49,7 @@ func composeAccess(c *Composition) {
 	c.access = svc
 	c.AddSchemaStep(access.SchemaStep)
 	c.AddSchemaStep(access.CreatingTokenStep)
+	c.AddSchemaStep(access.AssignmentsStep)
 	c.SetBindingGuard(svc.Guard)
 	c.AddAccessCheck(svc.SubsetCheck)
 	c.AddAccessCheck(svc.Check)
@@ -63,7 +66,8 @@ func composeAccess(c *Composition) {
 		events := accessEvents{c}
 		svc.Bind(access.Deps{
 			Records: access.StoreRecords(db), Memberships: activeOrgs(db),
-			Refusals: access.NewRefusalLimiter(events, rt.Now, rt.Logger), Events: events,
+			Assignments: access.StoreAssignments(db),
+			Refusals:    access.NewRefusalLimiter(events, rt.Now, rt.Logger), Events: events,
 			Store: rt.Store, Now: rt.Now, Logger: rt.Logger,
 		})
 		c.Events().SetCoverage(coverage(svc))
