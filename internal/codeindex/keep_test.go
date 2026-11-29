@@ -18,7 +18,7 @@ func TestKeep_HasTheIndexAfterARestartWithoutBuildingIt(t *testing.T) {
 	before := w.indexed(t, "demo")
 
 	w.Restart(t)
-	w.pass(t)
+	w.MaintenancePass(t)
 	after := w.record(t, "demo")
 	if after.IndexedSHA != head || !after.BuiltAt.Equal(*before.BuiltAt) || after.FilesIndexed != before.FilesIndexed {
 		t.Errorf("after the restart the record = %+v, want it as it was, %+v", after, before)
@@ -93,7 +93,7 @@ func TestKeep_KeepsTheIndexOfAnArchivedWorkspace(t *testing.T) {
 	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/demo/archive", w.key, nil); status != http.StatusOK {
 		t.Fatalf("archive demo = %d %s, want 200", status, body)
 	}
-	w.pass(t)
+	w.MaintenancePass(t)
 	if after := w.record(t, "demo"); after.IndexedSHA != head || !after.BuiltAt.Equal(*before.BuiltAt) {
 		t.Errorf("after the archive the record = %+v, want it as it was, %+v", after, before)
 	}
@@ -128,10 +128,12 @@ func TestKeep_RemovesEverythingOfADeletedWorkspace(t *testing.T) {
 		t.Errorf("after the delete the record of demo = %+v, want none", rec)
 	}
 	s.waitEnded(t, held)
-	w.pass(t)
-	if got := w.entries(t, "demo"); len(got) != 0 {
-		t.Errorf("after the delete and a maintenance pass the code index directory holds %q of demo, want nothing", got)
-	}
+	// The ended build may write until it returns, which no job row shows
+	// after the delete; what it wrote goes with the next pass.
+	hubtest.Eventually(t, "a maintenance pass to leave nothing of demo in the code index directory", func() bool {
+		w.MaintenancePass(t)
+		return len(w.entries(t, "demo")) == 0
+	})
 
 	// The slug is taken again by another repository.
 	release()
@@ -166,7 +168,10 @@ func TestKeep_RemovesTheIndexOfAWorkspaceWhoseSettingIsTurnedOff(t *testing.T) {
 		t.Fatalf("PATCH code_index false = %d %s, want 200", status, body)
 	}
 	s.waitEnded(t, held)
-	w.pass(t)
+	// The ended build's job leaves the queue once its handler has returned,
+	// which no maintenance pass waits for.
+	hubtest.Eventually(t, "the ended build to leave the queue", func() bool { return len(w.jobs(t, "demo")) == 0 })
+	w.MaintenancePass(t)
 	check := func(when string) {
 		t.Helper()
 		if got := w.entries(t, "demo"); len(got) != 0 {
@@ -180,7 +185,7 @@ func TestKeep_RemovesTheIndexOfAWorkspaceWhoseSettingIsTurnedOff(t *testing.T) {
 		}
 	}
 	check("after one maintenance pass")
-	w.pass(t)
+	w.MaintenancePass(t)
 	check("after a second pass")
 	if n := w.builds(t); n["failed"] != 0 {
 		t.Errorf("builds by outcome = %v, want the build that was ended counted under none", n)

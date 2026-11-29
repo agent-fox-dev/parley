@@ -214,7 +214,7 @@ func codeIndexBuilds(t *testing.T, h *hubtest.Hub) map[string]float64 {
 // index of the workspace off and it is gone after a maintenance pass.
 func TestCodeIndex_FollowsALandSurvivesARestartAndGoesWithItsSetting(t *testing.T) {
 	parallel(t)
-	h := startLifecycleHubExtra(t, hubExtra{TOML: codeIndexOn, MaintenanceInterval: 200 * time.Millisecond})
+	h := startLifecycleHubExtra(t, hubExtra{TOML: codeIndexOn, ManualMaintenance: true})
 	status := func() ran { return h.runAs(t, h.key, "scm", "code-index", "demo") }
 
 	agent := cloneAs(t, h.forkHub, h.agent, "demo--t1")
@@ -248,8 +248,7 @@ func TestCodeIndex_FollowsALandSurvivesARestartAndGoesWithItsSetting(t *testing.
 	if after.IndexedSHA == nil || *after.IndexedSHA != landed || after.BuiltAt == nil || *after.BuiltAt != *st.BuiltAt {
 		t.Errorf("after the restart parley scm code-index demo printed %+v, want the index of %s built at %s as before", after, landed, *st.BuiltAt)
 	}
-	// A maintenance pass has run by now; it found nothing to build.
-	time.Sleep(500 * time.Millisecond)
+	h.MaintenancePass(t)
 	if n := codeIndexBuilds(t, h.Hub); n["ok"] != 0 || n["partial"] != 0 || n["failed"] != 0 {
 		t.Errorf("builds after the restart = %v, want none", n)
 	}
@@ -258,10 +257,7 @@ func TestCodeIndex_FollowsALandSurvivesARestartAndGoesWithItsSetting(t *testing.
 		t.Fatalf("workspace update --setting code_index=false exited %d: %s", r.code, r.stderr)
 	}
 	off := codeIndexUntil(t, status, "off")
-	waitUntil(10*time.Second, func() bool {
-		_, err := os.Stat(filepath.Dir(filepath.Dir(tree)))
-		return os.IsNotExist(err)
-	})
+	h.MaintenancePass(t)
 	if _, err := os.Stat(filepath.Dir(filepath.Dir(tree))); !os.IsNotExist(err) || off.Enabled {
 		t.Errorf("after the setting was turned off the status is %+v and the directory of demo is there (%v), want off and nothing of demo left", off, err)
 	}

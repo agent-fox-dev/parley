@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,20 +15,13 @@ import (
 func TestRecordCleanup_RemovesTheRecordsDeletedMoreThanADayAgo(t *testing.T) {
 	t.Parallel()
 	purged := &idLog{}
-	var passes atomic.Int64
 	h := newExecHub(t, "", func(cfg *hubtest.Config) {
-		cfg.MaintenanceInterval = 20 * time.Millisecond
+		cfg.ManualMaintenance = true
 		compose := cfg.Compose
 		cfg.Compose = func(c *hub.Composition) {
 			compose(c)
 			c.Sandbox().RegisterPurgeHook(func(_ context.Context, _ *sql.Tx, id string) error {
 				purged.add(id)
-				return nil
-			})
-			// A task under a name the maintenance order does not know runs
-			// after those it knows, the record cleanup among them.
-			c.AddMaintenanceTask("cleanup_test_pass", func(context.Context, *hub.Runtime) error {
-				passes.Add(1)
 				return nil
 			})
 		}
@@ -54,8 +46,7 @@ func TestRecordCleanup_RemovesTheRecordsDeletedMoreThanADayAgo(t *testing.T) {
 			r.State, r.EndedAt, r.CreatedAt, r.UpdatedAt = row.state, &ended, ended, ended
 		})
 	}
-	from := passes.Load()
-	hubtest.Eventually(t, "a maintenance pass", func() bool { return passes.Load() >= from+2 })
+	h.MaintenancePass(t)
 	for i, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			a := h.call(t, http.MethodGet, sandboxPath("ws", ids[i]), h.key, nil)

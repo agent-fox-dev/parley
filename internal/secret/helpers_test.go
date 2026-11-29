@@ -389,29 +389,6 @@ func metadataOf(t *testing.T, ev event.Record) map[string]string {
 	return meta
 }
 
-// passEnd adds to c a maintenance task that marks the end of each pass on
-// ended, a channel with room for one mark. Tasks added after the hub's own
-// run last in a pass.
-func passEnd(c *hub.Composition, ended chan struct{}) {
-	c.AddMaintenanceTask("test-pass-end", func(context.Context, *hub.Runtime) error {
-		select {
-		case ended <- struct{}{}:
-		default:
-		}
-		return nil
-	})
-}
-
-// waitPass waits up to 5 s for the mark of a pass's end.
-func waitPass(t *testing.T, ended chan struct{}) {
-	t.Helper()
-	select {
-	case <-ended:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the maintenance pass did not end within 5 s")
-	}
-}
-
 // stopAndRead stops the hub and returns what it kept and wrote: every file
 // of its data directory, the database and its -wal and -shm files among
 // them, and its log, by where it was.

@@ -23,10 +23,10 @@ import (
 // own. Every pass looks at every sandbox, so a row leaves the records and
 // the runtime agreeing for the rows after it. The rows that make the
 // runtime fail change it for the whole hub, so no row runs in parallel, and
-// the restart comes last.
+// the restart comes last. The reconciliation's loop runs, as in parleyd.
 func TestReconcile(t *testing.T) {
 	t.Parallel()
-	h := startCheckpointHub(t)
+	h := startCheckpointHub(t, func(d *sandbox.Deps) { d.HoldReconcile = false })
 	ctx := context.Background()
 	fake := h.rt.Client("parley", nil)
 	pass := func(t *testing.T) {

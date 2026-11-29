@@ -52,7 +52,7 @@ func TestFeatureOff_BuildsNothingAndUsesNoDisk(t *testing.T) {
 	w := newWorld(t, "")
 	w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n"})
 	w.commit(t, "demo", "main", map[string]string{"b.go": "package a\n"})
-	w.pass(t)
+	w.MaintenancePass(t)
 
 	if _, err := os.Stat(filepath.Join(w.dataDir, codeindex.DirName)); !os.IsNotExist(err) {
 		t.Errorf("the data directory holds %s (%v), want no directory for the code index", codeindex.DirName, err)

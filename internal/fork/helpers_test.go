@@ -777,19 +777,13 @@ func (r *remover) ChangesFrom(_ context.Context, slug string) ([]fork.SourceChan
 func newRemovalWorld(t *testing.T, more ...func(*hub.Composition)) (*world, *remover) {
 	t.Helper()
 	r := &remover{changes: map[string][]fork.SourceChange{}, live: map[string]bool{}}
-	// settled is closed by a task that maintenance runs after the ones it
-	// knows by name, fork_expiry among them; a restart's pass runs it again.
-	settled := make(chan struct{})
-	var once sync.Once
-	w := newWorldWith(t, hubtest.Config{Env: map[string]string{secret.EnvCurrentKey: secretKey}, Compose: func(c *hub.Composition) {
+	// A restart, too, returns once its first pass has ended.
+	cfg := hubtest.Config{Env: map[string]string{secret.EnvCurrentKey: secretKey}, ManualMaintenance: true}
+	cfg.Compose = func(c *hub.Composition) {
 		c.Workspaces().Teardown().RegisterRemover(r.remove)
 		c.Workspaces().Teardown().RegisterSessionCloser(r)
 		c.Forks().RegisterSandboxes(r)
 		c.Forks().RegisterChangeReader(r)
-		c.AddMaintenanceTask("removal_world_settled", func(context.Context, *hub.Runtime) error {
-			once.Do(func() { close(settled) })
-			return nil
-		})
 		stopping := c.ShuttingDown()
 		c.AdjustForks(func(d *fork.Deps) {
 			// The stop cancels the loop's context before it closes stopping,
@@ -812,10 +806,10 @@ func newRemovalWorld(t *testing.T, more ...func(*hub.Composition)) (*world, *rem
 		for _, fn := range more {
 			fn(c)
 		}
-	}})
+	}
+	w := newWorldWith(t, cfg)
 	// Read at each call, since a restart opens the store again.
 	r.store = func() *sql.DB { return w.Store.Main() }
-	within(t, "the maintenance loop's first pass", func() { <-settled })
 	return w, r
 }
 

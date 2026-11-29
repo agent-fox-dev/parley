@@ -21,7 +21,9 @@ import (
 // context to end.
 func TestShutdown_EndsTheBackgroundWorkWithoutTouchingTheRuntimeOrARecord(t *testing.T) {
 	t.Parallel()
-	h := startCheckpointHub(t)
+	// The reconciliation's loop runs, as in parleyd, so that this test's own
+	// loop runs too.
+	h := startCheckpointHub(t, func(d *sandbox.Deps) { d.HoldReconcile = false })
 	// The hub's own loops are waiting for the clock, which does not move, so
 	// that what follows is the work this test starts and stops.
 	hubtest.Eventually(t, "the hub's loops to wait a minute", func() bool { return h.timers.created(time.Minute) == 2 })
