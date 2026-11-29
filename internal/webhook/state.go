@@ -99,9 +99,13 @@ func (c *Component) giveUp(ctx context.Context, sub Subscription, d delivery, at
 		if err != nil || !turned {
 			return err
 		}
+		var failure any // null in the metadata when the attempt had no error text
+		if out.failure != "" {
+			failure = out.failure
+		}
 		_, err = c.emitSystem(ctx, tx, EventFailing, sub, map[string]any{
 			"webhook_id": sub.ID, "host": hostOf(sub.URL), "seq": d.Seq, "failing_since": timefmt.Time(since),
-			"response_code": nullIfZero(int64(out.responseCode)), "error": nullIfEmpty(out.failure),
+			"response_code": nullIfZero(int64(out.responseCode)), "error": failure,
 		})
 		return err
 	})

@@ -153,22 +153,14 @@ func (u landUsers) User(ctx context.Context, id string) (string, bool, error) {
 	case err != nil:
 		return "", false, err
 	}
-	if user.Status == identity.StatusBlocked {
+	ok, err := identity.MayAct(ctx, u.store.Main(), user)
+	switch {
+	case errors.Is(err, identity.ErrNotFound):
 		return user.Username, false, nil
+	case err != nil:
+		return "", false, err
 	}
-	if user.Kind == identity.KindAgent {
-		manager, err := identity.UserByID(ctx, u.store.Main(), user.ManagedBy)
-		switch {
-		case errors.Is(err, identity.ErrNotFound):
-			return user.Username, false, nil
-		case err != nil:
-			return "", false, err
-		}
-		if manager.Status == identity.StatusBlocked {
-			return user.Username, false, nil
-		}
-	}
-	return user.Username, true, nil
+	return user.Username, ok, nil
 }
 
 // AutoLander returns the hub's automatic lander, which runs once its start

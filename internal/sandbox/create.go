@@ -346,7 +346,7 @@ func (s *Service) newRecord(ctx context.Context, tx *sql.Tx, in CreateInput, req
 	case in.Purpose != nil:
 		purpose = cutRunes(*in.Purpose, maxPurposeRune)
 	}
-	creator := Creator{ActorType: actorType(in.Caller), ActorID: in.Caller.User.ID, Username: in.Caller.User.Username}
+	creator := Creator{ActorType: actorOf(in.Caller), ActorID: in.Caller.User.ID, Username: in.Caller.User.Username}
 	return Record{
 		ID: NewID(), Workspace: w.Slug, SessionID: session, Profile: p.Name, Purpose: purpose,
 		State: StateProvisioning, Command: req.command, Env: req.env, Checkout: checkout,
@@ -355,14 +355,6 @@ func (s *Service) newRecord(ctx context.Context, tx *sql.Tx, in CreateInput, req
 		RestoredFrom: req.restoreFrom, Labels: req.labels, CreatedBy: creator, CreatedAt: now, UpdatedAt: now,
 		Snapshot: snapshot, UserID: in.Caller.User.ID, OrgID: w.OrgID, FamilyRoot: FamilyRoot(w), Marker: MarkerCreate,
 	}, nil
-}
-
-// actorType is the event actor type of the caller p, a user's credential.
-func actorType(p identity.Principal) string {
-	if p.Type == identity.TypePAT {
-		return event.ActorPAT
-	}
-	return event.ActorAPIKey
 }
 
 // cutRunes is s cut to its first n characters.

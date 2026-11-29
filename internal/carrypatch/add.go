@@ -327,14 +327,8 @@ func actorOf(r *http.Request) (actor, error) {
 // actorOfPrincipal is the caller p as an event's actor: the credential
 // type, and the user's id, none for the admin token.
 func actorOfPrincipal(p identity.Principal) actor {
-	a := actor{typ: p.Type}
-	if p.Type == identity.TypeAdmin {
-		a.typ = event.ActorAdminToken
-	}
-	if p.User != nil {
-		a.id = &p.User.ID
-	}
-	return a
+	typ, id := event.ActorOf(p)
+	return actor{typ: typ, id: id}
 }
 
 // submitter is the actor as the submitter of a rebuild it calls for: a

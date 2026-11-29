@@ -139,6 +139,10 @@ func PathNotAllowed(message string) *Error { return NewError("path_not_allowed",
 // WorkspaceArchived is a change asked of an archived workspace (409).
 func WorkspaceArchived(message string) *Error { return NewError("workspace_archived", 409, message) }
 
+// NotSupportedOnFork is an operation asked of a task fork that only a
+// repository has (400).
+func NotSupportedOnFork(message string) *Error { return NewError("not_supported_on_fork", 400, message) }
+
 // contentTypeJSON is the content type of every JSON body the server writes.
 const contentTypeJSON = "application/json; charset=utf-8"
 

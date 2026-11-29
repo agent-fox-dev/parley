@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // maxAgents is how many agents one user manages at most, blocked ones
@@ -86,7 +87,7 @@ func CreateAgent(ctx context.Context, tx *sql.Tx, managerID, username, fullName 
 (id, username, email, full_name, role, status, provider, provider_id, kind, managed_by, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
 		u.ID, u.Username, u.ID, u.FullName, u.Role, u.Status, u.ID, u.Kind, u.ManagedBy, now.UnixNano(), now.UnixNano())
-	if isUniqueViolation(err) {
+	if store.IsUniqueViolation(err) {
 		// The checks above leave this only to an id drawn twice.
 		return User{}, conflictError{"the user is taken"}
 	}
@@ -192,14 +193,21 @@ func (s *Service) listAgents(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
+// requestedAgent is the agent the :username of r names among those of the
+// caller, read outside any transaction, after the credential rule of the
+// agent routes.
+func (s *Service) requestedAgent(r *http.Request) (User, error) {
+	manager, err := agentCaller(r)
+	if err != nil {
+		return User{}, err
+	}
+	return managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+}
+
 // getAgent answers GET /user/agents/:username with the User object of the
 // agent, active or blocked.
 func (s *Service) getAgent(w http.ResponseWriter, r *http.Request) error {
-	manager, err := agentCaller(r)
-	if err != nil {
-		return err
-	}
-	u, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	u, err := s.requestedAgent(r)
 	if err != nil {
 		return err
 	}
@@ -399,11 +407,7 @@ WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at >
 // listAgentTokens answers GET /user/agents/:username/tokens: a page of the
 // agent's tokens in any state, newest first as GET /user/tokens lists.
 func (s *Service) listAgentTokens(w http.ResponseWriter, r *http.Request) error {
-	manager, err := agentCaller(r)
-	if err != nil {
-		return err
-	}
-	agent, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	agent, err := s.requestedAgent(r)
 	if err != nil {
 		return err
 	}
@@ -415,11 +419,7 @@ func (s *Service) listAgentTokens(w http.ResponseWriter, r *http.Request) error 
 // 200 with the token; a revoked token is answered as it is, and a token
 // that is not this agent's as a missing one.
 func (s *Service) revokeAgentToken(w http.ResponseWriter, r *http.Request) error {
-	manager, err := agentCaller(r)
-	if err != nil {
-		return err
-	}
-	agent, err := managedAgent(r.Context(), s.deps.Store.Main(), manager, server.Param(r, "username"))
+	agent, err := s.requestedAgent(r)
 	if err != nil {
 		return err
 	}

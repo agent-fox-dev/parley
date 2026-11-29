@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/metrics"
 )
 
@@ -49,7 +50,7 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 	quickIn := newInbox(t, quick.answer)
 	atOnce := w.subscribe(t, demo, map[string]any{"url": quickIn.url(), "types": []string{"parley.test.once"}})
 	w.emit(t, demo, "parley.test.once", "")
-	waitFor(t, "the first event to be delivered", func() bool { return w.settled(t, atOnce) })
+	hubtest.Eventually(t, "the first event to be delivered", func() bool { return w.settled(t, atOnce) })
 
 	// Failing twice, then delivered.
 	flaky := answeringWith(http.StatusInternalServerError)
@@ -60,7 +61,7 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 	second := w.retrying(t, twice, 2)
 	flaky.set(http.StatusOK)
 	w.clock.advance(timeAt(second.nextAttemptAt.Int64).Sub(w.clock.Now()))
-	waitFor(t, "the third attempt to deliver the event", func() bool { return w.settled(t, twice) })
+	hubtest.Eventually(t, "the third attempt to deliver the event", func() bool { return w.settled(t, twice) })
 
 	// Given up a day after its first attempt.
 	lost := w.subscribe(t, demo, map[string]any{"url": failingInbox(t).url(), "types": []string{"parley.test.lost"}})
@@ -174,7 +175,7 @@ func TestMetrics_CountAnAttemptOnceWhenItsDeliveryEndedMeanwhile(t *testing.T) {
 			total := func() float64 {
 				return w.metrics.deliveries("ok") + w.metrics.deliveries("retry") + w.metrics.deliveries("failed")
 			}
-			waitFor(t, "the attempt to be counted", func() bool { return total() > before["ok"]+before["retry"]+before["failed"] })
+			hubtest.Eventually(t, "the attempt to be counted", func() bool { return total() > before["ok"]+before["retry"]+before["failed"] })
 			time.Sleep(20 * time.Millisecond)
 			for _, r := range []string{"ok", "retry", "failed"} {
 				want := before[r]

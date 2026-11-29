@@ -399,18 +399,11 @@ type Deps struct {
 type Component struct {
 	deps Deps
 
-	mu        sync.RWMutex
-	sessions  SessionLinker
-	stack     StackLinker
-	evaluator LandingEvaluator
-	observers []VersionObserver
-	landings  LandingObserver
-	guard     AutoLandGuard
-	activity  ForkActivity
-	restacker Restacker
-	// versionGuard judges the version of a manual restack.
-	versionGuard VersionGuard
-	expanders    map[string]Expander
+	mu sync.RWMutex
+	// co are the registered collaborators, which an operation reads once,
+	// as a snapshot (collaborators).
+	co        collaborators
+	expanders map[string]Expander
 
 	// merge holds the scheduled mergeability checks.
 	merge    mergeWorker

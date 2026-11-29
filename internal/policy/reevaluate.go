@@ -86,7 +86,11 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 	if err != nil {
 		return Result{}, 0, err
 	}
-	res, rev, err := c.evaluate(ctx, tx, ch, ch.Version, cause, c)
+	files, err := c.filesOf(ctx, ch)
+	if err != nil {
+		return Result{}, 0, err
+	}
+	res, rev, err := c.evaluate(ctx, tx, ch, ch.Version, cause, listedFiles(files))
 	if err != nil {
 		return Result{}, 0, err
 	}

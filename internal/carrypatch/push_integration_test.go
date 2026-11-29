@@ -186,7 +186,7 @@ func TestGitPush_ForwardsPatchBranchesToOriginAndRefusesThePushWhenOriginRefuses
 	if got := f.origin.Head("patch/a"); got != a3 {
 		t.Errorf("origin's patch/a = %q, want the forwarded %s", got, a3)
 	}
-	waitFor(t, "origin's head of patch/a recorded in the hub's copy", func() bool {
+	hubtest.Eventually(t, "origin's head of patch/a recorded in the hub's copy", func() bool {
 		return refIn(f.copy, "refs/remotes/origin/patch/a") == a3
 	})
 }
@@ -236,7 +236,7 @@ func TestGitPush_QueuesARebuildOnlyAfterTheClientHasItsAnswer(t *testing.T) {
 		t.Errorf("rebuilds %v queued while the enqueue is held, want none yet", got)
 	}
 	close(held.release)
-	waitFor(t, "the rebuild of the push", func() bool { return len(pushed()) == 1 })
+	hubtest.Eventually(t, "the rebuild of the push", func() bool { return len(pushed()) == 1 })
 	if got, want := fmt.Sprint(pushed()), fmt.Sprint([]wantCall{{f.slug, "system:push", nil}}); got != want {
 		t.Errorf("rebuild calls %s, want %s", got, want)
 	}
@@ -245,7 +245,7 @@ func TestGitPush_QueuesARebuildOnlyAfterTheClientHasItsAnswer(t *testing.T) {
 	if out, err := f.push(t, f.key, "--push-option=parley.session="+session, a3+":refs/heads/patch/a"); err != nil {
 		t.Fatalf("git push of patch/a with a session failed: %v\n%s", err, out)
 	}
-	waitFor(t, "the rebuild of the push with a session", func() bool { return len(pushed()) == 2 })
+	hubtest.Eventually(t, "the rebuild of the push with a session", func() bool { return len(pushed()) == 2 })
 	if got, want := pushed()[1].String(), (wantCall{f.slug, "system:push", ptr(session)}).String(); got != want {
 		t.Errorf("the second rebuild call %s, want %s", got, want)
 	}
@@ -310,7 +310,7 @@ func TestGitPush_APatchBranchIsRebuiltAndMirroredAndTheIntegrationBranchStaysThe
 	if got := refIn(f.copy, "refs/heads/patch/tls"); got != tls {
 		t.Errorf("hub's patch/tls = %s, want the pushed %s", got, tls)
 	}
-	waitFor(t, "the mirror of patch/tls to origin", func() bool { return f.origin.Head("patch/tls") == tls })
+	hubtest.Eventually(t, "the mirror of patch/tls to origin", func() bool { return f.origin.Head("patch/tls") == tls })
 	if got := f.listRebuilds(t, pat); len(got) != 1 || got[0].SubmittedBy != "system:push" {
 		t.Errorf("rebuilds of %s = %+v, want one submitted by system:push", f.slug, got)
 	}
@@ -446,14 +446,14 @@ func TestLand_APatchBranchLandedOnIsRebuiltWithTheLandingsSessionAndMirrored(t *
 		t.Errorf("origin's patch/tls = %s while the enqueue is held, want the mirror not run yet", got)
 	}
 	close(held.release)
-	waitFor(t, "the rebuild of the land", func() bool { return len(f.listRebuilds(t, pat)) == 1 })
+	hubtest.Eventually(t, "the rebuild of the land", func() bool { return len(f.listRebuilds(t, pat)) == 1 })
 	if got := f.listRebuilds(t, pat); got[0].SubmittedBy != "system:land" {
 		t.Errorf("rebuilds of %s = %+v, want one submitted by system:land", f.slug, got)
 	}
 	if evs := f.rebuildEvents(t, f.slug, carrypatch.EventRebuildEnqueue); len(evs) != 1 || evs[0].SessionID == nil || *evs[0].SessionID != session {
 		t.Errorf("%s events = %+v, want one of the session %s", carrypatch.EventRebuildEnqueue, evs, session)
 	}
-	waitFor(t, "the mirror of patch/tls to origin", func() bool { return f.origin.Head("patch/tls") == attempt.LandedSHA })
+	hubtest.Eventually(t, "the mirror of patch/tls to origin", func() bool { return f.origin.Head("patch/tls") == attempt.LandedSHA })
 }
 
 // listRebuilds is the rebuild list of the workspace as GET

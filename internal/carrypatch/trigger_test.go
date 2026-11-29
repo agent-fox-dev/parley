@@ -370,7 +370,7 @@ func TestTrigger_RunsTheTriggersOfOneWorkspaceOneAtATime(t *testing.T) {
 	hubtest.WaitClosed(t, held.enteredBy("demo"), "the first trigger of demo in the enqueue")
 	run("demo")
 	run("other")
-	waitFor(t, "the trigger of other in the enqueue", func() bool { return len(f.rebuilds.callsOf("other")) == 1 })
+	hubtest.Eventually(t, "the trigger of other in the enqueue", func() bool { return len(f.rebuilds.callsOf("other")) == 1 })
 	time.Sleep(20 * time.Millisecond)
 	if n := len(held.entered); n != 0 {
 		t.Errorf("a second trigger of demo reached the enqueue while the first was still in it")
@@ -463,16 +463,4 @@ type countingEvents struct{ count atomic.Int64 }
 func (e *countingEvents) Emit(context.Context, *sql.Tx, event.Input) (event.Record, error) {
 	e.count.Add(1)
 	return event.Record{}, nil
-}
-
-// waitFor fails the test unless cond holds within 10 s.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }

@@ -8,9 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
-
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
@@ -169,7 +166,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 
 		ch.Stats.Commits, ch.Stats.FilesChanged, ch.Stats.Insertions, ch.Stats.Deletions, string(paths),
 		ch.PathsTruncated, string(landing), ch.AutoLand, string(labels), ch.Reverts,
 		ch.CreatedAt.UnixNano(), ch.UpdatedAt.UnixNano())
-	if isUniqueViolation(err) {
+	if store.IsUniqueViolation(err) {
 		return errSourceTaken
 	}
 	if err != nil {
@@ -576,11 +573,4 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
-}
-
-// isUniqueViolation reports whether err is SQLite refusing a duplicate of a
-// unique index or primary key.
-func isUniqueViolation(err error) bool {
-	var e *sqlite.Error
-	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 }

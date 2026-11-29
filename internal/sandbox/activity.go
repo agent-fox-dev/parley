@@ -211,10 +211,8 @@ func (s *Service) newActivity(ctx context.Context, w *answerWriter, u useRequest
 
 // actorOf is the event actor type of the caller p.
 func actorOf(p identity.Principal) string {
-	if p.Type == identity.TypeAdmin {
-		return event.ActorAdminToken
-	}
-	return actorType(p)
+	typ, _ := event.ActorOf(p)
+	return typ
 }
 
 // start records that the operation of kind started now, as activity of

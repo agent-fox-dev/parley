@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // retryWaits are the waits after the first twelve failed attempts of a
@@ -50,7 +52,7 @@ func TestRetry_WaitsLongerAfterEachFailureUntilADayAfterTheFirstAttempt(t *testi
 				n, r, last, first)
 		}
 		if n == len(retryWaits) {
-			waitFor(t, "twelve retries to be reported", func() bool { return w.metrics.deliveries("retry") == 12 })
+			hubtest.Eventually(t, "twelve retries to be reported", func() bool { return w.metrics.deliveries("retry") == 12 })
 		}
 		if last.Add(time.Hour).After(deadline) {
 			// The last attempt within the day: what its failure does is the
@@ -187,7 +189,7 @@ func TestGiveUp_EndsAnEventADayAfterItsFirstAttemptAndGoesOnWithTheNext(t *testi
 		e.ResourceID != id || !reflect.DeepEqual(e.Metadata, want) {
 		t.Errorf("failing event = %+v, want actor system on %s, resource event_webhook %s, metadata %v", e, demo, id, want)
 	}
-	waitFor(t, "the given-up event to be reported failed", func() bool { return w.metrics.deliveries("failed") == 1 })
+	hubtest.Eventually(t, "the given-up event to be reported failed", func() bool { return w.metrics.deliveries("failed") == 1 })
 
 	w.retryWhile(t, id, func(time.Time) bool { return true })
 	ds = w.deliveries(t, id)
@@ -200,7 +202,7 @@ func TestGiveUp_EndsAnEventADayAfterItsFirstAttemptAndGoesOnWithTheNext(t *testi
 	if n := len(w.events(t, "parley.webhook.failing")); n != 1 {
 		t.Errorf("the log holds %d parley.webhook.failing events after a second give-up, want still 1", n)
 	}
-	waitFor(t, "both given-up events to be reported failed", func() bool { return w.metrics.deliveries("failed") == 2 })
+	hubtest.Eventually(t, "both given-up events to be reported failed", func() bool { return w.metrics.deliveries("failed") == 2 })
 }
 
 func TestRecovery_ASuccessClearsFailingSinceAndMakesTheSubscriptionActive(t *testing.T) {
@@ -239,7 +241,7 @@ func TestRecovery_ASuccessClearsFailingSinceAndMakesTheSubscriptionActive(t *tes
 
 			receiver.set(http.StatusOK)
 			w.clock.advance(timeAt(d.nextAttemptAt.Int64).Sub(w.clock.Now()))
-			waitFor(t, "the pending delivery to succeed", func() bool { return w.settled(t, id) })
+			hubtest.Eventually(t, "the pending delivery to succeed", func() bool { return w.settled(t, id) })
 			if r := w.row(t, id); r.state != "active" || r.failingSince.Valid || r.lastStatus.String != "succeeded" {
 				t.Errorf("after the success the subscription is %+v, want active, no failing_since, last_status succeeded", r)
 			}
@@ -291,7 +293,7 @@ func TestDisable_SwitchesOffASubscriptionFailingForThreeDays(t *testing.T) {
 			}
 
 			w.clock.advance(check.Sub(w.clock.Now()))
-			waitFor(t, "the subscription to be disabled", func() bool { return w.row(t, id).state == "disabled" })
+			hubtest.Eventually(t, "the subscription to be disabled", func() bool { return w.row(t, id).state == "disabled" })
 			for _, d := range w.deliveries(t, id) {
 				if d.status == "pending" || d.nextAttemptAt.Valid || d.id == pending && d.status != "failed" {
 					t.Errorf("after the disabling delivery %+v is left, want every delivery ended with no next attempt", d)
@@ -355,7 +357,7 @@ func TestSwitchOn_ResumesADisabledSubscriptionAfterTheSwitchAndKeepsAFailingOnes
 			t.Errorf("position after the switch-on = %d, want the seq of its update event %d", r.position, on.Seq)
 		}
 		e3 := w.emit(t, demo, "parley.test.three", "")
-		waitFor(t, "the loop to deliver the event written after the switch-on", func() bool { return w.settled(t, id) })
+		hubtest.Eventually(t, "the loop to deliver the event written after the switch-on", func() bool { return w.settled(t, id) })
 		if seqs := in.seqs(); !reflect.DeepEqual(seqs, []int64{e0, e3}) {
 			t.Errorf("the receiver got seqs %v, want e0 %d before the switch-off and e3 %d after the switch-on alone", seqs, e0, e3)
 		}

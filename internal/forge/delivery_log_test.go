@@ -80,7 +80,7 @@ func (lw *logWorld) recordAt(t *testing.T, at time.Time, slug, id, eventName str
 func (lw *logWorld) pass(t *testing.T) {
 	t.Helper()
 	from := lw.passes.Load()
-	waitUntil(t, "a maintenance pass", func() bool { return lw.passes.Load() >= from+2 })
+	hubtest.Eventually(t, "a maintenance pass", func() bool { return lw.passes.Load() >= from+2 })
 }
 
 // deliveries sends GET on the delivery log of slug with the query and
@@ -302,7 +302,7 @@ func TestDeliveryPruning_ReportsTheStoresErrorAndPrunesAtTheNextPass(t *testing.
 	lw.recordAt(t, now.Add(-time.Hour), "demo", "recent", "ping", []byte(`{}`))
 	lw.clock.set(now)
 
-	waitUntil(t, "the pruning task's failure in the log", func() bool {
+	hubtest.Eventually(t, "the pruning task's failure in the log", func() bool {
 		return lw.hasLogLine(map[string]string{"msg": "maintenance task failed", "task": "forge_delivery_pruning", "error": "deliveries are locked"})
 	})
 	if got := deliveryIDs(lw.deliveries(t, "demo", "", lw.Token).Items); !slices.Equal(got, []string{"recent", "old"}) {

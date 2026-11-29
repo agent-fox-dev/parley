@@ -259,15 +259,10 @@ func eventInput(ctx context.Context, t target) (event.Input, error) {
 		in.Workspace = &slug
 	}
 	p, ok := identity.PrincipalOf(ctx)
-	switch {
-	case ok && p.Type == identity.TypeAdmin:
-		in.ActorType = event.ActorAdminToken
-	case ok && p.User != nil:
-		id := p.User.ID
-		in.ActorType, in.ActorID = p.Type, &id
-	default:
+	if !ok || p.Type != identity.TypeAdmin && p.User == nil {
 		return event.Input{}, errNoCaller
 	}
+	in.ActorType, in.ActorID = event.ActorOf(p)
 	return in, nil
 }
 

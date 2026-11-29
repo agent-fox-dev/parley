@@ -66,7 +66,7 @@ func InsertAssignment(ctx context.Context, tx *sql.Tx, a Assignment) error {
 INSERT INTO workspace_agent_assignments (workspace_slug, user_id, assigned_by, created_at)
 VALUES (?, ?, ?, ?)
 ON CONFLICT (workspace_slug, user_id) DO NOTHING`,
-		a.WorkspaceSlug, a.UserID, nullable(a.AssignedBy), a.CreatedAt.UnixNano())
+		a.WorkspaceSlug, a.UserID, store.NullString(a.AssignedBy), a.CreatedAt.UnixNano())
 	if err != nil {
 		return fmt.Errorf("insert the assignment of %q to %q: %w", a.UserID, a.WorkspaceSlug, err)
 	}
@@ -78,6 +78,26 @@ ON CONFLICT (workspace_slug, user_id) DO NOTHING`,
 		return fmt.Errorf("insert the assignment of %q to %q: %w", a.UserID, a.WorkspaceSlug, ErrDuplicateAssignment)
 	}
 	return nil
+}
+
+// AssignedAgent is the id of the user of kind agent whose username is
+// exactly username and who is assigned to the workspace slug, read through
+// q, so that a read inside the transaction that removes an assignment or
+// deletes an agent no longer finds it. found is false when nobody has the
+// username, when its user is a person, and when the agent is not assigned
+// to slug. It reads the users identity keeps, so it needs a store that
+// holds them.
+func AssignedAgent(ctx context.Context, q Querier, slug, username string) (id string, found bool, err error) {
+	err = q.QueryRowContext(ctx, `
+SELECT u.id FROM users u JOIN workspace_agent_assignments a ON a.user_id = u.id
+WHERE u.username = ? AND u.kind = ? AND a.workspace_slug = ?`, username, identity.KindAgent, slug).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read the assigned agent %q: %w", username, err)
+	}
+	return id, true, nil
 }
 
 // AssignmentOf reads the assignment of the user userID to the workspace

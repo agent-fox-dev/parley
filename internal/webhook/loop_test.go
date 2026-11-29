@@ -39,11 +39,11 @@ func TestDelivery_SendsANewEventAtOnceAndRecordsItsSuccess(t *testing.T) {
 
 	// The clock never moves: the first attempt waits for no timer.
 	seq := w.emit(t, demo, "parley.change.open", "")
-	waitFor(t, "the receiver's first request", func() bool { return len(in.requests()) > 0 })
+	hubtest.Eventually(t, "the receiver's first request", func() bool { return len(in.requests()) > 0 })
 	if got := in.requests()[0]; got.seq != seq || got.typ != "parley.change.open" {
 		t.Fatalf("first request carries seq %d type %s, want %d parley.change.open", got.seq, got.typ, seq)
 	}
-	waitFor(t, "the delivery to succeed", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the delivery to succeed", func() bool { return w.settled(t, id) })
 
 	ds := w.deliveries(t, id)
 	if len(ds) != 1 {
@@ -174,7 +174,7 @@ func TestDelivery_SendsExactlyTheEventsAnOwnerMaySeeThatMatchTheTypes(t *testing
 		{"without forks", subWithout, withoutForks, wantWithout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			waitFor(t, "the loop to examine every event", func() bool { return w.settled(t, tc.id) })
+			hubtest.Eventually(t, "the loop to examine every event", func() bool { return w.settled(t, tc.id) })
 			var got []int64
 			for _, seq := range tc.in.seqs() {
 				if seq > from {
@@ -210,7 +210,7 @@ func TestDelivery_SendsNothingWrittenBeforeTheSubscription(t *testing.T) {
 	id := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": []string{"*"}})
 	e4 := w.emit(t, demo, "parley.change.open", "")
 
-	waitFor(t, "the loop to deliver the event", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the loop to deliver the event", func() bool { return w.settled(t, id) })
 	if got := w.get(t, demo, id)["pending"]; got != float64(0) {
 		t.Errorf("pending = %v, want 0", got)
 	}
@@ -257,7 +257,7 @@ func TestDelivery_KeepsDeliveringToOtherSubscriptionsWhileOneReceiverHangs(t *te
 	case <-time.After(10 * time.Second):
 		t.Fatal("waited 10 s for receiver A's first request")
 	}
-	waitFor(t, "receiver B to get every event", func() bool { return len(healthy.requests()) >= 3 })
+	hubtest.Eventually(t, "receiver B to get every event", func() bool { return len(healthy.requests()) >= 3 })
 
 	if got := healthy.seqs(); !reflect.DeepEqual(got, []int64{e1, e2, e3}) {
 		t.Errorf("receiver B got seqs %v, want %v", got, []int64{e1, e2, e3})
@@ -275,7 +275,7 @@ func TestDelivery_KeepsDeliveringToOtherSubscriptionsWhileOneReceiverHangs(t *te
 	if got := w.get(t, demo, subA)["pending"]; got != float64(3) {
 		t.Errorf("A's pending = %v, want 3: e1 once, e2 and e3", got)
 	}
-	waitFor(t, "B's deliveries to succeed", func() bool { return w.settled(t, subB) })
+	hubtest.Eventually(t, "B's deliveries to succeed", func() bool { return w.settled(t, subB) })
 	close(release)
 }
 
@@ -329,14 +329,14 @@ func TestDelivery_SkipsEventsThatLeftTheLog(t *testing.T) {
 			before := w.row(t, id)
 			release <- tc.answer
 
-			waitFor(t, "the first attempt to be recorded", func() bool {
+			hubtest.Eventually(t, "the first attempt to be recorded", func() bool {
 				ds := w.deliveries(t, id)
 				return len(ds) > 0 && ds[0].attempts > 0
 			})
 			// A retry waits on the clock: move it past any wait.
 			w.clock.advance(time.Hour)
-			waitFor(t, "the receiver to get the oldest event", func() bool { return slices.Contains(in.seqs(), oldest) })
-			waitFor(t, "the loop to settle", func() bool { return w.settled(t, id) })
+			hubtest.Eventually(t, "the receiver to get the oldest event", func() bool { return slices.Contains(in.seqs(), oldest) })
+			hubtest.Eventually(t, "the loop to settle", func() bool { return w.settled(t, id) })
 
 			if got := slices.Compact(in.seqs()); !reflect.DeepEqual(got, []int64{early, oldest}) {
 				t.Errorf("the receiver got seqs %v, want %d then %d (never %d)", got, early, oldest, gone)
@@ -451,7 +451,7 @@ func TestDelivery_WaitsOutTheSecretRetryWithoutTryingAtEachEvent(t *testing.T) {
 
 	keyless.Store(true)
 	w.emit(t, demo, "parley.test.event", "")
-	waitFor(t, "the loop to wait for the secret", func() bool {
+	hubtest.Eventually(t, "the loop to wait for the secret", func() bool {
 		return warnings() == 1 && w.clock.armed(w.clock.Now().Add(time.Minute))
 	})
 	for minute := 1; minute <= 2; minute++ {
@@ -465,7 +465,7 @@ func TestDelivery_WaitsOutTheSecretRetryWithoutTryingAtEachEvent(t *testing.T) {
 			t.Fatalf("after %d minute(s) of clock and 5 more events the log holds %d warnings, want %d", minute-1, n, minute)
 		}
 		w.clock.advance(time.Minute)
-		waitFor(t, "the retry a minute later", func() bool { return warnings() == minute+1 })
+		hubtest.Eventually(t, "the retry a minute later", func() bool { return warnings() == minute+1 })
 	}
 	if n := len(in.requests()); n != 0 {
 		t.Errorf("the receiver got %d requests, want none while the secret cannot be opened", n)
@@ -473,5 +473,5 @@ func TestDelivery_WaitsOutTheSecretRetryWithoutTryingAtEachEvent(t *testing.T) {
 
 	keyless.Store(false)
 	w.clock.advance(time.Minute)
-	waitFor(t, "every event to be delivered once the key is back", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "every event to be delivered once the key is back", func() bool { return w.settled(t, id) })
 }

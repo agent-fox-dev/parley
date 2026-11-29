@@ -159,7 +159,7 @@ func insertRow(ctx context.Context, tx *sql.Tx, r row) error {
 		metadata = string(r.Metadata)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO sessions (`+rowColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.WorkspaceSlug, nullable(r.ParentSlug), r.RunID, r.NodeID, r.Archetype, r.Model, r.Status, nullable(r.UserID),
+		r.ID, r.WorkspaceSlug, store.NullString(r.ParentSlug), r.RunID, r.NodeID, r.Archetype, r.Model, r.Status, store.NullString(r.UserID),
 		r.CredentialType, timefmt.Format(r.StartedAt), formatOptional(r.EndedAt), r.DurationMS, r.ErrorMessage,
 		r.CacheCreationInputTokens, metadata)
 	if err != nil {
@@ -199,14 +199,6 @@ ON CONFLICT (session_id, kind, workspace, link_key) DO NOTHING`,
 		return fmt.Errorf("store the %s link %s of session %s: %w", l.Kind, l.Key, l.SessionID, err)
 	}
 	return nil
-}
-
-// nullable is s, or NULL for "".
-func nullable(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // formatOptional is t as a stored timestamp, or NULL for nil.

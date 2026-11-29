@@ -298,17 +298,6 @@ func (r recorded) meta(t *testing.T) map[string]any {
 	return m
 }
 
-// waitUntil waits for done to hold, failing the test when it does not
-// within ten seconds.
-func waitUntil(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(2 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("gave up waiting for %s", what)
-		}
-	}
-}
-
 // brokenSecrets is the hub's secret reader, except that the secrets of
 // brokenSlug cannot be read.
 type brokenSecrets struct{ workspace.SecretReader }

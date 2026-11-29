@@ -13,7 +13,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/agent-fox-dev/parley/internal/store"
 )
@@ -133,7 +132,7 @@ func InsertRecord(ctx context.Context, tx *sql.Tx, rec Record) error {
 INSERT INTO workspaces (slug, owner_id, org_id, kind, parent_slug, status, creating_token_id)
 VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (slug) DO NOTHING`,
-		rec.Slug, rec.OwnerID, rec.OrgID, rec.Kind, nullable(rec.ParentSlug), rec.Status, nullable(rec.CreatingTokenID))
+		rec.Slug, rec.OwnerID, rec.OrgID, rec.Kind, store.NullString(rec.ParentSlug), rec.Status, store.NullString(rec.CreatingTokenID))
 	if err != nil {
 		return fmt.Errorf("insert workspace record %q: %w", rec.Slug, err)
 	}
@@ -195,11 +194,6 @@ func scanRecord(scan func(dest ...any) error) (Record, error) {
 	return rec, nil
 }
 
-// nullable is s as a query argument, NULL when s is "".
-func nullable(s string) sql.NullString {
-	return sql.NullString{String: s, Valid: s != ""}
-}
-
 // RecordBySlug reads the record whose slug is exactly slug. A slug no record
 // has, whatever the string, is found = false with a nil error, not a
 // failure.
@@ -230,7 +224,7 @@ func ForkParent(ctx context.Context, q Querier, slug string) (string, error) {
 func RecordsOwnedOrIn(ctx context.Context, q Querier, ownerID string, orgIDs []string) ([]Record, error) {
 	where := `owner_id = ?`
 	if len(orgIDs) > 0 {
-		where += ` OR org_id IN (` + placeholders(len(orgIDs)) + `)`
+		where += ` OR org_id IN (` + store.Placeholders(len(orgIDs)) + `)`
 	}
 	return listRecords(ctx, q, where, append([]any{ownerID}, store.Args(orgIDs)...))
 }
@@ -241,7 +235,7 @@ func ForksOf(ctx context.Context, q Querier, parents []string) ([]Record, error)
 	if len(parents) == 0 {
 		return nil, nil
 	}
-	return listRecords(ctx, q, `parent_slug IN (`+placeholders(len(parents))+`)`, store.Args(parents))
+	return listRecords(ctx, q, `parent_slug IN (`+store.Placeholders(len(parents))+`)`, store.Args(parents))
 }
 
 // listRecords reads the records that match where, ordered by slug.
@@ -263,11 +257,6 @@ func listRecords(ctx context.Context, q Querier, where string, args []any) ([]Re
 		return nil, fmt.Errorf("list workspace records: %w", err)
 	}
 	return recs, nil
-}
-
-// placeholders returns n comma-separated parameters.
-func placeholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 // RecordReader is what the rule reads records through, so that a test can

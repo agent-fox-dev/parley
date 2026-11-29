@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
@@ -37,7 +39,7 @@ func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
 	w.patch(t, disabled, map[string]any{"active": false})
 	e1 := w.emit(t, demo, "parley.test.one", "")
 	e2 := w.emit(t, demo, "parley.test.two", "")
-	waitFor(t, "the first attempt to be in flight", func() bool { return len(held.requests()) == 1 })
+	hubtest.Eventually(t, "the first attempt to be in flight", func() bool { return len(held.requests()) == 1 })
 	pending := w.retrying(t, scheduled, 1)
 
 	stopped := w.Served
@@ -51,7 +53,7 @@ func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
 
 	// The stop abandoned the attempt in flight and recorded nothing of it:
 	// the restarted loop makes it again at once, under the same id.
-	waitFor(t, "the abandoned attempt to be made again", func() bool { return len(held.requests()) == 2 })
+	hubtest.Eventually(t, "the abandoned attempt to be made again", func() bool { return len(held.requests()) == 2 })
 	got := held.requests()
 	if got[1].seq != e1 || got[1].delivery != got[0].delivery {
 		t.Errorf("after the restart the receiver got seq %d of delivery %s, want seq %d of delivery %s",
@@ -65,7 +67,7 @@ func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
 		t.Errorf("while the attempt is made again the position is %d, want it before %d", r.position, e1)
 	}
 	close(release)
-	waitFor(t, "the resumed subscription to deliver every event", func() bool { return w.settled(t, inFlight) })
+	hubtest.Eventually(t, "the resumed subscription to deliver every event", func() bool { return w.settled(t, inFlight) })
 	if seqs := held.seqs(); !slices.Equal(seqs, []int64{e1, e1, e2}) {
 		t.Errorf("the receiver got seqs %v, want %v", seqs, []int64{e1, e1, e2})
 	}
@@ -75,13 +77,13 @@ func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
 
 	// A delivery scheduled before the stop waits for its next attempt.
 	due := timeAt(pending.nextAttemptAt.Int64)
-	waitFor(t, "the restarted loop to wait for the scheduled attempt", func() bool { return w.clock.armed(due) })
+	hubtest.Eventually(t, "the restarted loop to wait for the scheduled attempt", func() bool { return w.clock.armed(due) })
 	if n := len(retried.requests()); n != 1 {
 		t.Fatalf("before %s the receiver got %d requests, want the 1 before the restart", due, n)
 	}
 	flaky.set(http.StatusOK)
 	w.clock.advance(due.Sub(w.clock.Now()))
-	waitFor(t, "the scheduled subscription to deliver every event", func() bool { return w.settled(t, scheduled) })
+	hubtest.Eventually(t, "the scheduled subscription to deliver every event", func() bool { return w.settled(t, scheduled) })
 	if ds := w.deliveries(t, scheduled); len(ds) != 2 || ds[0].id != pending.id || ds[0].attempts != 2 || ds[0].status != "succeeded" {
 		t.Errorf("delivery records = %+v, want %s succeeded at its second attempt, then the next event's", ds, pending.id)
 	}
@@ -114,7 +116,7 @@ func TestRemoveWorkspace_DeletesItsSubscriptionsInTheRemovalTransaction(t *testi
 			w.emit(t, demo, "parley.test.one", "")
 			w.emit(t, other, "parley.test.one", "")
 			w.retrying(t, retrying, 1)
-			waitFor(t, "the other subscriptions to deliver", func() bool { return w.settled(t, settled) && w.settled(t, kept) })
+			hubtest.Eventually(t, "the other subscriptions to deliver", func() bool { return w.settled(t, settled) && w.settled(t, kept) })
 			before, events := w.webhookRows(t), w.webhookEvents(t)
 
 			ctx := context.Background()
@@ -136,7 +138,7 @@ func TestRemoveWorkspace_DeletesItsSubscriptionsInTheRemovalTransaction(t *testi
 				}
 				// The loops go on.
 				seq := w.emit(t, demo, "parley.test.two", "")
-				waitFor(t, "the kept subscription to deliver the next event", func() bool { return slices.Contains(delivering.seqs(), seq) })
+				hubtest.Eventually(t, "the kept subscription to deliver the next event", func() bool { return slices.Contains(delivering.seqs(), seq) })
 				return
 			}
 			if err != nil {
@@ -174,7 +176,7 @@ func TestRemoveWorkspace_DeletesItsSubscriptionsInTheRemovalTransaction(t *testi
 			w.emit(t, demo, "parley.test.two", "")
 			w.clock.advance(time.Hour)
 			seq := w.emit(t, other, "parley.test.two", "")
-			waitFor(t, "the subscription of other to deliver its next event", func() bool { return slices.Contains(elsewhere.seqs(), seq) })
+			hubtest.Eventually(t, "the subscription of other to deliver its next event", func() bool { return slices.Contains(elsewhere.seqs(), seq) })
 			time.Sleep(20 * time.Millisecond)
 			if n := len(delivering.requests()) + len(failing.requests()); n != sent {
 				t.Errorf("the receivers of demo got %d requests after the removal, want none", n-sent)
@@ -231,8 +233,8 @@ func TestArchived_KeepsDeliveringAndServingTheSubscriptions(t *testing.T) {
 	w.archive(t, demo)
 
 	seq := w.emit(t, demo, "parley.workspace.reactivate", "")
-	waitFor(t, "the event of the archived workspace to be delivered", func() bool { return slices.Contains(in.seqs(), seq) })
-	waitFor(t, "the delivery to be recorded", func() bool { return w.settled(t, id) })
+	hubtest.Eventually(t, "the event of the archived workspace to be delivered", func() bool { return slices.Contains(in.seqs(), seq) })
+	hubtest.Eventually(t, "the delivery to be recorded", func() bool { return w.settled(t, id) })
 	delivery := w.deliveries(t, id)[0].id
 
 	for _, call := range []struct {

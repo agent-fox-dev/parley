@@ -102,8 +102,8 @@ func recordAttempt(ctx context.Context, q querier, d delivery, at time.Time, out
 		SET status = ?, attempts = attempts + 1, response_code = ?, error = ?, duration_ms = ?,
 			first_attempt_at = coalesce(first_attempt_at, ?), last_attempt_at = ?, next_attempt_at = ?
 		WHERE id = ? AND status = 'pending'`,
-		status, nullIfZero(int64(out.responseCode)), nullIfEmpty(out.failure), out.durationMS,
-		at.UnixNano(), at.UnixNano(), nanosOrNil(next), d.ID)
+		status, nullIfZero(int64(out.responseCode)), store.NullString(out.failure), out.durationMS,
+		at.UnixNano(), at.UnixNano(), store.Nanos(next), d.ID)
 	if err != nil {
 		return false, fmt.Errorf("record an attempt of delivery %s: %w", d.ID, err)
 	}
@@ -152,11 +152,4 @@ func nullIfZero(n int64) any {
 		return nil
 	}
 	return n
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

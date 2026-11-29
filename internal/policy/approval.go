@@ -340,7 +340,7 @@ func (k *counter) decides(ctx context.Context, v storedVerdict, r Requirement) (
 		id, ok := k.assigned[a.Username]
 		if !ok {
 			var err error
-			if id, _, err = assignedAgent(ctx, k.q, k.workspace, a.Username); err != nil {
+			if id, _, err = access.AssignedAgent(ctx, k.q, k.workspace, a.Username); err != nil {
 				return false, err
 			}
 			k.assigned[a.Username] = id

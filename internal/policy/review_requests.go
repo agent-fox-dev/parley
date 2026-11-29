@@ -66,7 +66,7 @@ func waitingAgents(l change.Landing) ([]waitingAgent, error) {
 // for nobody, and a task fork has no policy.
 //
 // An entry is asked only while its username names an agent assigned to the
-// target workspace, as the evidence resolves it (assignedAgent): any other
+// target workspace, as the evidence resolves it (access.AssignedAgent): any other
 // names nobody who could read the change. The record is by the agent's
 // user id and not read from the event log, so that an agent is asked once
 // for a version past the log's retention, and an agent created later under
@@ -76,7 +76,7 @@ func waitingAgents(l change.Landing) ([]waitingAgent, error) {
 // The error of the record and of the event is returned unchanged, so that
 // the landing is not stored without the request it owes.
 func (c *Component) requestReviews(ctx context.Context, tx *sql.Tx, ch change.Change) error {
-	if ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+	if !waitsForVerdicts(ch) {
 		return nil
 	}
 	waiting, err := waitingAgents(ch.Landing)
@@ -89,7 +89,7 @@ func (c *Component) requestReviews(ctx context.Context, tx *sql.Tx, ch change.Ch
 	}
 	slug := ch.WorkspaceSlug
 	for _, a := range waiting {
-		id, assigned, err := assignedAgent(ctx, tx, slug, a.Username)
+		id, assigned, err := access.AssignedAgent(ctx, tx, slug, a.Username)
 		if err != nil {
 			return err
 		}
@@ -104,10 +104,11 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_slug, number, version, agent_id) D
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			if err != nil {
-				return err
-			}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
 			continue
 		}
 		if _, err := c.deps.Events.Emit(ctx, tx, event.Input{
@@ -120,6 +121,13 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_slug, number, version, agent_id) D
 		}
 	}
 	return nil
+}
+
+// waitsForVerdicts reports whether the change ch waits for anybody's
+// verdict: it is open and its landing pending. A draft, a blocked or ready
+// landing and a closed change wait for nobody.
+func waitsForVerdicts(ch change.Change) bool {
+	return ch.State == change.StateOpen && ch.Landing.Status == change.LandingPending
 }
 
 // LandingObserver returns the observer of the landings the change
@@ -206,7 +214,6 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
 	if resumed {
 		items = slices.DeleteFunc(items, func(i reviewRequestItem) bool { return i.position().compare(after) <= 0 })
 	}
-	items = items[:min(len(items), page.Limit+1)]
 	return server.WritePage(w, page, items, func(i reviewRequestItem) any { return i.position() })
 }
 
@@ -269,7 +276,7 @@ func (c *Component) waitingFor(r *http.Request, agent identity.User) ([]reviewRe
 // read through q, and whether the change waits for the agent username.
 func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, number int64, username string) (reviewRequestItem, bool, error) {
 	ch, err := c.deps.Changes.ReadChange(ctx, q, slug, number)
-	if err != nil || ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+	if err != nil || !waitsForVerdicts(ch) {
 		return reviewRequestItem{}, false, err
 	}
 	waiting, err := waitingAgents(ch.Landing)

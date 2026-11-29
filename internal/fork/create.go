@@ -263,8 +263,7 @@ func (c *Component) create(w http.ResponseWriter, r *http.Request) error {
 		// Deleted since the access check read it.
 		return server.NotFound("workspace not found")
 	case parent.Kind == access.KindFork:
-		return server.NewError("not_supported_on_fork", http.StatusBadRequest,
-			fmt.Sprintf("workspace %q is a task fork, which cannot be forked; fork its parent instead", parent.Slug))
+		return server.NotSupportedOnFork(fmt.Sprintf("workspace %q is a task fork, which cannot be forked; fork its parent instead", parent.Slug))
 	}
 	if err := workspace.RequireReady(parent); err != nil {
 		return err

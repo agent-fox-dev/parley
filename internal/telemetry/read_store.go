@@ -127,16 +127,16 @@ func (s Scope) sql() (string, []any) {
 	var ors []string
 	var args []any
 	if len(s.Workspaces) > 0 {
-		ors, args = append(ors, "workspace IN ("+marks(len(s.Workspaces))+")"), append(args, store.Args(s.Workspaces)...)
+		ors, args = append(ors, "workspace IN ("+store.Placeholders(len(s.Workspaces))+")"), append(args, store.Args(s.Workspaces)...)
 	}
 	if len(s.ForkParents) > 0 {
 		// A fork's slug is its parent's, "--" and a name, and no
 		// repository's slug holds "--".
 		fork := "instr(workspace, '--') > 0 AND substr(workspace, 1, instr(workspace, '--') - 1) IN (" +
-			marks(len(s.ForkParents)) + ")"
+			store.Placeholders(len(s.ForkParents)) + ")"
 		args = append(args, store.Args(s.ForkParents)...)
 		if len(s.Except) > 0 {
-			fork += " AND workspace NOT IN (" + marks(len(s.Except)) + ")"
+			fork += " AND workspace NOT IN (" + store.Placeholders(len(s.Except)) + ")"
 			args = append(args, store.Args(s.Except)...)
 		}
 		ors = append(ors, "("+fork+")")
@@ -268,9 +268,4 @@ func typesCondition(column string, types []string) (string, []any) {
 		return "", nil
 	}
 	return "(" + strings.Join(ors, " OR ") + ")", args
-}
-
-// marks are n comma-separated placeholders.
-func marks(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }

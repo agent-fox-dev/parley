@@ -3,8 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Nanos is *t as a query argument in nanoseconds since the epoch, NULL for
@@ -33,6 +38,24 @@ func Args(ss []string) []any {
 		out[i] = s
 	}
 	return out
+}
+
+// NullString is s as a query argument, NULL for "".
+func NullString(s string) sql.NullString {
+	return sql.NullString{String: s, Valid: s != ""}
+}
+
+// Placeholders is n query placeholders separated by commas, for an IN list
+// of n arguments.
+func Placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// IsUniqueViolation reports whether err is a write refused by a unique
+// index or a primary key.
+func IsUniqueViolation(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 }
 
 // ReadTx runs fn in a read-only transaction of db, which sees one snapshot

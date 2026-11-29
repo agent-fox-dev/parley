@@ -90,8 +90,7 @@ func (s *Service) serveArchive(w http.ResponseWriter, r *http.Request) error {
 // ready or failed. held tells that the caller holds w's marker itself.
 func archiveRefusal(w Workspace, held bool) error {
 	if w.Kind == access.KindFork {
-		return server.NewError("not_supported_on_fork", http.StatusBadRequest,
-			fmt.Sprintf("workspace %q is a task fork, which cannot be archived; delete it instead", w.Slug))
+		return server.NotSupportedOnFork(fmt.Sprintf("workspace %q is a task fork, which cannot be archived; delete it instead", w.Slug))
 	}
 	if held {
 		w.Marker = MarkerNone

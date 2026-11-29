@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
@@ -339,7 +338,7 @@ func runningCovering(ctx context.Context, q Querier, workspace string, numbers [
 	}
 	as, err := readAttempts(ctx, q, `SELECT `+attemptColumns+` FROM land_attempts a
 WHERE a.workspace_slug = ? AND a.status = 'running' AND a.id <> ? AND EXISTS (SELECT 1 FROM land_attempt_changes c
-	WHERE c.land_id = a.id AND c.number IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(numbers)), ", ")+`))
+	WHERE c.land_id = a.id AND c.number IN (`+store.Placeholders(len(numbers))+`))
 ORDER BY a.created_at, a.id LIMIT 1`, args...)
 	if err != nil || len(as) == 0 {
 		return Attempt{}, false, err

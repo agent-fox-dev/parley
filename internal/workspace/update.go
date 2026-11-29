@@ -321,8 +321,7 @@ func (s *Service) applyUpdate(ctx context.Context, tx *sql.Tx, cur Workspace, bo
 	for _, f := range given {
 		switch {
 		case f.class == fieldRepository && fork:
-			return Workspace{}, nil, server.NewError("not_supported_on_fork", http.StatusBadRequest,
-				f.name+": a task fork takes its org and its settings from its parent")
+			return Workspace{}, nil, server.NotSupportedOnFork(f.name + ": a task fork takes its org and its settings from its parent")
 		case f.class == fieldFork && !fork:
 			return Workspace{}, nil, server.InvalidRequest(f.name + ": applies only to a task fork")
 		case f.class == fieldFork && forkFields[f.name] == nil:
@@ -383,14 +382,11 @@ func (s *Service) applyUpdate(ctx context.Context, tx *sql.Tx, cur Workspace, bo
 // that user. ok is false for a principal that is neither, such as the zero
 // one of a request without a caller.
 func eventActor(p identity.Principal) (actorType string, actorID *string, ok bool) {
-	switch {
-	case p.Type == identity.TypeAdmin:
-		return event.ActorAdminToken, nil, true
-	case p.User != nil:
-		id := p.User.ID
-		return p.Type, &id, true
+	if p.Type != identity.TypeAdmin && p.User == nil {
+		return "", nil, false
 	}
-	return "", nil, false
+	actorType, actorID = event.ActorOf(p)
+	return actorType, actorID, true
 }
 
 // updateEventInput is the parley.workspace.update event of an update of

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // Claim is an advisory, expiring statement that someone intends to work on
@@ -170,9 +171,7 @@ func scanClaim(scan func(dest ...any) error) (Claim, error) {
 		cl.Change = &change.Int64
 	}
 	cl.CreatedAt, cl.ExpiresAt = time.Unix(0, created).UTC(), time.Unix(0, expires).UTC()
-	if ended.Valid {
-		cl.EndedAt = new(time.Unix(0, ended.Int64).UTC())
-	}
+	cl.EndedAt = store.TimeOf(ended)
 	return cl, nil
 }
 

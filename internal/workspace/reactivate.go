@@ -108,8 +108,7 @@ func (s *Service) serveReactivate(w http.ResponseWriter, r *http.Request) error 
 func reactivateRefusal(w Workspace) error {
 	switch {
 	case w.Kind == access.KindFork:
-		return server.NewError("not_supported_on_fork", http.StatusBadRequest,
-			fmt.Sprintf("workspace %q is a task fork, which cannot be reactivated on its own", w.Slug))
+		return server.NotSupportedOnFork(fmt.Sprintf("workspace %q is a task fork, which cannot be reactivated on its own", w.Slug))
 	case w.Marker != MarkerNone:
 		// The state guard's answer, as on every route that needs the
 		// repository.

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 )
 
@@ -28,7 +29,7 @@ func newKey() (secret.Key, string) {
 // start and then at every interval.
 func (w *world) reencrypted(t *testing.T, converted, remaining int) {
 	t.Helper()
-	waitFor(t, fmt.Sprintf("a re-encryption that converted %d and left %d", converted, remaining), func() bool {
+	hubtest.Eventually(t, fmt.Sprintf("a re-encryption that converted %d and left %d", converted, remaining), func() bool {
 		for line := range strings.SplitSeq(w.Log.String(), "\n") {
 			var rec struct {
 				Msg       string  `json:"msg"`
@@ -115,7 +116,7 @@ func TestReencrypt_ResealsTheSigningSecretsUnderThePreviousKey(t *testing.T) {
 		}
 		return true
 	}
-	waitFor(t, "every subscription to examine every event", all)
+	hubtest.Eventually(t, "every subscription to examine every event", all)
 	rows, sealed, seq := w.withoutSecrets(t), w.sealedSecrets(t), w.lastSeq(t)
 
 	// K2 with K1 as the previous key: the three under K1 are re-sealed.
