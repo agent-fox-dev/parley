@@ -118,10 +118,12 @@ func TestSecretValuesAndKeys_NeverLeaveTheHub(t *testing.T) {
 	previousRaw, previous := newKey(t)
 	var secrets *secret.Component
 	var events *event.Component
-	ended := make(chan struct{}, 1)
+	// The first maintenance pass, which reads the stored secret under both
+	// keys, ends before anything else.
 	h := hubtest.StartWith(t, hubtest.Config{
-		TOML: "[logging]\nlevel = \"trace\"\n",
-		Env:  map[string]string{secret.EnvCurrentKey: current, secret.EnvPreviousKey: previous},
+		TOML:              "[logging]\nlevel = \"trace\"\n",
+		Env:               map[string]string{secret.EnvCurrentKey: current, secret.EnvPreviousKey: previous},
+		ManualMaintenance: true,
 		Compose: func(c *hub.Composition) {
 			secrets, events = c.Secrets(), c.Events()
 			c.AddStartHook("test-seed-secret", func(ctx context.Context, rt *hub.Runtime) error {
@@ -129,12 +131,8 @@ func TestSecretValuesAndKeys_NeverLeaveTheHub(t *testing.T) {
 					return c.Secrets().Put(ctx, tx, secret.ScopeUser, "u1", "GIT_PAT", "ghp_value")
 				})
 			})
-			passEnd(c, ended)
 		},
 	})
-	// The first maintenance pass, which reads the stored secret under both
-	// keys, ends before anything else.
-	waitPass(t, ended)
 	userID := h.CreateUser(t, "owner")
 	cred := h.IssueKey(t, userID)
 	ctx := context.Background()
@@ -327,14 +325,13 @@ func TestKeyRotation_ReencryptsUnderTheNewKeyAndKeepsEverySecret(t *testing.T) {
 	_, keyA := newKey(t)
 	_, keyB := newKey(t)
 	var secrets *secret.Component
-	ended := make(chan struct{}, 1)
+	// Each run's first pass, which re-encrypts, ends before the start or
+	// the restart returns.
 	h := hubtest.StartWith(t, hubtest.Config{
-		Env:     map[string]string{secret.EnvCurrentKey: keyA},
-		Compose: func(c *hub.Composition) { secrets = c.Secrets(); passEnd(c, ended) },
+		Env:               map[string]string{secret.EnvCurrentKey: keyA},
+		ManualMaintenance: true,
+		Compose:           func(c *hub.Composition) { secrets = c.Secrets() },
 	})
-	// The first pass of each run is waited for before the next restart, so
-	// that the mark a pass leaves is the one of the run that is waited for.
-	waitPass(t, ended)
 	ctx := context.Background()
 	places := []struct {
 		scope     secret.Scope
@@ -379,7 +376,6 @@ func TestKeyRotation_ReencryptsUnderTheNewKeyAndKeepsEverySecret(t *testing.T) {
 	before := listed()
 
 	restart(map[string]string{secret.EnvCurrentKey: keyB, secret.EnvPreviousKey: keyA}, 0)
-	waitPass(t, ended)
 	if lines := secret.LogLines(t, h.Log.String(), "secret re-encryption"); len(lines) != 1 ||
 		lines[0]["converted"] != float64(3) || lines[0]["remaining"] != float64(0) {
 		t.Fatalf("secret re-encryption lines = %v, want one with converted 3 and remaining 0", lines)

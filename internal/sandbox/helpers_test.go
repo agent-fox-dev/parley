@@ -3399,32 +3399,16 @@ func (b *gatedBody) Read(p []byte) (int, error) {
 }
 
 // logHub is an exec hub whose test has the log collector run its rounds on
-// the hub's clock and reads the stored log lines; passes counts the
-// maintenance passes that have ended.
+// the hub's clock and reads the stored log lines. Its maintenance passes run
+// when the test runs one, with MaintenancePass.
 type logHub struct {
 	*execHub
-	passes atomic.Int64
 }
 
-// startLogHub starts a log hub. With passInterval above zero the hub runs a
-// maintenance pass at that interval, on the real clock.
-func startLogHub(t *testing.T, passInterval time.Duration) *logHub {
+// startLogHub starts a log hub.
+func startLogHub(t *testing.T) *logHub {
 	t.Helper()
-	h := &logHub{}
-	h.execHub = newExecHub(t, "", func(cfg *hubtest.Config) {
-		cfg.MaintenanceInterval = passInterval
-		compose := cfg.Compose
-		cfg.Compose = func(c *hub.Composition) {
-			compose(c)
-			// A task under a name the maintenance order does not know runs
-			// after those it knows.
-			c.AddMaintenanceTask("log_test_pass", func(context.Context, *hub.Runtime) error {
-				h.passes.Add(1)
-				return nil
-			})
-		}
-	})
-	return h
+	return &logHub{newExecHub(t, "", func(cfg *hubtest.Config) { cfg.ManualMaintenance = true })}
 }
 
 // round has the log collector run a round: it waits until the collector
@@ -3492,13 +3476,6 @@ func (h *logHub) texts(t *testing.T, id string) []string {
 // emit has the main process of the sandbox id write text to stream.
 func (h *logHub) emit(id string, stream runtime.OutputStream, text string) {
 	h.rt.EmitOutput("parley", id, stream, text)
-}
-
-// pass waits for a maintenance pass that started after the call.
-func (h *logHub) pass(t *testing.T) {
-	t.Helper()
-	from := h.passes.Load()
-	hubtest.Eventually(t, "a maintenance pass", func() bool { return h.passes.Load() >= from+2 })
 }
 
 // logsAs sends GET …/logs?query for the sandbox id of ws with cred as the

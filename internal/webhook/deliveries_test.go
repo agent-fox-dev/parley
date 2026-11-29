@@ -338,15 +338,14 @@ func TestRedeliver_RefusesWhatCannotBeSentAgain(t *testing.T) {
 
 func TestPruneDeliveries_DeletesEndedRecordsLastAttemptedOrCreatedBeforeTheTime(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, options{})
+	// No maintenance pass runs while the test seeds: the hub's own retention
+	// step prunes with the same clock and the same seven days, and the call
+	// below is to be the only one that deletes any record.
+	w := newWorld(t, options{manualMaintenance: true})
 	id := w.subscribe(t, demo, map[string]any{"url": "https://ci.example/x", "types": []string{"parley.none"}})
 	w.switchOff(t, id)
+	now := w.clock.Now()
 	const day = 24 * time.Hour
-	// The records are dated from a time ahead of the hub's clock, so that
-	// the hub's own retention step, which prunes with the clock's time in
-	// its first maintenance pass, whenever that runs, finds none of them
-	// old enough and the call below is the only one that deletes any.
-	now := w.clock.Now().Add(30 * day)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	var kept []string
 	for _, tc := range []struct {

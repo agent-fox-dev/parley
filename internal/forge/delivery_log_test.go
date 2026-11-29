@@ -23,9 +23,6 @@ import (
 const (
 	deliveriesPath = "/forge/deliveries"
 	day            = 24 * time.Hour
-	// passInterval is the time between two maintenance passes of the hubs
-	// whose test waits for a pass.
-	passInterval = 20 * time.Millisecond
 )
 
 // logClock is a hub's clock that the test moves.
@@ -36,31 +33,23 @@ func (c *logClock) set(at time.Time) { c.ns.Store(at.UnixNano()) }
 
 // logWorld is a world whose hub's clock starts at deliveryTime and moves
 // as the test sets it, with the workspaces demo, on acme/widgets, and
-// other, on acme/other.
+// other, on acme/other. Its maintenance passes run when the test runs one,
+// with MaintenancePass, so that a pass's tasks read the hub's clock and the
+// store as the test has set them.
 type logWorld struct {
 	*world
 	clock      *logClock
 	workspaces *workspace.Service
-	// passes counts the maintenance passes that have ended.
-	passes atomic.Int64
 }
 
-// newLogWorld starts a log world with what cfg adds to the world's hub; a
-// test that waits for a maintenance pass gives it a MaintenanceInterval.
+// newLogWorld starts a log world with what cfg adds to the world's hub.
 func newLogWorld(t *testing.T, cfg hubtest.Config) *logWorld {
 	t.Helper()
 	lw := &logWorld{clock: &logClock{}}
 	lw.clock.set(deliveryTime)
 	cfg.Now = lw.clock.Now
-	cfg.Compose = func(c *hub.Composition) {
-		lw.workspaces = c.Workspaces()
-		// A task under a name the maintenance order does not know runs
-		// after those it knows, forge_delivery_pruning among them.
-		c.AddMaintenanceTask("delivery_log_test_pass", func(context.Context, *hub.Runtime) error {
-			lw.passes.Add(1)
-			return nil
-		})
-	}
+	cfg.ManualMaintenance = true
+	cfg.Compose = func(c *hub.Composition) { lw.workspaces = c.Workspaces() }
 	lw.world = newWorldWith(t, cfg, nil)
 	lw.addWorkspace(t, workspace.Workspace{Slug: "demo", GitURL: new("https://github.com/acme/widgets.git")})
 	lw.addWorkspace(t, workspace.Workspace{Slug: "other", GitURL: new("https://github.com/acme/other.git")})
@@ -73,14 +62,6 @@ func (lw *logWorld) recordAt(t *testing.T, at time.Time, slug, id, eventName str
 	t.Helper()
 	lw.clock.set(at)
 	return lw.record(t, slug, forge.KindGitHub, id, eventName, body)
-}
-
-// pass waits for a maintenance pass that started after the call, so that
-// its tasks read the hub's clock and the store as they are now.
-func (lw *logWorld) pass(t *testing.T) {
-	t.Helper()
-	from := lw.passes.Load()
-	hubtest.Eventually(t, "a maintenance pass", func() bool { return lw.passes.Load() >= from+2 })
 }
 
 // deliveries sends GET on the delivery log of slug with the query and
@@ -259,17 +240,15 @@ func TestDeliveryLog_RefusesAForkABadSinceAndACallerWithoutReadAccess(t *testing
 
 func TestDeliveryPruning_DeletesTheDeliveriesMoreThanSevenDaysOldAtAPass(t *testing.T) {
 	t.Parallel()
-	lw := newLogWorld(t, hubtest.Config{MaintenanceInterval: passInterval})
+	lw := newLogWorld(t, hubtest.Config{})
 	now := deliveryTime.Add(8 * day)
 	week := 7 * day
-	// The clock only moves forward, and the passes meanwhile prune nothing
-	// the pass at now keeps.
 	lw.recordAt(t, now.Add(-8*day), "demo", "eight-days", "ping", []byte(`{}`))
 	lw.recordAt(t, now.Add(-week-time.Second), "other", "a-second-over", "ping", []byte(`{}`))
 	lw.recordAt(t, now.Add(-week), "demo", "exactly-seven-days", "ping", []byte(`{}`))
 	lw.recordAt(t, now.Add(-time.Hour), "other", "an-hour", "ping", []byte(`{}`))
 	lw.clock.set(now)
-	lw.pass(t)
+	lw.MaintenancePass(t)
 
 	for slug, want := range map[string][]string{"demo": {"exactly-seven-days"}, "other": {"an-hour"}} {
 		if got := deliveryIDs(lw.deliveries(t, slug, "", lw.Token).Items); !slices.Equal(got, want) {
@@ -283,7 +262,7 @@ func TestDeliveryPruning_DeletesTheDeliveriesMoreThanSevenDaysOldAtAPass(t *test
 
 func TestDeliveryPruning_ReportsTheStoresErrorAndPrunesAtTheNextPass(t *testing.T) {
 	t.Parallel()
-	lw := newLogWorld(t, hubtest.Config{MaintenanceInterval: passInterval})
+	lw := newLogWorld(t, hubtest.Config{})
 	now := deliveryTime.Add(8 * day)
 	exec := func(stmt string) {
 		t.Helper()
@@ -294,22 +273,21 @@ func TestDeliveryPruning_ReportsTheStoresErrorAndPrunesAtTheNextPass(t *testing.
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	// The trigger makes every delete of a delivery fail. It comes before the
-	// deliveries: once the clock reads the time of recent, old is past the
-	// retention, and a pass that ran before the trigger would delete it.
+	// The trigger makes every delete of a delivery fail.
 	exec(`CREATE TRIGGER deliveries_locked BEFORE DELETE ON forge_deliveries BEGIN SELECT RAISE(ABORT, 'deliveries are locked'); END`)
 	lw.recordAt(t, deliveryTime, "demo", "old", "ping", []byte(`{}`))
 	lw.recordAt(t, now.Add(-time.Hour), "demo", "recent", "ping", []byte(`{}`))
 	lw.clock.set(now)
 
-	hubtest.Eventually(t, "the pruning task's failure in the log", func() bool {
-		return lw.hasLogLine(map[string]string{"msg": "maintenance task failed", "task": "forge_delivery_pruning", "error": "deliveries are locked"})
-	})
+	lw.MaintenancePass(t)
+	if !lw.hasLogLine(map[string]string{"msg": "maintenance task failed", "task": "forge_delivery_pruning", "error": "deliveries are locked"}) {
+		t.Errorf("no failure of the pruning task in the log: %q", lw.Log.String())
+	}
 	if got := deliveryIDs(lw.deliveries(t, "demo", "", lw.Token).Items); !slices.Equal(got, []string{"recent", "old"}) {
 		t.Fatalf("the log of demo after a failed pass = %v, want [recent old]", got)
 	}
 	exec(`DROP TRIGGER deliveries_locked`)
-	lw.pass(t)
+	lw.MaintenancePass(t)
 	if got := deliveryIDs(lw.deliveries(t, "demo", "", lw.Token).Items); !slices.Equal(got, []string{"recent"}) {
 		t.Errorf("the log of demo after the next pass = %v, want [recent]", got)
 	}
@@ -362,7 +340,7 @@ func TestRemoveOwned_DeletesTheWorkspacesDeliveriesWithItsTransaction(t *testing
 
 func TestForgeStatus_ReportsTheNewestDeliveryAsTheWebhooksLastDelivery(t *testing.T) {
 	t.Parallel()
-	lw := newLogWorld(t, hubtest.Config{Server: externalURL(hubURL), MaintenanceInterval: passInterval})
+	lw := newLogWorld(t, hubtest.Config{Server: externalURL(hubURL)})
 	webhook := func(slug string) string {
 		t.Helper()
 		status, body, _ := lw.get(t, slug, "/forge", lw.ownerKey)
@@ -396,6 +374,6 @@ func TestForgeStatus_ReportsTheNewestDeliveryAsTheWebhooksLastDelivery(t *testin
 	check("without a delivery", "other",
 		`{"configured":false,"url":"https://hub.example.com/hooks/forge/other","last_delivery_at":null}`)
 	lw.clock.set(deliveryTime.Add(8 * day))
-	lw.pass(t)
+	lw.MaintenancePass(t)
 	check("once every delivery is pruned", "demo", `{"configured":false,`+hookURL+`,"last_delivery_at":null}`)
 }

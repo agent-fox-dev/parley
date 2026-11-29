@@ -13,8 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // demoPart is the part of a tree's path that names the workspace demo, for
@@ -174,7 +172,7 @@ func TestWait_NeverAnswersFromACommitOlderThanTheHeadAtArrival(t *testing.T) {
 
 func TestWait_QueuesTheBuildNoOneElseDid(t *testing.T) {
 	t.Parallel()
-	w := newComposedWorld(t, hubtest.Config{TOML: enabled, MaintenanceInterval: time.Hour})
+	w := newWorld(t, enabled)
 	first := w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n"})
 	w.indexed(t, "demo")
 	head := w.commit(t, "demo", "main", map[string]string{"b.go": "package a\n\n// lateword\n"})
@@ -371,7 +369,7 @@ func TestWait_EndsWhenTheWorkspacesSettingIsTurnedOff(t *testing.T) {
 // waits for the build that puts it back.
 func TestWait_BuildsAgainAnIndexWhoseFilesAreGone(t *testing.T) {
 	t.Parallel()
-	w := newComposedWorld(t, hubtest.Config{TOML: enabled, MaintenanceInterval: time.Hour})
+	w := newWorld(t, enabled)
 	head := w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n\n// goneword\n"})
 	w.indexed(t, "demo")
 	if err := os.RemoveAll(filepath.Dir(w.index.TreeDir("demo", head))); err != nil {
