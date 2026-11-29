@@ -3,9 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,11 +27,7 @@ const ruleIDPrefix = "sbr_"
 
 // NewRuleID returns a new workspace sandbox rule id: sbr_ and 32 lowercase
 // hexadecimal characters from a cryptographic random source.
-func NewRuleID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error
-	return ruleIDPrefix + hex.EncodeToString(b[:])
-}
+func NewRuleID() string { return ruleIDPrefix + randomHex(16) }
 
 // ErrRuleNotFound is returned when a workspace holds no rule of the id.
 var ErrRuleNotFound = errors.New("sandbox: no such workspace sandbox rule")

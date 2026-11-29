@@ -2,9 +2,7 @@ package sandbox
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,11 +100,7 @@ type ProposalDecision struct {
 
 // NewProposalID returns a new proposal id: sbp_ and 32 lowercase
 // hexadecimal characters from a cryptographic random source.
-func NewProposalID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error
-	return proposalIDPrefix + hex.EncodeToString(b[:])
-}
+func NewProposalID() string { return proposalIDPrefix + randomHex(16) }
 
 // severityRank orders the severities of findings; a severity it does not
 // hold ranks below low.

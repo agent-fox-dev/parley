@@ -33,10 +33,17 @@ type Resolution struct {
 }
 
 // CredentialNames returns the names of the attached credentials, sorted.
-func (r Resolution) CredentialNames() []string { return sortedKeys(r.Credentials) }
+func (r Resolution) CredentialNames() []string { return sortedNames(r.Credentials) }
 
 // SecretNames returns the names of the placed secrets, sorted.
-func (r Resolution) SecretNames() []string { return sortedKeys(r.Exposed) }
+func (r Resolution) SecretNames() []string { return sortedNames(r.Exposed) }
+
+// sortedNames returns the keys of m sorted, and an empty list rather than
+// nil when m has none: the record stores the names and compares them with
+// what a later resolution finds, so none is [] and never null.
+func sortedNames(m map[string]string) []string {
+	return append([]string{}, slices.Sorted(maps.Keys(m))...)
+}
 
 // Values returns the values the resolution found, for the scrubbing of the
 // sandbox's text.
