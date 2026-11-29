@@ -17,7 +17,8 @@ import (
 const policyHook = "policy"
 
 // composePolicy adds the landing policy: the schema of the policy
-// revisions and of the verdicts and check results it counts, the policy
+// revisions, of the verdicts and check results it counts and of the review
+// requests it wrote, the policy
 // routes and the routes of the verdicts and check results, whose scope,
 // binding and access the shared checks decide, and the component, bound in
 // a start hook to the store, to the workspace records, to the users of the
@@ -32,8 +33,8 @@ const policyHook = "policy"
 // which ask the landing evaluator composePolicyEvaluation registers once
 // the change and land components exist.
 //
-// The teardown of a workspace deletes its policy revisions, verdicts and
-// check results in the delete's transaction
+// The teardown of a workspace deletes its policy revisions, verdicts, check
+// results and records of review requests in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
 //
 // The component exists from the composition on (Policy); tests change its
@@ -43,6 +44,7 @@ func composePolicy(c *Composition) {
 	c.policy = comp
 	c.AddSchemaStep(policy.SchemaStep)
 	c.AddSchemaStep(policy.ReviewStep)
+	c.AddSchemaStep(policy.ReviewRequestsStep)
 	comp.RegisterEvidence(comp.Facts())
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)
@@ -88,6 +90,11 @@ func composePolicy(c *Composition) {
 // stores or removes an assignment, the delete of an agent included. It is
 // added here and not with the policy's own part because the pass stores
 // landings through the change component, which exists only from here on.
+//
+// It registers the policy as the change component's landing observer too,
+// so that the agents a landing waits for are asked whoever stores it: the
+// change component tells it of the landings it derives itself, and the
+// policy asks them for the ones its own re-evaluations store.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
@@ -95,6 +102,7 @@ func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterExpander("checks", c.policy.ExpandChecks)
 	c.land.RegisterGate(policyGate{c.policy})
 	c.access.AddAssignmentObserver(c.policy.ReevaluateWorkspace)
+	c.changes.RegisterLandingObserver(c.policy.LandingObserver())
 }
 
 // policyGate is the policy gate of the lands: the version the attempt

@@ -112,6 +112,18 @@ type VersionObserver interface {
 	VersionRecorded(ctx context.Context, tx *sql.Tx, ch Change, v Version, cred Credential) error
 }
 
+// LandingObserver is told, in tx, of a landing the component derived from
+// the landing evaluator and stored, with the change as stored then: for a
+// new version once the version observers have run, since one of them may
+// store the landing again, and for a re-evaluation of the component's own,
+// as a move between draft and open, a retarget and a restore. It is not
+// told of a landing a caller stores with SetLanding, which is that
+// caller's to act on. Its error is returned unchanged and undoes what
+// stored the landing.
+type LandingObserver interface {
+	LandingStored(ctx context.Context, tx *sql.Tx, ch Change) error
+}
+
 // AutoLandGuard judges a value of auto_land before it is stored, in tx,
 // with the caller and the change as it stands; its error refuses the
 // request unchanged. Without one every value is stored as given.
@@ -150,6 +162,13 @@ func (c *Component) RegisterLandingEvaluator(e LandingEvaluator) {
 	c.evaluator = e
 }
 
+// RegisterLandingObserver makes o the landing observer; nil removes it.
+func (c *Component) RegisterLandingObserver(o LandingObserver) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.landings = o
+}
+
 // AddVersionObserver adds o after the observers added before it; they are
 // told in that order.
 func (c *Component) AddVersionObserver(o VersionObserver) {
@@ -184,10 +203,11 @@ type collaborators struct {
 	activity  ForkActivity
 	restacker Restacker
 	versions  VersionGuard
+	landings  LandingObserver
 }
 
 func (c *Component) collaborators() collaborators {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return collaborators{c.sessions, c.stack, c.evaluator, append([]VersionObserver(nil), c.observers...), c.guard, c.activity, c.restacker, c.versionGuard}
+	return collaborators{c.sessions, c.stack, c.evaluator, append([]VersionObserver(nil), c.observers...), c.guard, c.activity, c.restacker, c.versionGuard, c.landings}
 }

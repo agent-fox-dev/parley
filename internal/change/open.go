@@ -213,9 +213,13 @@ func (c *Component) followSource(ctx context.Context, tx *sql.Tx, o *opening, ch
 }
 
 // afterVersion runs, for the new version v of the change number of the
-// workspace, the stack linker, the landing derivation and the version
-// observers, in that order, each with the change as stored at its turn, so
-// that an observer reads the landing of this version's evaluation.
+// workspace, the stack linker, the landing derivation, the version
+// observers and, when a landing was stored, the landing observer, in that
+// order, each with the change as stored at its turn, so that an observer
+// reads the landing of this version's evaluation. The landing observer
+// comes last because a version observer may store the landing again, as
+// the one that carries the verdicts of a patch-equivalent version does:
+// it is told of the landing the version ends with.
 // structural is the cause in the version's commits that blocks it, nil for
 // none; a draft is blocked for draft instead. A registered evaluator is
 // asked with that cause in every case; without one a draft keeps its
@@ -230,7 +234,8 @@ func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborato
 			return err
 		}
 	}
-	if ch.State != StateDraft || co.evaluator != nil {
+	stored := ch.State != StateDraft || co.evaluator != nil
+	if stored {
 		cause := structural
 		if ch.State == StateDraft {
 			cause = new(reasonDraft)
@@ -255,6 +260,12 @@ func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborato
 		if err := o.VersionRecorded(ctx, tx, ch, v, v.Credential); err != nil {
 			return err
 		}
+	}
+	if stored && co.landings != nil {
+		if ch, err = readChange(ctx, tx, workspace, number); err != nil {
+			return err
+		}
+		return co.landings.LandingStored(ctx, tx, ch)
 	}
 	return nil
 }

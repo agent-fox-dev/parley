@@ -550,6 +550,61 @@ func TestPolicy_AssigningAnAgentEvaluatesTheWorkspacesChangesAgainAndAnnouncesWh
 	}
 }
 
+func TestPolicy_AssigningAnAgentAsksItOnceForTheChangeThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	secID, _ := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", deployNeedsSec)
+	// unassigned removes the assignment of sec through the route.
+	unassigned := func(t *testing.T) {
+		t.Helper()
+		if status, body := w.Call(t, http.MethodDelete, agentsPath("demo", "sec"), w.ownerKey, nil); status != http.StatusNoContent {
+			t.Fatalf("DELETE the assignment of sec = %d %s, want 204", status, body)
+		}
+	}
+	// asked is how many review requests ask sec for version 1 of the
+	// change n.
+	asked := func(t *testing.T, n int64) int {
+		t.Helper()
+		got := 0
+		for _, r := range w.eventsOf(t, "parley.change.review_requested") {
+			var meta map[string]any
+			if err := json.Unmarshal(r.Metadata, &meta); err != nil {
+				t.Fatalf("decode the metadata %s: %v", r.Metadata, err)
+			}
+			if r.Workspace != nil && *r.Workspace == "demo" && meta["number"] == float64(n) && meta["version"] == 1.0 &&
+				meta["agent"] == "sec" && meta["agent_id"] == secID {
+				got++
+			}
+		}
+		return got
+	}
+
+	// The policy names sec, which is assigned to no workspace when the
+	// change is opened.
+	unassigned(t)
+	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "demo", n)
+	w.wantLanding(t, "while sec is not assigned", "demo", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 0 {
+		t.Fatalf("%d review requests for sec while it is not assigned, want none", got)
+	}
+
+	w.assigned(t, "demo", "sec")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec once it is assigned, want exactly 1", got)
+	}
+
+	unassigned(t)
+	w.assigned(t, "demo", "sec")
+	w.wantLanding(t, "once sec is assigned a second time", "demo", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec after it was unassigned and assigned again, want the 1 of before", got)
+	}
+}
+
 func TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
