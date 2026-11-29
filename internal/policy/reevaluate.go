@@ -62,7 +62,11 @@ func (c *Component) ReevaluateIn(ctx context.Context, tx *sql.Tx, workspace stri
 	if err != nil {
 		return Result{}, 0, err
 	}
-	return c.reevaluate(ctx, tx, ch)
+	rev, err := c.governing(ctx, tx, ch.WorkspaceSlug)
+	if err != nil {
+		return Result{}, 0, err
+	}
+	return c.reevaluate(ctx, tx, ch, rev)
 }
 
 // openChange reads, through tx, the change number of the workspace, which
@@ -80,8 +84,8 @@ func (c *Component) openChange(ctx context.Context, tx *sql.Tx, workspace string
 }
 
 // reevaluate is ReevaluateIn for the draft or open change ch, read through
-// tx.
-func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change) (Result, int64, error) {
+// tx, against rev, the revision governing reads through tx for it.
+func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change, rev Revision) (Result, int64, error) {
 	cause, err := c.deps.Changes.LandingCause(ctx, tx, ch)
 	if err != nil {
 		return Result{}, 0, err
@@ -90,7 +94,7 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 	if err != nil {
 		return Result{}, 0, err
 	}
-	res, rev, err := c.evaluate(ctx, tx, ch, ch.Version, cause, listedFiles(files))
+	res, err := c.evaluate(ctx, tx, rev, ch, ch.Version, cause, listedFiles(files))
 	if err != nil {
 		return Result{}, 0, err
 	}
@@ -111,7 +115,7 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 	if err := c.deps.Changes.AnnounceLandable(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
 		return Result{}, 0, err
 	}
-	return res, rev, nil
+	return res, rev.Number, nil
 }
 
 // ReevaluateWorkspace evaluates again, in tx, the landing of each draft and
@@ -126,17 +130,39 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 // failure fails the caller's transaction as a whole. It is the hub's failure
 // whatever it says, a refusal of the change component included, so it is
 // answered 500, never as the caller's error.
+//
+// Every change of the pass lives under the workspace, so the revision that
+// governs them is read once, through tx, before the first one: nothing the
+// pass writes changes it.
 func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspace string) error {
 	numbers, err := c.deps.Changes.DraftAndOpen(ctx, tx, workspace)
 	if err != nil {
 		return fmt.Errorf("list the changes of %s to re-evaluate: %v", workspace, err)
 	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	rev, err := c.governing(ctx, tx, workspace)
+	if err != nil {
+		return fmt.Errorf("read the policy governing the changes of %s: %v", workspace, err)
+	}
 	for _, n := range numbers {
-		if _, _, err := c.ReevaluateIn(ctx, tx, workspace, n); err != nil {
+		if err := c.reevaluateNumber(ctx, tx, workspace, n, rev); err != nil {
 			return fmt.Errorf("re-evaluate %s of the workspace %s: %v", change.Ref(workspace, n), workspace, err)
 		}
 	}
 	return nil
+}
+
+// reevaluateNumber is ReevaluateIn for the change number of the workspace
+// against rev, the revision that governs it, read through tx already.
+func (c *Component) reevaluateNumber(ctx context.Context, tx *sql.Tx, workspace string, number int64, rev Revision) error {
+	ch, err := c.openChange(ctx, tx, workspace, number)
+	if err != nil {
+		return err
+	}
+	_, _, err = c.reevaluate(ctx, tx, ch, rev)
+	return err
 }
 
 // EvaluateLanding is the landing the change component stores for the
@@ -146,7 +172,11 @@ func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspa
 // change component's callers run the announcement step. Component is the
 // change component's LandingEvaluator.
 func (c *Component) EvaluateLanding(ctx context.Context, tx *sql.Tx, ch change.Change, v change.Version, cause *string) (change.Landing, error) {
-	res, _, err := c.evaluate(ctx, tx, ch, v.Number, cause, c)
+	rev, err := c.governing(ctx, tx, ch.WorkspaceSlug)
+	if err != nil {
+		return change.Landing{}, err
+	}
+	res, err := c.evaluate(ctx, tx, rev, ch, v.Number, cause, c)
 	if err != nil {
 		return change.Landing{}, err
 	}
@@ -176,15 +206,20 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, 
 		if err != nil {
 			return err
 		}
+		governing, err := c.governing(ctx, tx, ch.WorkspaceSlug)
+		if err != nil {
+			return err
+		}
 		if ch.Version == version {
-			res, rev, err = c.reevaluate(ctx, tx, ch)
+			res, rev, err = c.reevaluate(ctx, tx, ch, governing)
 			return err
 		}
 		files, err := c.filesBetween(ctx, ch.WorkspaceSlug, base, head)
 		if err != nil {
 			return err
 		}
-		res, rev, err = c.evaluate(ctx, tx, ch, version, nil, listedFiles(files))
+		rev = governing.Number
+		res, err = c.evaluate(ctx, tx, governing, ch, version, nil, listedFiles(files))
 		return err
 	})
 	if err != nil {
@@ -194,19 +229,11 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, 
 }
 
 // evaluate evaluates, through q, the version of the change ch with cause
-// and the files files reads, against the current revision of the policy
-// that governs changes into its target workspace, and returns the result
-// with that revision.
-func (c *Component) evaluate(ctx context.Context, q Querier, ch change.Change, version int64, cause *string, files ChangeFiles) (Result, int64, error) {
-	rev, err := c.governing(ctx, q, ch.WorkspaceSlug)
-	if err != nil {
-		return Result{}, 0, err
-	}
-	res, err := Evaluate(ctx, q, &rev.Document, factsOf(ch, version, cause), files, c.InstalledEvidence())
-	if err != nil {
-		return Result{}, 0, err
-	}
-	return res, rev.Number, nil
+// and the files files reads, against rev: the current revision of the
+// policy that governs changes into its target workspace, as governing reads
+// it through q.
+func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch change.Change, version int64, cause *string, files ChangeFiles) (Result, error) {
+	return Evaluate(ctx, q, &rev.Document, factsOf(ch, version, cause), files, c.InstalledEvidence())
 }
 
 // governing reads, through q, the current revision of the policy that
