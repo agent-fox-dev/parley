@@ -46,8 +46,8 @@ func (c *Component) Reevaluate(ctx context.Context, workspace string, number int
 // change component reads for it, against the current revision of the
 // policy of its target workspace (revision 0 for a task fork), with the
 // installed evidence source. It stores the result as the change's landing,
-// asks the agents that landing waits for and were not yet asked for the
-// version (requestReviews), and then runs the change component's
+// which asks the agents that landing waits for and were not yet asked for
+// the version (LandingObserver), and then runs the change component's
 // announcement step, the one writer of parley.change.ready, in tx, and
 // returns the result with the revision.
 // The owners of the triggers call it: a new approval or its withdrawal, a
@@ -102,14 +102,10 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 	if err != nil {
 		return Result{}, 0, err
 	}
+	// The change component tells its landing observer, the policy's
+	// (LandingObserver), of the landing stored, which asks the agents it
+	// waits for.
 	if err := c.deps.Changes.SetLanding(ctx, tx, ch.WorkspaceSlug, ch.Number, l); err != nil {
-		return Result{}, 0, err
-	}
-	// The change component tells its landing observer only of the landings
-	// it derives itself; this one the policy stored, so it asks the agents
-	// the landing waits for here.
-	ch.Landing = l
-	if err := c.requestReviews(ctx, tx, ch); err != nil {
 		return Result{}, 0, err
 	}
 	if err := c.deps.Changes.AnnounceLandable(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {

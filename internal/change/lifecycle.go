@@ -235,7 +235,8 @@ func (c *Component) restoreRoute(w http.ResponseWriter, r *http.Request) error {
 // last version and a fork source's activity recorder is told. A branch
 // whose head is not the last version's has that head recorded as a new
 // version of kind ref by caller, after the change is open, since only a
-// draft or open change takes a version.
+// draft or open change takes a version; the landing is then that version's,
+// derived when it is recorded, and the last version's is not evaluated.
 func (c *Component) restore(ctx context.Context, tx *sql.Tx, ch Change, caller Caller) (err error) {
 	if ch.State != StateAbandoned {
 		return server.NewError("change_not_abandoned", http.StatusConflict, fmt.Sprintf("%s is %s; only an abandoned change is restored", ch.Ref, ch.State))
@@ -299,14 +300,13 @@ func (c *Component) restore(ctx context.Context, tx *sql.Tx, ch Change, caller C
 		return err
 	}
 	// A branch at another head is recorded below as the next version, which
-	// tells the landing observer; it is not told of the version that one
-	// replaces in this transaction.
+	// derives the landing and tells the landing observer; the version that
+	// one replaces in this transaction is not evaluated.
 	co := c.collaborators()
-	if head != ch.HeadSHA {
-		co.landings = nil
-	}
-	if err := c.rederiveLanding(ctx, tx, co, ch.WorkspaceSlug, ch.Number); err != nil {
-		return err
+	if head == ch.HeadSHA {
+		if err := c.rederiveLanding(ctx, tx, co, ch.WorkspaceSlug, ch.Number); err != nil {
+			return err
+		}
 	}
 	if err := c.ScheduleMergeable(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
 		return err

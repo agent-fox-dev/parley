@@ -94,8 +94,8 @@ func composePolicy(c *Composition) {
 //
 // It registers the policy as the change component's landing observer too,
 // so that the agents a landing waits for are asked whoever stores it: the
-// change component tells it of the landings it derives itself, and the
-// policy asks them for the ones its own re-evaluations store.
+// change component tells it of the landings it derives itself and of those
+// the policy's own re-evaluations store.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.policy.VersionObserver())

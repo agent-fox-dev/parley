@@ -131,13 +131,13 @@ func waitsForVerdicts(ch change.Change) bool {
 }
 
 // LandingObserver returns the observer of the landings the change
-// component stores itself, from the landing evaluator: for a new version,
-// the first of an open included, for a move between draft and open, a
-// retarget and a restore, and when a mergeability check finds the target
-// branch gone or there again. It is told once for an operation, of the
-// change as the operation leaves it. It asks the agents such a landing
-// waits for (requestReviews), as a re-evaluation of the policy's own does
-// after it stores one.
+// component stores: those it derives from the landing evaluator, for a new
+// version, the first of an open included, for a move between draft and
+// open, a retarget and a restore, and when a mergeability check finds the
+// target branch gone or there again, and those a re-evaluation of the
+// policy's own stores with SetLanding. It is told once for an operation,
+// of the change as the operation leaves it. It asks the agents such a
+// landing waits for (requestReviews).
 func (c *Component) LandingObserver() change.LandingObserver { return reviewRequester{c} }
 
 // reviewRequester asks the agents a landing the change component stored
