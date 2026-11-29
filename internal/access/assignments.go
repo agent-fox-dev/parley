@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -215,6 +217,51 @@ const (
 // changing who reads a workspace without its event.
 var errNoAssignmentEmitter = errors.New("the access service has no event emitter to record the assignment")
 
+// AssignmentObserver is told, in the transaction tx that changed them, that
+// the assignments of agents to the workspace slug changed: one was stored or
+// removed. It reads through tx, so it sees the assignments as they will be
+// committed. An error rolls the whole change back.
+type AssignmentObserver func(ctx context.Context, tx *sql.Tx, slug string) error
+
+// assignmentObservers are the observers registered on a Service, in
+// registration order. They are kept on the Service, not in the package, so
+// that two services, such as two hubs in one test binary, do not share them,
+// and not in its Deps, which Bind replaces after they were registered
+// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
+type assignmentObservers struct {
+	mu  sync.Mutex
+	fns []AssignmentObserver
+}
+
+// AddAssignmentObserver adds fn to the observers told of a changed
+// assignment, after those added before it. A package whose data depends on
+// who is assigned to a workspace adds its observer while the hub is
+// composed, before any request; with none added, nothing is told.
+func (s *Service) AddAssignmentObserver(fn AssignmentObserver) {
+	s.observers.mu.Lock()
+	defer s.observers.mu.Unlock()
+	s.observers.fns = append(s.observers.fns, fn)
+}
+
+// assignmentsChanged tells every observer, in registration order, that the
+// assignments to the workspace slug changed in tx, and stops at the first
+// error. It is called after the row and its event are written, so that an
+// observer reads the assignments as the transaction leaves them. The error
+// is returned as text only, not wrapped: whatever an observer returns, a
+// not-found or an API error included, it is the hub's failure and the
+// request answers 500 internal.
+func (s *Service) assignmentsChanged(ctx context.Context, tx *sql.Tx, slug string) error {
+	s.observers.mu.Lock()
+	fns := slices.Clone(s.observers.fns)
+	s.observers.mu.Unlock()
+	for _, fn := range fns {
+		if err := fn(ctx, tx, slug); err != nil {
+			return fmt.Errorf("tell the observers of the assignments to %q: %s", slug, err)
+		}
+	}
+	return nil
+}
+
 // AssignmentRoutes are the routes of the assignments of agents to a
 // repository workspace: PUT /workspaces/:slug/agents/:username, which
 // assigns an agent, and DELETE of the same, which removes the assignment,
@@ -289,8 +336,9 @@ func (s *Service) assignedWorkspace(r *http.Request) (Record, error) {
 // request and the caller's user, and answered 201. A blocked agent is
 // assigned like any other: a block acts where its tokens authenticate.
 // Assignment and event are written in one transaction, which also makes the
-// checks and the insert one step, so a failure of either leaves neither and
-// is answered 500. The workspace's record is read again in that transaction,
+// checks and the insert one step, and the assignment observers are told in
+// it once both are written, so a failure of any of them leaves nothing and
+// is answered 500. An assignment that was there already tells no observer. The workspace's record is read again in that transaction,
 // since the one of the access decision was read before it: a workspace
 // deleted since then is the 404 of a slug with no workspace, so that no
 // assignment outlives its workspace to be found by the next one with the
@@ -344,7 +392,10 @@ func (s *Service) assignAgent(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		status = http.StatusCreated
-		return s.emitAssignment(ctx, tx, AssignEventType, rec.Slug, by, u.Username, u.ID)
+		if err := s.emitAssignment(ctx, tx, AssignEventType, rec.Slug, by, u.Username, u.ID); err != nil {
+			return err
+		}
+		return s.assignmentsChanged(ctx, tx, rec.Slug)
 	})
 	if err != nil {
 		return err
@@ -390,8 +441,9 @@ func (s *Service) listAssignments(w http.ResponseWriter, r *http.Request) error 
 // username nobody has are one 404: each is no such assignment. It works on
 // an archived workspace, since it takes access away and writes nothing of
 // the workspace, and an owner must be able to shut a reviewer out of one.
-// Removal and event are written in one transaction, so a failure of either
-// leaves the assignment and is answered 500.
+// Removal and event are written in one transaction, and the assignment
+// observers are told in it once both are written, so a failure of any of
+// them leaves the assignment and is answered 500.
 func (s *Service) unassignAgent(w http.ResponseWriter, r *http.Request) error {
 	rec, err := s.assignedWorkspace(r)
 	if err != nil {
@@ -416,7 +468,10 @@ WHERE a.workspace_slug = ? AND u.username = ?`, rec.Slug, username).Scan(&id)
 		if _, err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
 			return err
 		}
-		return s.emitAssignment(ctx, tx, UnassignEventType, rec.Slug, by, username, id)
+		if err := s.emitAssignment(ctx, tx, UnassignEventType, rec.Slug, by, username, id); err != nil {
+			return err
+		}
+		return s.assignmentsChanged(ctx, tx, rec.Slug)
 	})
 	if err != nil {
 		return err
@@ -479,8 +534,10 @@ func RemoveWorkspaceAssignments(ctx context.Context, tx *sql.Tx, slug string) er
 // so the agent's username is still read here; an event that cannot be
 // written fails the delete. The delete of a person calls it too, and a user
 // with no assignment is left without a read of the users and without an
-// event. The assignments a deleted user made are kept, as a workspace keeps
-// its owner's id.
+// event. Once the rows are gone the assignment observers are told, once for
+// each of those workspaces, in the order of their slugs; an observer's error
+// fails the delete too. The assignments a deleted user made are kept, as a
+// workspace keeps its owner's id.
 func (s *Service) RemoveUserAssignments(ctx context.Context, tx *sql.Tx, id string) error {
 	slugs, err := storeAssignments{q: tx}.AssignedSlugs(ctx, id)
 	if err != nil || len(slugs) == 0 {
@@ -497,6 +554,11 @@ func (s *Service) RemoveUserAssignments(ctx context.Context, tx *sql.Tx, id stri
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE user_id = ?`, id); err != nil {
 		return fmt.Errorf("delete the assignments of %q: %w", id, err)
+	}
+	for _, slug := range slugs {
+		if err := s.assignmentsChanged(ctx, tx, slug); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -45,7 +45,9 @@ import (
 //
 // The assignment routes are registered here too: the service stores and
 // removes an assignment in the hub's store and records each change through
-// the event component in the same transaction.
+// the event component in the same transaction, in which it also tells the
+// assignment observers, which the parts composed later add to it
+// (composePolicyEvaluation).
 //
 // Each maintenance pass runs the service's token binding sweep, which
 // revokes the live tokens bound to a workspace that no longer exists and

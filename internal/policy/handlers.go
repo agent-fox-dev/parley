@@ -139,7 +139,7 @@ func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
 		}); err != nil {
 			return err
 		}
-		return c.reevaluateWorkspace(ctx, tx, slug)
+		return c.ReevaluateWorkspace(ctx, tx, slug)
 	})
 	if err != nil {
 		return err

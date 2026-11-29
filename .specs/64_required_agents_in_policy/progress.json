@@ -3,7 +3,7 @@
   "spec_id": "64",
   "spec_name": "required_agents_in_policy",
   "schema_version": 3,
-  "updated_at": "2026-11-29T02:07:09Z",
+  "updated_at": "2026-11-29T02:15:00Z",
   "tasks": [
     {
       "id": 1,
@@ -834,7 +834,133 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsThePolicy",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsThePolicy",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/by_its_manager",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/by_an_admin",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/with_its_manager",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AssigningAnAgentEvaluatesTheWorkspacesChangesAgainAndAnnouncesWhatBecomesReady",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_assignment_is_removed",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_agent_is_assigned",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_agent_is_deleted",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,

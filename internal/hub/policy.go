@@ -79,12 +79,22 @@ func composePolicy(c *Composition) {
 // evaluates the landing again when it carried any. And it registers the
 // expanders of the change read's include names approvals and checks: the
 // verdicts on the current version and the results that apply to it.
+//
+// Last it adds the policy's pass over a workspace's draft and open changes
+// to the access service's assignment observers
+// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md): a
+// requirement's agents take their status from the agents assigned to the
+// workspace, so the landings are evaluated again in the transaction that
+// stores or removes an assignment, the delete of an agent included. It is
+// added here and not with the policy's own part because the pass stores
+// landings through the change component, which exists only from here on.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
 	c.changes.RegisterExpander("approvals", c.policy.ExpandApprovals)
 	c.changes.RegisterExpander("checks", c.policy.ExpandChecks)
 	c.land.RegisterGate(policyGate{c.policy})
+	c.access.AddAssignmentObserver(c.policy.ReevaluateWorkspace)
 }
 
 // policyGate is the policy gate of the lands: the version the attempt
