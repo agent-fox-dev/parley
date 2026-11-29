@@ -18,6 +18,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/sandbox/runtime"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // Where a tool call keeps what it needs in the sandbox: outside the working
@@ -381,7 +382,7 @@ func (c *toolCaller) record(ctx context.Context, tc toolCall, res toolResult, er
 	case err == nil:
 		// The tool server says what its code is; what it says is held to
 		// the length of one and cleared like every text about a sandbox.
-		code := s.ScrubSandbox(context.WithoutCancel(ctx), tc.rec.ID, cutRunes(res.Error, maxToolErrorCode))
+		code := s.ScrubSandbox(context.WithoutCancel(ctx), tc.rec.ID, textcut.Chars(res.Error, maxToolErrorCode))
 		meta["error"], outcome = s.scrub(code), toolOutcomeError
 	case errors.As(err, &answer) || errors.Is(err, errToolAbandoned):
 		// A call nobody waits for any more gave no result either.

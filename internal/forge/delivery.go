@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/store"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -165,7 +166,7 @@ func (c *Component) RecordDelivery(ctx context.Context, slug string, kind ForgeK
 			(workspace, delivery_id, forge, event, action, target, outcome, relayed, received_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (workspace, delivery_id) DO NOTHING`,
-			slug, deliveryID, string(kind), cutUTF8(eventName, maxEventBytes), red.Action, target,
+			slug, deliveryID, string(kind), textcut.Bytes(eventName, maxEventBytes), red.Action, target,
 			string(red.Outcome), string(relayedJSON), receivedAt)
 		if err != nil {
 			return err

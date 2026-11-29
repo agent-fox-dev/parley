@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/fork"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -344,7 +344,7 @@ func (s *Service) newRecord(ctx context.Context, tx *sql.Tx, in CreateInput, req
 	case req.purpose != nil:
 		purpose = *req.purpose
 	case in.Purpose != nil:
-		purpose = cutRunes(*in.Purpose, maxPurposeRune)
+		purpose = textcut.Chars(*in.Purpose, maxPurposeRune)
 	}
 	creator := Creator{ActorType: actorOf(in.Caller), ActorID: in.Caller.User.ID, Username: in.Caller.User.Username}
 	return Record{
@@ -355,14 +355,6 @@ func (s *Service) newRecord(ctx context.Context, tx *sql.Tx, in CreateInput, req
 		RestoredFrom: req.restoreFrom, Labels: req.labels, CreatedBy: creator, CreatedAt: now, UpdatedAt: now,
 		Snapshot: snapshot, UserID: in.Caller.User.ID, OrgID: w.OrgID, FamilyRoot: FamilyRoot(w), Marker: MarkerCreate,
 	}, nil
-}
-
-// cutRunes is s cut to its first n characters.
-func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
 }
 
 // snapshotOf is the part of the profile p the sandbox keeps: a later change
