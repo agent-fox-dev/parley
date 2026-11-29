@@ -23,10 +23,11 @@ const policyHook = "policy"
 // binding and access the shared checks decide, and the component, bound in
 // a start hook to the store, to the workspace records, to the users of the
 // identity records and the assignments of agents, to the event component,
-// to the change component, to the workspaces' repositories, to the hub's
-// clock and to its logger. Its evidence source is its own facts, the
-// verdicts and check results it records, registered in place of the one
-// that reads none; tests register their own on the instance after it.
+// to the change component, to the workspaces' repositories, to the access
+// rule's readable sets, to the hub's clock and to its logger. Its evidence
+// source is its own facts, the verdicts and check results it records,
+// registered in place of the one that reads none; tests register their own
+// on the instance after it.
 //
 // It comes before the change component's part, so that the component is
 // bound before the change component's own start hooks record versions,
@@ -58,10 +59,7 @@ func composePolicy(c *Composition) {
 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
 				return git.Open(ctx, c.workspaces.RepoPath(slug))
 			},
-			Covered: func(ctx context.Context, tokenID, slug string) ([]string, error) {
-				return c.access.CoveredSet(ctx, access.Caller{TokenID: tokenID, Workspace: slug})
-			},
-			Now: rt.Now, Logger: rt.Logger,
+			Readable: c.access.Readable, Now: rt.Now, Logger: rt.Logger,
 		}
 		for _, adjust := range c.policyAdjusters {
 			adjust(&d)

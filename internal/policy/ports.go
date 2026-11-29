@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sync"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
@@ -74,10 +75,10 @@ type Changes interface {
 // Repos opens the repository of the workspace slug.
 type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 
-// Covered returns the workspaces the binding of the token tokenID, bound to
-// the workspace slug, reaches in full: what a route that names no workspace
-// confines its answer to for such a caller.
-type Covered func(ctx context.Context, tokenID, slug string) ([]string, error)
+// Readable returns the readable set of the caller c, the access rule's:
+// what a route that names no workspace confines its answer to, cut down,
+// for a token bound to a workspace, to the workspaces its binding covers.
+type Readable func(ctx context.Context, c access.Caller) (access.ReadableSet, error)
 
 // ChangeFacts is what the evaluator knows of a change besides its files.
 type ChangeFacts struct {

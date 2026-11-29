@@ -219,31 +219,32 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
 
 // waitingFor are the entries of the changes that wait for the agent, the
 // caller of r, in no order: the open changes with a pending landing, in
-// the workspaces the agent is assigned to and the caller's binding covers,
-// in which an entry of the agent's username is pending. A workspace that
-// is archived is left out, since no verdict is taken there while it is,
-// and so is one whose record is gone.
+// the workspaces the agent is assigned to and the caller can read, which
+// for a token bound to a workspace are those its binding covers, in which
+// an entry of the agent's username is pending. A workspace that is
+// archived is left out, since no verdict is taken there while it is, and
+// so is one whose record is gone.
 //
 // It reads one snapshot of the store, so that a change or a workspace
 // deleted while it reads is listed whole or not at all.
 func (c *Component) waitingFor(r *http.Request, agent identity.User) ([]reviewRequestItem, error) {
 	ctx := r.Context()
-	var covered []string
-	b, bound := access.BindingOf(r)
-	if bound {
-		var err error
-		if covered, err = c.deps.Covered(ctx, b.TokenID, b.Workspace); err != nil {
-			return nil, err
-		}
+	caller, ok := server.CallerOf(ctx)
+	if !ok {
+		return nil, server.Internal("the review-requests list found no caller")
+	}
+	readable, err := c.deps.Readable(ctx, access.CallerFrom(caller))
+	if err != nil {
+		return nil, err
 	}
 	var items []reviewRequestItem
-	err := store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
+	err = store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
 		slugs, err := access.StoreAssignments(q).AssignedSlugs(ctx, agent.ID)
 		if err != nil {
 			return err
 		}
 		for _, slug := range slugs {
-			if bound && !slices.Contains(covered, slug) {
+			if !readable.Contains(slug) {
 				continue
 			}
 			ws, found, err := c.deps.Workspaces.Workspace(ctx, q, slug)
