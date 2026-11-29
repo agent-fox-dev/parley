@@ -3,7 +3,7 @@
   "spec_id": "65",
   "spec_name": "agent_review_requests",
   "schema_version": 3,
-  "updated_at": "2026-11-29T03:43:03Z",
+  "updated_at": "2026-11-29T03:52:47Z",
   "tasks": [
     {
       "id": 1,
@@ -412,7 +412,35 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the path's smoke test was written with task 3, whose evidence holds its failing run (REQ-2.2); the integration task runs it on the finished tasks",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewRequests_AnAgentIsToldOfAChangeReviewsItAndHasNothingLeft",
+              "passed": {
+                "at": "2026-11-29T03:52:44Z",
+                "tree": "c8933bf776fe8f117f72048d3b3adb6999f6562e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the path's smoke test was written with task 3 and seen to fail there at the missing command; the integration task runs it on the finished tasks",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewRequests_ARebaseAsksAgainOnlyForAFreshVerdict",
+              "passed": {
+                "at": "2026-11-29T03:52:44Z",
+                "tree": "c8933bf776fe8f117f72048d3b3adb6999f6562e"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
