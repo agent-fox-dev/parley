@@ -274,3 +274,15 @@ WHERE state IN ('draft', 'open') GROUP BY workspace_slug`)
 func (c *Component) ReadVersions(ctx context.Context, q Querier, workspace string, number int64) ([]Version, error) {
 	return readVersions(ctx, c.querier(q), workspace, number)
 }
+
+// ReadVersion reads the version version of the change number of the
+// workspace through q (the caller's transaction, or nil for the store), as
+// ReadVersions reads each; found is false when the change has no such
+// version, or does not exist.
+func (c *Component) ReadVersion(ctx context.Context, q Querier, workspace string, number, version int64) (v Version, found bool, err error) {
+	vs, err := readVersionsAfter(ctx, c.querier(q), workspace, number, version-1, 1)
+	if err != nil || len(vs) == 0 || vs[0].Number != version {
+		return Version{}, false, err
+	}
+	return vs[0], true, nil
+}

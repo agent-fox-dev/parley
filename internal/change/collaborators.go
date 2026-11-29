@@ -113,18 +113,16 @@ type VersionObserver interface {
 	VersionRecorded(ctx context.Context, tx *sql.Tx, ch Change, v Version, cred Credential) error
 }
 
-// LandingObserver is told, in tx, of a landing the component derived from
-// the landing evaluator and stored, with the change as stored then: for a
-// new version once the version observers have run, since one of them may
+// LandingObserver is told, in tx, of a landing the component stored, with
+// the change as stored then: one it derived from the landing evaluator, for
+// a new version once the version observers have run, since one of them may
 // store the landing again, and for a re-evaluation of the component's own,
-// as a move between draft and open, a retarget and a restore. An operation
-// that stores the landing of a change more than once tells it once, of the
-// change as the operation leaves it: an open or a restore that goes on to
-// record the head its source branch moved to tells it of that version
-// alone, and an open that finds the branch gone and abandons the change
-// does not tell it. It is not told of a landing a caller stores with
-// SetLanding, which is that caller's to act on. Its error is returned
-// unchanged and undoes what stored the landing.
+// as a move between draft and open, a retarget and a restore, and one a
+// caller stored with SetLanding. An operation tells it once, of the change
+// as the operation leaves it: an open or a restore that goes on to record
+// the head its source branch moved to tells it of that version alone, and
+// an open that finds the branch gone and abandons the change does not tell
+// it. Its error is returned unchanged and undoes what stored the landing.
 type LandingObserver interface {
 	LandingStored(ctx context.Context, tx *sql.Tx, ch Change) error
 }
@@ -228,7 +226,10 @@ func (co collaborators) derivesLanding(ch Change) bool {
 }
 
 // landingStored tells the landing observer, if there is one, in tx, of the
-// change number of the workspace as it is stored.
+// change number of the workspace as it is stored. The operation that stored
+// the landing calls it once, when it stores no other landing of the change
+// after, so that the observer is never told of a version the operation
+// replaces.
 func (co collaborators) landingStored(ctx context.Context, tx *sql.Tx, workspace string, number int64) error {
 	if co.landings == nil {
 		return nil

@@ -74,9 +74,13 @@ func (c *Component) SetNeedsRestack(ctx context.Context, tx *sql.Tx, workspace s
 	return update(ctx, tx, workspace, number, c.now(), `needs_restack = ?, restack_reason = ?`, needs, reason)
 }
 
-// SetLanding stores the change's landing.
+// SetLanding stores the change's landing and tells the landing observer of
+// the change as stored then.
 func (c *Component) SetLanding(ctx context.Context, tx *sql.Tx, workspace string, number int64, l Landing) error {
-	return storeLanding(ctx, tx, workspace, number, l, c.now())
+	if err := storeLanding(ctx, tx, workspace, number, l, c.now()); err != nil {
+		return err
+	}
+	return c.collaborators().landingStored(ctx, tx, workspace, number)
 }
 
 // SetLanded moves the change to landed, storing how it landed and its

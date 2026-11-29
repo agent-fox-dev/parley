@@ -200,6 +200,22 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
 		if vs, err := w.changes.ReadVersions(ctx, nil, "demo", 99); err != nil || len(vs) != 0 {
 			t.Errorf("ReadVersions(demo, 99) = %v, %v; want none", vs, err)
 		}
+		for _, c := range []struct {
+			number, version int64
+			want            *change.Version
+		}{
+			{n, 1, &vs[0]}, {n, 2, &vs[1]}, {n, 3, &vs[2]}, {n, 4, nil}, {99, 1, nil},
+		} {
+			v, found, err := w.changes.ReadVersion(ctx, nil, "demo", c.number, c.version)
+			switch {
+			case err != nil:
+				t.Errorf("ReadVersion(demo, %d, %d): %v", c.number, c.version, err)
+			case c.want == nil && found:
+				t.Errorf("ReadVersion(demo, %d, %d) = %+v, want none", c.number, c.version, v)
+			case c.want != nil && (!found || !reflect.DeepEqual(v, *c.want)):
+				t.Errorf("ReadVersion(demo, %d, %d) = %+v, %v; want %+v", c.number, c.version, v, found, *c.want)
+			}
+		}
 	})
 }
 

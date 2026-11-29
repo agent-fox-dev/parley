@@ -168,15 +168,17 @@ func (c *Component) Open(ctx context.Context, tx *sql.Tx, in OpenInput) (_ Chang
 			return Change{}, err
 		}
 	}
+	stored, err := c.afterVersion(ctx, tx, co, ch.WorkspaceSlug, number, v, in.DependsOn, nil)
+	if err != nil {
+		return Change{}, err
+	}
 	// followSource may record another version or abandon the change in
 	// this transaction, so it is the one that tells the landing observer,
 	// of the change as the open leaves it.
-	first := co
-	if in.AfterMove {
-		first.landings = nil
-	}
-	if err := c.afterVersion(ctx, tx, first, ch.WorkspaceSlug, number, v, in.DependsOn, nil); err != nil {
-		return Change{}, err
+	if stored && !in.AfterMove {
+		if err := co.landingStored(ctx, tx, ch.WorkspaceSlug, number); err != nil {
+			return Change{}, err
+		}
 	}
 	if o.source.Fork && co.activity != nil {
 		if err := co.activity.RecordActivity(ctx, tx, o.source.Slug); err != nil {
@@ -203,10 +205,10 @@ func (c *Component) Open(ctx context.Context, tx *sql.Tx, in OpenInput) (_ Chang
 // is the next version, of kind ref by the hub; a branch that is gone
 // abandons the change. It returns the change as stored then.
 //
-// The landing observer of co, which Open kept from version 1, is told once
-// of the change as this leaves it: by the version recorded here, or here of
-// version 1 when the branch is where it was. It is not told of a change
-// abandoned here, whose landing nobody acts on.
+// The landing observer of co, which Open did not tell of version 1, is
+// told once of the change as this leaves it: by the version recorded here,
+// or here of version 1 when the branch is where it was. It is not told of a
+// change abandoned here, whose landing nobody acts on.
 func (c *Component) followSource(ctx context.Context, tx *sql.Tx, co collaborators, o *opening, ch Change) (Change, error) {
 	head, found, err := o.sourceRepo.ResolveBranch(ctx, ch.Source.Branch)
 	switch {
@@ -226,28 +228,29 @@ func (c *Component) followSource(ctx context.Context, tx *sql.Tx, co collaborato
 }
 
 // afterVersion runs, for the new version v of the change number of the
-// workspace, the stack linker, the landing derivation, the version
-// observers and, when a landing was stored, the landing observer, in that
-// order, each with the change as stored at its turn, so that an observer
-// reads the landing of this version's evaluation. The landing observer
-// comes last because a version observer may store the landing again, as
-// the one that carries the verdicts of a patch-equivalent version does:
-// it is told of the landing the version ends with.
+// workspace, the stack linker, the landing derivation and the version
+// observers, in that order, each with the change as stored at its turn, so
+// that an observer reads the landing of this version's evaluation, and
+// reports whether it stored a landing. It does not tell the landing
+// observer: a version observer may store the landing again, as the one
+// that carries the verdicts of a patch-equivalent version does, and the
+// operation may record another version after this one, so the operation
+// tells it, of the landing the change ends with (landingStored).
 // structural is the cause in the version's commits that blocks it, nil for
 // none; a draft is blocked for draft instead. A registered evaluator is
 // asked with that cause in every case; without one a draft keeps its
 // blocked landing.
-func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborators, workspace string, number int64, v Version, dependsOn *int64, structural *string) error {
+func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborators, workspace string, number int64, v Version, dependsOn *int64, structural *string) (stored bool, err error) {
 	ch, err := readChange(ctx, tx, workspace, number)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if co.stack != nil {
 		if err := co.stack.LinkVersion(ctx, tx, ch, v, dependsOn); err != nil {
-			return err
+			return false, err
 		}
 	}
-	stored := co.derivesLanding(ch)
+	stored = co.derivesLanding(ch)
 	if stored {
 		cause := structural
 		if ch.State == StateDraft {
@@ -255,29 +258,26 @@ func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborato
 		}
 		if co.evaluator != nil {
 			if ch, err = readChange(ctx, tx, workspace, number); err != nil {
-				return err
+				return false, err
 			}
 		}
 		landing, err := landingOf(ctx, tx, co.evaluator, ch, v, cause)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := storeLanding(ctx, tx, workspace, number, landing, c.now()); err != nil {
-			return err
+			return false, err
 		}
 	}
 	for _, o := range co.observers {
 		if ch, err = readChange(ctx, tx, workspace, number); err != nil {
-			return err
+			return false, err
 		}
 		if err := o.VersionRecorded(ctx, tx, ch, v, v.Credential); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if stored {
-		return co.landingStored(ctx, tx, workspace, number)
-	}
-	return nil
+	return stored, nil
 }
 
 // AutoLandSetterStep gives the change record who turned auto_land on: the

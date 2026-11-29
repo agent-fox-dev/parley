@@ -117,8 +117,14 @@ func (c *Component) RecordVersion(ctx context.Context, tx *sql.Tx, in VersionInp
 	if err := storeVersion(ctx, tx, workspace, number, v, o.paths, o.truncated); err != nil {
 		return nil, err
 	}
-	if err := c.afterVersion(ctx, tx, co, workspace, number, v, nil, cause); err != nil {
+	stored, err := c.afterVersion(ctx, tx, co, workspace, number, v, nil, cause)
+	if err != nil {
 		return nil, err
+	}
+	if stored {
+		if err := co.landingStored(ctx, tx, workspace, number); err != nil {
+			return nil, err
+		}
 	}
 	if ch, err = readChange(ctx, tx, workspace, number); err != nil {
 		return nil, err

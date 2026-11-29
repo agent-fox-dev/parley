@@ -1,7 +1,6 @@
 package policy_test
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,38 +10,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
 
 // knownUsers answers the validator's lookups from fixed sets of usernames:
 // names are the persons, agents the agents, and assigned the agents assigned
-// to each workspace. err, when set, is the failure of every lookup, and
-// agentErr that of the lookups of agents and assignments only.
+// to each workspace. err, when set, is the failure of every lookup.
 type knownUsers struct {
 	names    map[string]bool
 	agents   map[string]bool
 	assigned map[string]map[string]bool
 	err      error
-	agentErr error
 }
 
-func (u knownUsers) UserExists(_ context.Context, username string) (bool, error) {
-	if u.err != nil {
-		return false, u.err
+func (u knownUsers) UserKind(_ context.Context, username string) (string, error) {
+	switch {
+	case u.err != nil:
+		return "", u.err
+	case u.agents[username]:
+		return identity.KindAgent, nil
+	case u.names[username]:
+		return identity.KindPerson, nil
 	}
-	return u.names[username] || u.agents[username], nil
-}
-
-func (u knownUsers) IsAgent(_ context.Context, username string) (bool, error) {
-	if err := cmp.Or(u.err, u.agentErr); err != nil {
-		return false, err
-	}
-	return u.agents[username], nil
+	return "", nil
 }
 
 func (u knownUsers) AssignedAgent(_ context.Context, workspace, username string) (bool, error) {
-	if err := cmp.Or(u.err, u.agentErr); err != nil {
-		return false, err
+	if u.err != nil {
+		return false, u.err
 	}
 	return u.agents[username] && u.assigned[workspace][username], nil
 }
@@ -254,6 +250,7 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
 		{"eleven agents", `"agents": ` + agentList(11), "agents"},
 		{"eleven agents, one of them not a string", `"agents": [3, "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"]`, "agents"},
 		{"agent not a string", `"agents": ["rev", 3]`, "agents[1]"},
+		{"agent nobody is before one not a string", `"agents": ["nobody", 3]`, "agents[1]"},
 		{"agent named twice", `"agents": ["rev", "sec", "rev"]`, "agents[2]"},
 		{"agent nobody is", `"agents": ["rev", "nobody"]`, "agents[1]"},
 		{"agent that is a person", `"agents": ["dana"]`, "agents[0]"},
@@ -304,7 +301,7 @@ func TestValidate_RefusesAnApproverWhoIsNoUser(t *testing.T) {
 func TestValidate_FailsWhenAnAgentOrAnAssignmentCannotBeLookedUp(t *testing.T) {
 	failure := errors.New("disk I/O error")
 	failing := users
-	failing.agentErr = failure
+	failing.err = failure
 	for name, raw := range map[string]string{
 		"a required agent":            `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["rev"]}}]}`,
 		"a required agent in default": `{"default": {"agents": ["rev"]}}`,
