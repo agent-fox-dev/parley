@@ -3,7 +3,7 @@
   "spec_id": "64",
   "spec_name": "required_agents_in_policy",
   "schema_version": 3,
-  "updated_at": "2026-11-29T02:22:44Z",
+  "updated_at": "2026-11-29T02:25:55Z",
   "tasks": [
     {
       "id": 1,
@@ -983,7 +983,48 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_ARequiredAgentsApprovalMakesAChangeReady",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_APersonCannotStandInForARequiredAgentAndARebaseFollowsFreshAgents",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-3",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_AnOverrideLandsPastARemovedReviewer",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
