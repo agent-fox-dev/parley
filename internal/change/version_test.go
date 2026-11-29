@@ -23,11 +23,11 @@ func TestRecordVersion_RecordsTheNewHeadAsTheNextVersion(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.hold(t)
-	h1 := commit(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
+	h1 := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", nil)
 	v1 := w.versions(t, "demo", 1)[0]
 	before := w.read(t, 1).UpdatedAt
-	h2 := commit(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
+	h2 := gitrepotest.CommitOn(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
 
 	v := w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: h2, Kind: change.KindPush,
 		Caller: w.ownerCaller(), SessionID: new(sessionTwo)})
@@ -62,7 +62,7 @@ func TestRecordVersion_RecordsTheNewHeadAsTheNextVersion(t *testing.T) {
 	}
 
 	t.Run("a rewritten history", func(t *testing.T) {
-		h3 := commit(t, w.demo, "feat", w.base, "Other\n", map[string]string{"z.txt": "z\n"})
+		h3 := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Other\n", map[string]string{"z.txt": "z\n"})
 		v := w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: h3, Kind: change.KindPush, Caller: w.ownerCaller()})
 		if ch := w.read(t, 1); v.Number != 3 || ch.Number != 1 || ch.Version != 3 || ch.HeadSHA != h3 || ch.Stats.Commits != 1 ||
 			!reflect.DeepEqual(ch.Paths, []string{"z.txt"}) {
@@ -75,7 +75,7 @@ func TestRecordVersion_RecordsTheNewHeadAsTheNextVersion(t *testing.T) {
 			if kind == "restack" {
 				caller, actor = change.Caller{}, "system"
 			}
-			head := commit(t, w.demo, "feat", "feat", kind+"\n", map[string]string{kind + ".txt": kind + "\n"})
+			head := gitrepotest.CommitOn(t, w.demo, "feat", "feat", kind+"\n", map[string]string{kind + ".txt": kind + "\n"})
 			v := w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head, Kind: kind, Caller: caller})
 			got := w.versions(t, "demo", 1)
 			last := got[len(got)-1]
@@ -106,9 +106,9 @@ func TestRecordVersion_RecordsNothingForTheSameHeadOrABranchWithoutAnActiveChang
 		t.Fatal(err)
 	}
 	unrelated := w.branch(t, "unrelated", "Unrelated\n")
-	landed := commit(t, w.demo, "landed", "landed", "More\n", map[string]string{"m.txt": "m\n"})
-	abandoned := commit(t, w.demo, "abandoned", "abandoned", "More\n", map[string]string{"m.txt": "m\n"})
-	elsewhere := commit(t, other, "feat", "main", "Elsewhere\n", map[string]string{"e.txt": "e\n"})
+	landed := gitrepotest.CommitOn(t, w.demo, "landed", "landed", "More\n", map[string]string{"m.txt": "m\n"})
+	abandoned := gitrepotest.CommitOn(t, w.demo, "abandoned", "abandoned", "More\n", map[string]string{"m.txt": "m\n"})
+	elsewhere := gitrepotest.CommitOn(t, other, "feat", "main", "Elsewhere\n", map[string]string{"e.txt": "e\n"})
 
 	for _, c := range []struct {
 		name                    string
@@ -140,11 +140,11 @@ func TestRecordVersion_RecordsNothingForTheSameHeadOrABranchWithoutAnActiveChang
 func TestRecordVersion_KeepsEveryVersionRefWhateverHappensToTheSource(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	heads := []string{commit(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})}
+	heads := []string{gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})}
 	w.openBranch(t, "feat", nil)
-	heads = append(heads, commit(t, w.demo, "feat", w.base, "One, amended\n", map[string]string{"x.txt": "x2\n"}))
+	heads = append(heads, gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One, amended\n", map[string]string{"x.txt": "x2\n"}))
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: heads[1], Kind: change.KindPush, Caller: w.ownerCaller()})
-	heads = append(heads, commit(t, w.demo, "feat", w.base, "Other\n", map[string]string{"z.txt": "z\n"}))
+	heads = append(heads, gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Other\n", map[string]string{"z.txt": "z\n"}))
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: heads[2], Kind: change.KindPush, Caller: w.ownerCaller()})
 	gitrepotest.Git(t, w.demo, "update-ref", "-d", "refs/heads/feat")
 	gitrepotest.Git(t, w.demo, "gc", "--quiet", "--prune=now")
@@ -162,9 +162,9 @@ func TestRecordVersion_KeepsEveryVersionRefWhateverHappensToTheSource(t *testing
 
 	t.Run("a source branch in a fork", func(t *testing.T) {
 		m1 := w.addFork(t, "demo--m1", "main", nil, nil)
-		first := commit(t, m1, "task", w.base, "Task\n", map[string]string{"t.txt": "t\n"})
+		first := gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n", map[string]string{"t.txt": "t\n"})
 		ch := w.openBranch(t, "task", func(in *change.OpenInput) { in.SourceWorkspace = "demo--m1" })
-		second := commit(t, m1, "task", first, "More\n", map[string]string{"t.txt": "t2\n"})
+		second := gitrepotest.CommitOn(t, m1, "task", first, "More\n", map[string]string{"t.txt": "t2\n"})
 		v := w.mustRecord(t, change.VersionInput{Workspace: "demo--m1", Branch: "task", Head: second, Kind: change.KindPush, Caller: w.ownerCaller()})
 		if v.Number != 2 || w.read(t, ch.Number).HeadSHA != second {
 			t.Fatalf("RecordVersion = version %d; want version 2 of %s at %s", v.Number, ch.Ref, second)
@@ -185,10 +185,10 @@ func TestRecordVersion_KeepsEveryVersionRefWhateverHappensToTheSource(t *testing
 func TestRecordVersion_NamesTheLatestPatchEquivalentVersion(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.demo, "feat", w.base, "X\n", map[string]string{"x.txt": "x\n"})
+	gitrepotest.CommitOn(t, w.demo, "feat", w.base, "X\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", nil)
-	m1 := commit(t, w.demo, "main", "main", "Main moves\n", map[string]string{"m.txt": "1\n"})
-	m2 := commit(t, w.demo, "main2", m1, "Main moves again\n", map[string]string{"m.txt": "2\n"})
+	m1 := gitrepotest.CommitOn(t, w.demo, "main", "main", "Main moves\n", map[string]string{"m.txt": "1\n"})
+	m2 := gitrepotest.CommitOn(t, w.demo, "main2", m1, "Main moves again\n", map[string]string{"m.txt": "2\n"})
 	for _, c := range []struct {
 		name string
 		// main, when set, is where main moves first.
@@ -205,7 +205,7 @@ func TestRecordVersion_NamesTheLatestPatchEquivalentVersion(t *testing.T) {
 		if c.main != "" {
 			gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/main", c.main)
 		}
-		head := commit(t, w.demo, "feat", c.onto, c.name+"\n", map[string]string{"x.txt": c.content})
+		head := gitrepotest.CommitOn(t, w.demo, "feat", c.onto, c.name+"\n", map[string]string{"x.txt": c.content})
 		v := w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head, Kind: change.KindRebase, Caller: w.ownerCaller()})
 		var want any
 		if c.want != nil {
@@ -225,15 +225,15 @@ func TestRecordVersion_NamesTheLatestPatchEquivalentVersion(t *testing.T) {
 func TestRecordVersion_AsksTheEvaluatorWithTheStructuralCause(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.demo, "feat", w.base, "Feat\n", map[string]string{"x.txt": "x\n"})
+	gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Feat\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", nil)
 	w.branch(t, "drafty", "Drafty\n")
 	w.openBranch(t, "drafty", func(in *change.OpenInput) { in.Draft = true })
 	requirement := []json.RawMessage{json.RawMessage(`{"rule":"default"}`)}
 	e := &evaluator{steps: &steps{}, landing: change.Landing{Status: change.LandingReady, Requirements: requirement}}
 	w.changes.RegisterLandingEvaluator(e)
-	main := commit(t, w.demo, "main", "main", "Main moves\n", map[string]string{"m.txt": "m\n"})
-	side := commit(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
+	main := gitrepotest.CommitOn(t, w.demo, "main", "main", "Main moves\n", map[string]string{"m.txt": "m\n"})
+	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
 	merge := func(t *testing.T) string {
 		if _, err := gitrepotest.Run(w.demo, "commit refs/heads/feat\n"+committer+data("Merge\n")+"from "+main+"\nmerge "+side+"\n\n",
 			"fast-import", "--quiet", "--force"); err != nil {
@@ -256,18 +256,18 @@ func TestRecordVersion_AsksTheEvaluatorWithTheStructuralCause(t *testing.T) {
 		{"an ancestor of main", 1, func(*testing.T) string { return w.base }, "nothing_to_land"},
 		{"a merge commit ahead of main", 1, merge, "merge_commits"},
 		{"a history with no common ancestor", 1, func(t *testing.T) string {
-			return commit(t, w.demo, "feat", "", "Root\n", map[string]string{"r.txt": "r\n"})
+			return gitrepotest.CommitOn(t, w.demo, "feat", "", "Root\n", map[string]string{"r.txt": "r\n"})
 		}, "unrelated_history"},
 		{"a commit ahead of main", 1, func(t *testing.T) string {
-			return commit(t, w.demo, "feat", main, "Ahead\n", map[string]string{"x.txt": "x\n"})
+			return gitrepotest.CommitOn(t, w.demo, "feat", main, "Ahead\n", map[string]string{"x.txt": "x\n"})
 		}, ""},
 		{"a draft", 2, func(t *testing.T) string {
-			return commit(t, w.demo, "drafty", "drafty", "More\n", map[string]string{"d.txt": "d\n"})
+			return gitrepotest.CommitOn(t, w.demo, "drafty", "drafty", "More\n", map[string]string{"d.txt": "d\n"})
 		}, "draft"},
 		{"a missing target branch", 1, func(t *testing.T) string {
 			previousBase = deref(w.read(t, 1).BaseSHA)
 			gitrepotest.Git(t, w.demo, "update-ref", "-d", "refs/heads/main")
-			return commit(t, w.demo, "feat", "feat", "After\n", map[string]string{"y.txt": "y\n"})
+			return gitrepotest.CommitOn(t, w.demo, "feat", "feat", "After\n", map[string]string{"y.txt": "y\n"})
 		}, "target_not_found"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestRecordVersion_AsksTheEvaluatorWithTheStructuralCause(t *testing.T) {
 func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	h1 := commit(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
+	h1 := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", nil)
 	order := &steps{}
 	o := &observer{steps: order, changes: w.changes}
@@ -314,7 +314,7 @@ func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *te
 	w.changes.RegisterLandingEvaluator(&evaluator{steps: order, landing: change.Landing{Status: change.LandingPending}})
 	w.changes.AddVersionObserver(o)
 	seq := w.seq(t)
-	h2 := commit(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
+	h2 := gitrepotest.CommitOn(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
 	pat := change.Credential{Type: change.CredentialPAT, ID: "t1"}
 
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: h2, Kind: change.KindCommit,
@@ -336,7 +336,7 @@ func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *te
 	}
 
 	t.Run("a version the hub makes", func(t *testing.T) {
-		h3 := commit(t, w.demo, "feat", h2, "Three\n", map[string]string{"z.txt": "z\n"})
+		h3 := gitrepotest.CommitOn(t, w.demo, "feat", h2, "Three\n", map[string]string{"z.txt": "z\n"})
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: h3, Kind: change.KindRestack})
 		if !reflect.DeepEqual(o.creds, []change.Credential{pat, {}}) {
 			t.Errorf("the observer was given the credentials %v, want the PAT t1, then none", o.creds)
@@ -344,7 +344,7 @@ func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *te
 	})
 	t.Run("the caller rolls back", func(t *testing.T) {
 		before, seq := w.read(t, 1), w.seq(t)
-		head := commit(t, w.demo, "feat", "feat", "Undone\n", map[string]string{"u.txt": "u\n"})
+		head := gitrepotest.CommitOn(t, w.demo, "feat", "feat", "Undone\n", map[string]string{"u.txt": "u\n"})
 		err := w.Store.Tx(context.Background(), func(tx *sql.Tx) error {
 			v, err := w.changes.RecordVersion(context.Background(), tx, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head,
 				Kind: change.KindPush, Caller: w.ownerCaller()})
@@ -375,7 +375,7 @@ func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *te
 	t.Run("an observer fails", func(t *testing.T) {
 		w.changes.AddVersionObserver(&observer{err: errors.New("observer down")})
 		before := w.read(t, 1)
-		head := commit(t, w.demo, "feat", "feat", "Observed\n", map[string]string{"o.txt": "o\n"})
+		head := gitrepotest.CommitOn(t, w.demo, "feat", "feat", "Observed\n", map[string]string{"o.txt": "o\n"})
 		if v, err := w.record(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head, Kind: change.KindPush,
 			Caller: w.ownerCaller()}); v != nil || err == nil {
 			t.Errorf("RecordVersion = %+v, %v; want the observer's error", v, err)
@@ -390,9 +390,9 @@ func TestRecordVersion_RunsTheCollaboratorsInOrderAndWritesTheVersionEvent(t *te
 func TestRecordVersion_RefusesASessionTheLinkerRefuses(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	h1 := commit(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
+	h1 := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", func(in *change.OpenInput) { in.SessionID = new(sessionOne) })
-	h2 := commit(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
+	h2 := gitrepotest.CommitOn(t, w.demo, "feat", h1, "Two\n", map[string]string{"y.txt": "y\n"})
 	before, seq := w.snapshot(t), w.seq(t)
 
 	v, err := w.record(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: h2, Kind: change.KindPush,

@@ -31,9 +31,15 @@ var (
 // and fails the test unless it is recorded; it returns the approval.
 func (w *world) give(t *testing.T, number int64, credential string, body any) map[string]any {
 	t.Helper()
-	r := w.postVerdict(t, number, credential, body)
+	return w.giveIn(t, "api", number, credential, body)
+}
+
+// giveIn is give for a change of the workspace slug.
+func (w *world) giveIn(t *testing.T, slug string, number int64, credential string, body any) map[string]any {
+	t.Helper()
+	r := w.send(t, http.MethodPost, changePath(slug, number)+"/approvals", credential, body, nil)
 	if r.status != http.StatusCreated && r.status != http.StatusOK {
-		t.Fatalf("verdict %v on %d = %d %s, want 201 or 200", body, number, r.status, r.body)
+		t.Fatalf("verdict %v on %s = %d %s, want 201 or 200", body, change.Ref(slug, number), r.status, r.body)
 	}
 	return r.json
 }

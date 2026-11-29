@@ -91,7 +91,7 @@ func (w *world) landFails(t *testing.T, number int64) []event.Record {
 // as given, and returns it.
 func (w *world) openWith(t *testing.T, branch string, files map[string]string, autoLand bool, by change.Caller) change.Change {
 	t.Helper()
-	commit(t, w.api, branch, w.base, branch, files)
+	gitrepotest.CommitOn(t, w.api, branch, w.base, branch, files)
 	return w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: branch, Intent: new("why"), Kind: change.KindRef,
 		AutoLand: new(autoLand), Caller: by})
 }
@@ -437,7 +437,7 @@ func TestAutoLand_StartsAnAttemptAtStartUpForALandableChangeWithTheFlagOn(t *tes
 // stack linker links it to below.
 func (w *world) openAbove(t *testing.T, branch string, below change.Change, autoLand bool) change.Change {
 	t.Helper()
-	commit(t, w.api, branch, below.HeadSHA, branch, map[string]string{branch + ".txt": branch + "\n"})
+	gitrepotest.CommitOn(t, w.api, branch, below.HeadSHA, branch, map[string]string{branch + ".txt": branch + "\n"})
 	ch := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: branch, Intent: new("why"), Kind: change.KindRef,
 		AutoLand: new(autoLand), Caller: w.caller()})
 	if ch.DependsOn == nil || *ch.DependsOn != below.Number {
@@ -500,7 +500,7 @@ func TestAutoLand_LandsAStackFromTheBottomUpOneChangeAtATime(t *testing.T) {
 			lower := w.openWith(t, "low", map[string]string{"low.txt": "low\n"}, true, w.caller())
 			upper := w.openAbove(t, "up", lower, true)
 			if c.moved != nil {
-				commit(t, w.api, "main", w.base, "moved", c.moved)
+				gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", c.moved)
 			}
 			w.mergeable(t, lower.Number, change.MergeableClean)
 			w.mergeable(t, upper.Number, change.MergeableClean)
@@ -552,7 +552,7 @@ func TestAutoLand_HoldsTheFlagToTheGlobsStoredWithIt(t *testing.T) {
 		landed bool
 	}{
 		{name: "a version adding a file outside the globs", after: func(t *testing.T, ch change.Change, _ string) {
-			next := commit(t, w.api, ch.Source.Branch, ch.HeadSHA, "src", map[string]string{"src/b.go": "package b\n"})
+			next := gitrepotest.CommitOn(t, w.api, ch.Source.Branch, ch.HeadSHA, "src", map[string]string{"src/b.go": "package b\n"})
 			w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 				_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: ch.Source.Branch, Head: next, Kind: change.KindRef})
 				return err
@@ -569,7 +569,7 @@ func TestAutoLand_HoldsTheFlagToTheGlobsStoredWithIt(t *testing.T) {
 			token, tokenID := w.IssuePATID(t, identity.PATSpec{UserID: w.owner,
 				Permissions: []string{"changes:read", "changes:write"}, Paths: []string{"docs/**"}})
 			branch := "globs" + strconv.Itoa(i)
-			commit(t, w.api, branch, w.base, branch, map[string]string{"docs/" + branch + ".md": "a\n"})
+			gitrepotest.CommitOn(t, w.api, branch, w.base, branch, map[string]string{"docs/" + branch + ".md": "a\n"})
 			status, raw := w.Call(t, http.MethodPost, "/api/v1/workspaces/api/changes", token,
 				map[string]any{"source": map[string]any{"branch": branch}, "intent": "why", "auto_land": true})
 			if status != http.StatusCreated {
@@ -778,7 +778,7 @@ func TestAutoLand_KeepsTheFlagAndWaitsForTheChangeToBeLandableAgainAfterAConflic
 		ch := w.openWith(t, "late", map[string]string{"a.txt": lines("late")}, true, w.caller())
 		w.mergeable(t, ch.Number, change.MergeableClean)
 		// main moves under the change's edit, unseen by its mergeability.
-		commit(t, w.api, "main", w.base, "main", map[string]string{"a.txt": lines("main")})
+		gitrepotest.CommitOn(t, w.api, "main", w.base, "main", map[string]string{"a.txt": lines("main")})
 
 		clk.advance(time.Second)
 		clk.waitAsked(t)
@@ -796,7 +796,7 @@ func TestAutoLand_KeepsTheFlagAndWaitsForTheChangeToBeLandableAgainAfterAConflic
 			t.Fatalf("%s has %d land attempts an hour after the conflict, want 1: %v", ch.Ref, len(lands), lands)
 		}
 
-		resolved := commit(t, w.api, ch.Source.Branch, head(t, w.api, "main"), "resolved", map[string]string{"a.txt": lines("late")})
+		resolved := gitrepotest.CommitOn(t, w.api, ch.Source.Branch, head(t, w.api, "main"), "resolved", map[string]string{"a.txt": lines("late")})
 		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 			_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: ch.Source.Branch, Head: resolved, Kind: change.KindRef})
 			return err

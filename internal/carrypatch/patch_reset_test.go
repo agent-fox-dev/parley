@@ -33,18 +33,11 @@ const (
 )
 
 // commitOn writes a commit with the message msg and an empty tree on top of
-// parent into the repository dir and returns its id, in one run of git
-// fast-import; deleteall empties the tree whatever parent's holds.
+// parent into the repository dir, reached by no ref, and returns its id;
+// deleteall empties the tree whatever parent's holds.
 func commitOn(t *testing.T, dir, parent, msg string) string {
 	t.Helper()
-	const scratch = "refs/carrypatch-test/commit"
-	stream := fmt.Sprintf("commit %s\nmark :1\ncommitter Origin <origin@example.invalid> now\ndata %d\n%s\n\nfrom %s\ndeleteall\n\nget-mark :1\nreset %s\n\n",
-		scratch, len(msg)+1, msg, parent, scratch)
-	id, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet", "--date-format=now")
-	if err != nil {
-		t.Fatalf("write a commit on %s into %s: %v", parent, dir, err)
-	}
-	return id
+	return gitrepotest.CommitOn(t, dir, "", parent, msg+"\n", nil, "deleteall")
 }
 
 // diverge gives the copy's patch/a a commit on top of origin's tip and

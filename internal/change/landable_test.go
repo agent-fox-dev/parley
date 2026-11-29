@@ -74,7 +74,7 @@ func TestMergeability_AnnouncesAChangeThatStartsToConflict(t *testing.T) {
 		setup func(t *testing.T, w *world)
 	}{
 		{"clean, then main changes the line", func(t *testing.T, w *world) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
 			if ch := w.settled(t, 1); ch.Mergeable != change.MergeableClean {
 				t.Fatalf("mergeable = %s before main moved, want clean", ch.Mergeable)
@@ -82,8 +82,8 @@ func TestMergeability_AnnouncesAChangeThatStartsToConflict(t *testing.T) {
 			w.push(t, "main", "main", map[string]string{"a.txt": lineOneM})
 		}},
 		{"conflicting at its first check", func(t *testing.T, w *world) {
-			commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
 		}},
 	}
@@ -120,7 +120,7 @@ func TestMergeability_AnnouncesAChangeThatStartsToConflict(t *testing.T) {
 func TestMergeability_AnnouncesAConflictAgainOnlyAfterTheChangeWasClean(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+	gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 	w.openBranch(t, "b", nil)
 	w.settled(t, 1)
 	seq := w.seq(t)
@@ -141,7 +141,7 @@ func TestMergeability_AnnouncesAConflictAgainOnlyAfterTheChangeWasClean(t *testi
 		t.Errorf("%d conflict events while the change kept conflicting, want 1", n)
 	}
 
-	rebased := commit(t, w.demo, "b", main(), "B rebased", map[string]string{"a.txt": lineOneX})
+	rebased := gitrepotest.CommitOn(t, w.demo, "b", main(), "B rebased", map[string]string{"a.txt": lineOneX})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b", Head: rebased, Kind: change.KindPush, Caller: w.ownerCaller()})
 	if _, out, _ := w.get(t, "/workspaces/demo/changes/1", w.ownerKey); out["mergeable"] != "clean" || out["conflict"] != nil {
 		t.Errorf("after a version that applies GET = %v, want clean and no conflict", out)
@@ -179,12 +179,12 @@ func TestMergeability_AnnouncesALandableChangeOncePerHead(t *testing.T) {
 			}
 		}, 1},
 		{"conflicting, then clean at a new version", func(t *testing.T, w *world) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
 			w.settled(t, 1)
 			w.push(t, "main", "main", map[string]string{"a.txt": lineOneM})
 			w.settled(t, 1)
-			rebased := commit(t, w.demo, "b", "main", "B rebased", map[string]string{"a.txt": lineOneX})
+			rebased := gitrepotest.CommitOn(t, w.demo, "b", "main", "B rebased", map[string]string{"a.txt": lineOneX})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b", Head: rebased, Kind: change.KindPush, Caller: w.ownerCaller()})
 			w.settled(t, 1)
 		}, 2},
@@ -281,8 +281,8 @@ func TestAnnounceLandable_AnnouncesAgainOnlyAfterTheChangeWasNotLandable(t *test
 			})
 		}, 1},
 		{"conflicting", func(t *testing.T, w *world, _ int64) {
-			commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
 			w.settled(t, 1)
 		}, 0},
@@ -338,7 +338,7 @@ func TestMergeability_StoresNothingWhenItsEventIsNotWritten(t *testing.T) {
 		want  string
 	}{
 		{"the conflict event", change.EventConflict, func(t *testing.T, w *world, f *failingEvents) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
 			w.settled(t, 1)
 			f.failNext(change.EventConflict)

@@ -337,11 +337,11 @@ func (w *world) restore(t *testing.T, number int64, credential string) (int, map
 func (m *miaWorld) abandonedTask(t *testing.T, branch string, draft bool) (int64, string) {
 	t.Helper()
 	mia := m.caller()
-	one := commit(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": "1\n"})
+	one := gitrepotest.CommitOn(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": "1\n"})
 	n := m.openBranch(t, branch, func(in *change.OpenInput) {
 		in.SourceWorkspace, in.Caller, in.Draft = "demo--t1", mia, draft
 	}).Number
-	head := commit(t, m.t1, branch, one, "Two\n", map[string]string{branch + ".txt": "2\n"})
+	head := gitrepotest.CommitOn(t, m.t1, branch, one, "Two\n", map[string]string{branch + ".txt": "2\n"})
 	m.mustRecord(t, change.VersionInput{Workspace: "demo--t1", Branch: branch, Head: head, Kind: change.KindPush, Caller: mia})
 	if status, out := m.abandon(t, n, m.miaKey, nil); status != http.StatusOK {
 		t.Fatalf("abandon demo#%d = %d %v", n, status, out)
@@ -369,7 +369,7 @@ func TestRestore_ReopensTheChangeAtTheHeadOfItsSourceBranch(t *testing.T) {
 			return last
 		}, 2, restored},
 		{"its branch moved on", false, func(t *testing.T, branch, last string) string {
-			return commit(t, m.t1, branch, last, "Three\n", map[string]string{branch + ".txt": "3\n"})
+			return gitrepotest.CommitOn(t, m.t1, branch, last, "Three\n", map[string]string{branch + ".txt": "3\n"})
 		}, 3, []string{change.EventRestore, change.EventVersion}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -576,7 +576,7 @@ func TestRestore_ChecksTheChangesIntoTheSourceBranchItCreates(t *testing.T) {
 	w := newWorldWith(t, hubtest.Config{TOML: zeroDebounce})
 	lowerHead := w.branch(t, "lower", "Lower\n\nWhy.\n")
 	lower := w.openBranch(t, "lower", nil).Number
-	commit(t, w.demo, "upper", lowerHead, "Upper\n\nWhy.\n", map[string]string{"u.txt": "u\n"})
+	gitrepotest.CommitOn(t, w.demo, "upper", lowerHead, "Upper\n\nWhy.\n", map[string]string{"u.txt": "u\n"})
 	upper := w.openBranch(t, "upper", func(in *change.OpenInput) { in.TargetBranch = new("lower") }).Number
 	w.settled(t, upper)
 	w.push(t, "lower", "", nil)
@@ -633,7 +633,7 @@ func TestRestore_TakesASourceBranchCreatedWhileItRuns(t *testing.T) {
 		c.AdjustChange(func(d *change.Deps) { race.WorkspaceReader, d.Workspaces = d.Workspaces, race })
 	}})
 	m.set(t, "demo", "settings", `{"changes.require_intent":false}`)
-	last := commit(t, m.t1, "quiet", m.base, "Quiet\n", map[string]string{"q.txt": "q\n"})
+	last := gitrepotest.CommitOn(t, m.t1, "quiet", m.base, "Quiet\n", map[string]string{"q.txt": "q\n"})
 	n := m.openBranch(t, "quiet", func(in *change.OpenInput) {
 		in.SourceWorkspace, in.Intent, in.Caller = "demo--t1", new(""), m.caller()
 	}).Number
@@ -641,7 +641,7 @@ func TestRestore_TakesASourceBranchCreatedWhileItRuns(t *testing.T) {
 		t.Fatalf("abandon = %d %v", status, out)
 	}
 	gitrepotest.Git(t, m.t1, "update-ref", "-d", "refs/heads/quiet")
-	other := commit(t, m.t1, "elsewhere", last, "Elsewhere\n", map[string]string{"q.txt": "e\n"})
+	other := gitrepotest.CommitOn(t, m.t1, "elsewhere", last, "Elsewhere\n", map[string]string{"q.txt": "e\n"})
 	m.quiet(t)
 	race.arm(m.t1, "quiet", other)
 	status, out := m.restore(t, n, m.miaKey)

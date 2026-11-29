@@ -20,13 +20,13 @@ import (
 // returns the change and the commit main is at.
 func (w *world) conflicting(t *testing.T, p string, base, target map[string]string, commits ...map[string]string) (change.Change, string) {
 	t.Helper()
-	from := commit(t, w.demo, "main", w.head(t, "main"), p+" base\n", base)
+	from := gitrepotest.CommitOn(t, w.demo, "main", w.head(t, "main"), p+" base\n", base)
 	head := from
 	for i, files := range commits {
-		head = commit(t, w.demo, p, head, fmt.Sprintf("%s %d\n", p, i+1), files)
+		head = gitrepotest.CommitOn(t, w.demo, p, head, fmt.Sprintf("%s %d\n", p, i+1), files)
 	}
 	ch := w.openBranch(t, p, nil)
-	return ch, commit(t, w.demo, "main", from, p+" target\n", target)
+	return ch, gitrepotest.CommitOn(t, w.demo, "main", from, p+" target\n", target)
 }
 
 // resolve sends the manual restack of the change ch with the resolutions
@@ -64,7 +64,7 @@ func TestRestackRoute_ReplaysTheChangeWithTheFilesItsCallerGives(t *testing.T) {
 			map[string]any{"content": "one\nMERGED\nthree\n"}, []byte("one\nMERGED\nthree\n")},
 		{"a binary conflict, given in base64", "logo.bin", "\x00\x01base", "\x00\x01target", "\x00\x01change",
 			map[string]any{"content_base64": "AAEC"}, []byte{0, 1, 2}},
-		{"a file the target edits and the change deletes, deleted", "old.txt", "old\n", "target\n", gone,
+		{"a file the target edits and the change deletes, deleted", "old.txt", "old\n", "target\n", gitrepotest.Deleted,
 			map[string]any{"delete": true}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -100,10 +100,10 @@ func TestRestackRoute_UsesAResolutionAtEveryCommitWhereItsPathConflicts(t *testi
 	t.Parallel()
 	w := newWorld(t)
 	ch, onto := w.conflicting(t, "m",
-		map[string]string{"run.sh": executable + "base\nrest\n"},
-		map[string]string{"run.sh": executable + "target\nrest\n"},
-		map[string]string{"run.sh": executable + "one\nrest\n"},
-		map[string]string{"run.sh": executable + "two\nrest\n", "two.txt": "two\n"})
+		map[string]string{"run.sh": gitrepotest.Executable + "base\nrest\n"},
+		map[string]string{"run.sh": gitrepotest.Executable + "target\nrest\n"},
+		map[string]string{"run.sh": gitrepotest.Executable + "one\nrest\n"},
+		map[string]string{"run.sh": gitrepotest.Executable + "two\nrest\n", "two.txt": "two\n"})
 
 	head := w.resolve(t, ch, onto, map[string]any{"path": "run.sh", "content": "final\n"})
 
@@ -143,7 +143,7 @@ func TestRestackRoute_IgnoresTheResolutionOfAPathThatDoesNotConflict(t *testing.
 		}
 	})
 	t.Run("a change already on its target head", func(t *testing.T) {
-		commit(t, w.demo, "u", w.head(t, "main"), "U\n", map[string]string{"app.txt": "u\n"})
+		gitrepotest.CommitOn(t, w.demo, "u", w.head(t, "main"), "U\n", map[string]string{"app.txt": "u\n"})
 		ch := w.openBranch(t, "u", nil)
 
 		status, out := w.restack(t, ch.Number, w.ownerKey, map[string]any{"resolutions": []any{map[string]any{"path": "app.txt", "content": "x"}}})

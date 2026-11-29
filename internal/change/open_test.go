@@ -30,13 +30,13 @@ func TestOpen_FillsTheDefaults(t *testing.T) {
 	m1 := w.addFork(t, "demo--m1", "release", new("fix the flake"), new(sessionOne))
 	m2 := w.addFork(t, "demo--m2", "release", nil, new(sessionOther))
 	long := strings.Repeat("y", 20000)
-	commit(t, w.demo, "feat", w.base, "Add x\n\nBecause y\n", map[string]string{"x.txt": "x\n"})
-	commit(t, m1, "subject", w.base, "Subject only\n", map[string]string{"s.txt": "s\n"})
-	commit(t, m1, "body", w.base, "With body\n\nThe body.\n", map[string]string{"b.txt": "b\n"})
-	commit(t, m1, "trigger", w.base, "Triggered\n", map[string]string{"t.txt": "t\n"})
-	commit(t, m2, "refused", w.base, "Refused session\n\nWhy.\n", map[string]string{"r.txt": "r\n"})
-	commit(t, w.demo, "long", w.base, "Long\n\n"+long+"\n", map[string]string{"l.txt": "l\n"})
-	commit(t, w.demo, "explicit", w.base, "Ignored\n\nIgnored too\n", map[string]string{"e.txt": "e\n"})
+	gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Add x\n\nBecause y\n", map[string]string{"x.txt": "x\n"})
+	gitrepotest.CommitOn(t, m1, "subject", w.base, "Subject only\n", map[string]string{"s.txt": "s\n"})
+	gitrepotest.CommitOn(t, m1, "body", w.base, "With body\n\nThe body.\n", map[string]string{"b.txt": "b\n"})
+	gitrepotest.CommitOn(t, m1, "trigger", w.base, "Triggered\n", map[string]string{"t.txt": "t\n"})
+	gitrepotest.CommitOn(t, m2, "refused", w.base, "Refused session\n\nWhy.\n", map[string]string{"r.txt": "r\n"})
+	gitrepotest.CommitOn(t, w.demo, "long", w.base, "Long\n\n"+long+"\n", map[string]string{"l.txt": "l\n"})
+	gitrepotest.CommitOn(t, w.demo, "explicit", w.base, "Ignored\n\nIgnored too\n", map[string]string{"e.txt": "e\n"})
 
 	for _, c := range []struct {
 		name string
@@ -93,8 +93,8 @@ func TestOpen_FillsTheDefaults(t *testing.T) {
 func TestOpen_RecordsVersionOneWithItsRef(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	first := commit(t, w.demo, "feat", w.base, "One\n", map[string]string{"a.txt": "l1\nl2\nm3\nn1\nn2\n"})
-	head := commit(t, w.demo, "feat", first, "Two\n", map[string]string{"b.txt": "b1\nb2\n"})
+	first := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "One\n", map[string]string{"a.txt": "l1\nl2\nm3\nn1\nn2\n"})
+	head := gitrepotest.CommitOn(t, w.demo, "feat", first, "Two\n", map[string]string{"b.txt": "b1\nb2\n"})
 	got := w.mustPost(t, map[string]any{"source": map[string]any{"branch": "feat"}, "intent": "two commits"})
 	want := map[string]any{
 		"number": 1.0, "ref": "demo#1", "version": 1.0, "head_sha": head, "base_sha": w.base,
@@ -130,7 +130,7 @@ func TestOpen_RecordsVersionOneWithItsRef(t *testing.T) {
 		for i := range change.MaxPaths + 1 {
 			files[fmt.Sprintf("many/f%04d.txt", i)] = "x\n"
 		}
-		commit(t, w.demo, "many", w.base, "Many\n", files)
+		gitrepotest.CommitOn(t, w.demo, "many", w.base, "Many\n", files)
 		got := w.mustPost(t, map[string]any{"source": map[string]any{"branch": "many"}, "intent": "many files"})
 		if paths, _ := got["paths"].([]any); len(paths) != change.MaxPaths || got["paths_truncated"] != true {
 			t.Errorf("paths has %d entries and paths_truncated is %v, want %d and true", len(paths), got["paths_truncated"], change.MaxPaths)
@@ -145,8 +145,8 @@ func TestOpen_NumbersEachWorkspacesChangesNeverGivingANumberTwice(t *testing.T) 
 	for _, name := range []string{"b1", "b2"} {
 		w.branch(t, name, name+"\n\nWhy.\n")
 	}
-	commit(t, other, "o1", "refs/heads/main", "o1\n\nWhy.\n", map[string]string{"o1.txt": "o\n"})
-	commit(t, other, "o2", "refs/heads/main", "o2\n\nWhy.\n", map[string]string{"o2.txt": "o\n"})
+	gitrepotest.CommitOn(t, other, "o1", "refs/heads/main", "o1\n\nWhy.\n", map[string]string{"o1.txt": "o\n"})
+	gitrepotest.CommitOn(t, other, "o2", "refs/heads/main", "o2\n\nWhy.\n", map[string]string{"o2.txt": "o\n"})
 	var demo, others []any
 	refs := map[string]bool{}
 	open := func(slug, branch string) {
@@ -192,7 +192,7 @@ func TestOpen_WritesTheVersionEventAndTheOpenEventUnlessDraft(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	m1 := w.addFork(t, "demo--m1", "main", nil, nil)
-	head := commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
+	head := gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
 	w.branch(t, "feat", "Feat without a body\n")
 
 	t.Run("open", func(t *testing.T) {
@@ -474,7 +474,7 @@ func TestOpen_AsksTheAutoLandGuardBeforeStoringTheFlag(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, name := range []string{"refused", "accepted", "absent", "off", "unguarded"} {
-		commit(t, w.demo, name, w.base, name+"\n\nWhy.\n", map[string]string{"docs/" + name + ".md": name + "\n"})
+		gitrepotest.CommitOn(t, w.demo, name, w.base, name+"\n\nWhy.\n", map[string]string{"docs/" + name + ".md": name + "\n"})
 	}
 	pat, patID := w.patFor(t, []string{"changes:write"}, []string{"docs/**"})
 	g := &guard{}
@@ -596,9 +596,9 @@ func TestOpen_LetsOnlyACallerWhoWritesTheSourceOpen(t *testing.T) {
 	w.set(t, "demo--m1", "owner_id", m)
 	other := w.addFork(t, "demo--other", "main", nil, nil)
 	w.branch(t, "feat", "Feat\n\nWhy.\n")
-	commit(t, other, "feat", w.base, "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
-	commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
-	commit(t, m1, "task2", w.base, "Task 2\n\nWhy.\n", map[string]string{"t2.txt": "t\n"})
+	gitrepotest.CommitOn(t, other, "feat", w.base, "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+	gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
+	gitrepotest.CommitOn(t, m1, "task2", w.base, "Task 2\n\nWhy.\n", map[string]string{"t2.txt": "t\n"})
 	readPAT, _ := w.patFor(t, []string{"changes:read"}, nil)
 	now := time.Now().UTC()
 	forkBound := w.IssuePAT(t, identity.PATSpec{UserID: m, Permissions: []string{"changes:write"}, Workspace: "demo--m1", CreatedAt: now})
@@ -692,7 +692,7 @@ func TestOpen_RefusesAWorkspaceThatIsNotReady(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	m1 := w.addFork(t, "demo--m1", "main", nil, nil)
-	commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
+	gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
 	for _, slug := range []string{"demo", "demo--m1"} {
 		for _, c := range []struct {
 			column, value, errorType string
@@ -793,16 +793,16 @@ func TestOpen_AnswersTheFirstFailingCheckOfTheSourceAndTarget(t *testing.T) {
 	w.set(t, "cp", "workspace_mode", "carry_patch")
 	w.set(t, "cp", "integration_branch", "integration")
 	w.set(t, "cp", "settings", `{"protected_branches":["release"]}`)
-	commit(t, cp, "integration", "refs/heads/main", "Upstream plus patches\n", map[string]string{"i.txt": "i\n"})
-	commit(t, cp, "patch", "refs/heads/main", "Patch\n\nWhy.\n", map[string]string{"p.txt": "p\n"})
-	side := commit(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
-	first := commit(t, w.demo, "merged", w.base, "First\n", map[string]string{"f.txt": "f\n"})
+	gitrepotest.CommitOn(t, cp, "integration", "refs/heads/main", "Upstream plus patches\n", map[string]string{"i.txt": "i\n"})
+	gitrepotest.CommitOn(t, cp, "patch", "refs/heads/main", "Patch\n\nWhy.\n", map[string]string{"p.txt": "p\n"})
+	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
+	first := gitrepotest.CommitOn(t, w.demo, "merged", w.base, "First\n", map[string]string{"f.txt": "f\n"})
 	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/merged\n"+committer+data("Merge side\n\nWhy.\n")+
 		"from "+first+"\nmerge "+side+"\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
 	gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/behind", w.base)
-	commit(t, w.demo, "orphan", "", "Orphan\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+	gitrepotest.CommitOn(t, w.demo, "orphan", "", "Orphan\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
 	w.branch(t, "feat", "Feat\n\nWhy.\n")
 
 	body := func(ws, branch, target string) map[string]any {
@@ -847,14 +847,14 @@ func TestOpen_ChecksTheTitleAndTheIntent(t *testing.T) {
 	w := newWorld(t)
 	lax := w.addWorkspace(t, "lax")
 	w.set(t, "lax", "settings", `{"changes.require_intent":false}`)
-	commit(t, lax, "bare", "refs/heads/main", "Bare\n", map[string]string{"b.txt": "b\n"})
+	gitrepotest.CommitOn(t, lax, "bare", "refs/heads/main", "Bare\n", map[string]string{"b.txt": "b\n"})
 	w.branch(t, "feat", "Feat\n\nWhy.\n")
 	w.branch(t, "bare", "Bare\n")
 	w.branch(t, "draft", "Draft\n")
 	w.branch(t, "full", "Full\n")
-	commit(t, w.demo, "nosubject", w.base, "\nOnly a body.\n", map[string]string{"n.txt": "n\n"})
+	gitrepotest.CommitOn(t, w.demo, "nosubject", w.base, "\nOnly a body.\n", map[string]string{"n.txt": "n\n"})
 	subject := strings.Repeat("s", 250)
-	commit(t, w.demo, "longsubject", w.base, subject+"\n\nWhy.\n", map[string]string{"l.txt": "l\n"})
+	gitrepotest.CommitOn(t, w.demo, "longsubject", w.base, subject+"\n\nWhy.\n", map[string]string{"l.txt": "l\n"})
 
 	with := func(branch string, members ...any) map[string]any {
 		body := src("", branch)
@@ -975,9 +975,9 @@ func TestOpen_RefusesASecondChangeOfTheSameSource(t *testing.T) {
 func TestOpen_RefusesAFileOutsideAPathScopedToken(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.demo, "docs", w.base, "Docs\n\nWhy.\n", map[string]string{"docs/a.md": "a\n"})
-	commit(t, w.demo, "mixed", w.base, "Mixed\n\nWhy.\n", map[string]string{"docs/a.md": "a\n", "src/x.go": "x\n", "src/y.go": "y\n"})
-	commit(t, w.demo, "earlier", w.base, "Earlier\n\nWhy.\n", map[string]string{"src/x.go": "x\n"})
+	gitrepotest.CommitOn(t, w.demo, "docs", w.base, "Docs\n\nWhy.\n", map[string]string{"docs/a.md": "a\n"})
+	gitrepotest.CommitOn(t, w.demo, "mixed", w.base, "Mixed\n\nWhy.\n", map[string]string{"docs/a.md": "a\n", "src/x.go": "x\n", "src/y.go": "y\n"})
+	gitrepotest.CommitOn(t, w.demo, "earlier", w.base, "Earlier\n\nWhy.\n", map[string]string{"src/x.go": "x\n"})
 	pat, _ := w.patFor(t, []string{"changes:write"}, []string{"docs/**"})
 	for _, branch := range []string{"mixed", "earlier"} {
 		t.Run(branch, func(t *testing.T) {

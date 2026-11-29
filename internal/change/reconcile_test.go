@@ -21,7 +21,7 @@ import (
 // draft when asked, and returns its number.
 func (m *miaWorld) task(t *testing.T, branch string, draft bool) int64 {
 	t.Helper()
-	commit(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": "1\n"})
+	gitrepotest.CommitOn(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": "1\n"})
 	return m.openBranch(t, branch, func(in *change.OpenInput) {
 		in.SourceWorkspace, in.Draft = "demo--t1", draft
 		in.Caller = m.caller()
@@ -48,7 +48,7 @@ func TestReconcile_RecordsTheHeadOfAMovedSourceBranchAsAVersionByTheHub(t *testi
 	heads := map[string]string{}
 	for name, n := range numbers {
 		ch := m.settled(t, n)
-		heads[name] = commit(t, m.t1, ch.Source.Branch, ch.HeadSHA, "Moved\n", map[string]string{name + ".txt": "2\n"})
+		heads[name] = gitrepotest.CommitOn(t, m.t1, ch.Source.Branch, ch.HeadSHA, "Moved\n", map[string]string{name + ".txt": "2\n"})
 	}
 	seq := m.seq(t)
 
@@ -182,13 +182,13 @@ func TestReconcile_LogsAChangeItCannotReconcileAndStartsAnyway(t *testing.T) {
 	t.Parallel()
 	m := newMiaWorld(t)
 	broken := m.addWorkspace(t, "broken")
-	commit(t, broken, "x", "main", "X\n\nWhy.\n", map[string]string{"x.txt": "x\n"})
+	gitrepotest.CommitOn(t, broken, "x", "main", "X\n\nWhy.\n", map[string]string{"x.txt": "x\n"})
 	brokenChange := m.openBranch(t, "x", func(in *change.OpenInput) { in.Workspace = "broken" }).Number
 	m.addFork(t, "demo--t2", "main", nil, nil)
-	commit(t, m.workspaces.RepoPath("demo--t2"), "y", m.base, "Y\n\nWhy.\n", map[string]string{"y.txt": "y\n"})
+	gitrepotest.CommitOn(t, m.workspaces.RepoPath("demo--t2"), "y", m.base, "Y\n\nWhy.\n", map[string]string{"y.txt": "y\n"})
 	orphan := m.openBranch(t, "y", func(in *change.OpenInput) { in.SourceWorkspace = "demo--t2" }).Number
 	moved := m.task(t, "t", false)
-	head := commit(t, m.t1, "t", m.settled(t, moved).HeadSHA, "Moved\n", map[string]string{"t.txt": "2\n"})
+	head := gitrepotest.CommitOn(t, m.t1, "t", m.settled(t, moved).HeadSHA, "Moved\n", map[string]string{"t.txt": "2\n"})
 	m.settled(t, orphan)
 	m.quiet(t)
 	before := map[string]string{"broken": m.row(t, "broken", brokenChange), "demo": m.row(t, "demo", orphan)}

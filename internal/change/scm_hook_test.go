@@ -90,7 +90,7 @@ func TestRefUpdatedStage_RecordsTheVersionOfEveryWriteThatMovesTheSource(t *test
 		}
 	})
 	t.Run("a ref move", func(t *testing.T) {
-		spare := commit(t, w.demo, "spare", w.base, "Spare\n", map[string]string{"s.txt": "s\n"})
+		spare := gitrepotest.CommitOn(t, w.demo, "spare", w.base, "Spare\n", map[string]string{"s.txt": "s\n"})
 		status, out := w.send(t, http.MethodPatch, "/workspaces/demo/scm/refs/feat", w.ownerKey,
 			map[string]any{"sha": spare, "expected_sha": head})
 		if status != http.StatusOK {
@@ -103,7 +103,7 @@ func TestRefUpdatedStage_RecordsTheVersionOfEveryWriteThatMovesTheSource(t *test
 		}
 	})
 	t.Run("a rebase", func(t *testing.T) {
-		commit(t, w.demo, "main", w.base, "Main moves\n", map[string]string{"m.txt": "m\n"})
+		gitrepotest.CommitOn(t, w.demo, "main", w.base, "Main moves\n", map[string]string{"m.txt": "m\n"})
 		status, out := w.send(t, http.MethodPost, "/workspaces/demo/scm/rebase", w.ownerKey, map[string]any{"branch": "feat", "onto": "main"})
 		if status != http.StatusOK {
 			t.Fatalf("POST rebase = %d %v, want 200", status, out)
@@ -344,8 +344,8 @@ func TestRefUpdated_RecordsAVersionOnlyForAnAllowedMoveOfABranchThatNamesAKind(t
 	w := newWorld(t)
 	h1 := w.branch(t, "feat", "Feat\n\nWhy.\n")
 	w.openBranch(t, "feat", nil)
-	h2 := commit(t, w.demo, "feat", h1, "Two\n", map[string]string{"two.txt": "2\n"})
-	h3 := commit(t, w.demo, "feat", h2, "Three\n", map[string]string{"three.txt": "3\n"})
+	h2 := gitrepotest.CommitOn(t, w.demo, "feat", h1, "Two\n", map[string]string{"two.txt": "2\n"})
+	h3 := gitrepotest.CommitOn(t, w.demo, "feat", h2, "Three\n", map[string]string{"three.txt": "3\n"})
 	caller := pushrule.Caller{Level: access.LevelOwner, CredentialType: change.CredentialAPIKey, CredentialID: "k1", UserID: w.owner}
 	move := func(ref, before, after string, direct, allowed bool) []pushrule.Decision {
 		return []pushrule.Decision{{Update: pushrule.Update{Ref: ref, Before: before, After: after}, Allowed: allowed, Direct: direct}}

@@ -35,23 +35,23 @@ func TestLinkVersion_LinksAChangeToTheNearestChangeBelowIt(t *testing.T) {
 			return s[2].Number, s[1].Number
 		}, nil},
 		{"on a draft", func(t *testing.T, p string) (int64, int64) {
-			a := commit(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
+			a := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
 			lower := w.openBranch(t, p+"a", func(in *change.OpenInput) { in.Draft = true })
-			commit(t, w.demo, p+"b", a, "B\n", map[string]string{p + "b.txt": "b\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"b", a, "B\n", map[string]string{p + "b.txt": "b\n"})
 			return w.openBranch(t, p+"b", nil).Number, lower.Number
 		}, nil},
 		{"from a fork, on a change of its parent", func(t *testing.T, p string) (int64, int64) {
 			lower := w.stacked(t, p+"a")[0]
 			fork := w.addFork(t, "demo--t1", "main", nil, nil)
-			commit(t, fork, p+"b", lower.HeadSHA, "B\n", map[string]string{p + "b.txt": "b\n"})
+			gitrepotest.CommitOn(t, fork, p+"b", lower.HeadSHA, "B\n", map[string]string{p + "b.txt": "b\n"})
 			return w.openBranch(t, p+"b", func(in *change.OpenInput) { in.SourceWorkspace = "demo--t1" }).Number, lower.Number
 		}, nil},
 		{"at a later version", func(t *testing.T, p string) (int64, int64) {
 			lower := w.stacked(t, p+"a")[0]
 			own := map[string]string{p + "b.txt": "b\n"}
-			commit(t, w.demo, p+"b", w.base, "B\n", own)
+			gitrepotest.CommitOn(t, w.demo, p+"b", w.base, "B\n", own)
 			number := w.openBranch(t, p+"b", nil).Number
-			head := commit(t, w.demo, p+"b", lower.HeadSHA, "B\n", own)
+			head := gitrepotest.CommitOn(t, w.demo, p+"b", lower.HeadSHA, "B\n", own)
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 			return number, lower.Number
 		}, 1.0},
@@ -86,7 +86,7 @@ func TestLinkVersion_LeavesAChangeWithNothingBelowItUnlinked(t *testing.T) {
 		setup func(t *testing.T, p string) (number, former int64)
 	}{
 		{"a first change on main", func(t *testing.T, p string) (int64, int64) {
-			commit(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
 			return w.openBranch(t, p+"a", nil).Number, 0
 		}},
 		{"a dependant force-pushed onto main", func(t *testing.T, p string) (int64, int64) {
@@ -94,7 +94,7 @@ func TestLinkVersion_LeavesAChangeWithNothingBelowItUnlinked(t *testing.T) {
 			if b := w.read(t, s[1].Number); b.DependsOn == nil || *b.DependsOn != s[0].Number {
 				t.Fatalf("depends_on before the push = %v, want %d", b.DependsOn, s[0].Number)
 			}
-			head := commit(t, w.demo, p+"b", w.base, "B again\n", map[string]string{p + "b.txt": "b2\n"})
+			head := gitrepotest.CommitOn(t, w.demo, p+"b", w.base, "B again\n", map[string]string{p + "b.txt": "b2\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 			return s[1].Number, s[0].Number
 		}},
@@ -136,27 +136,27 @@ func TestLinkVersion_LinksOnlyToADraftOrOpenChangeOfTheSameTargetBelowTheHead(t 
 			below := closed(t, p+"a", func(ctx context.Context, tx *sql.Tx, n int64) error {
 				return w.changes.SetLanded(ctx, tx, "demo", n, change.Landed{SHA: w.base, At: time.Now(), By: change.Actor{ActorType: change.ActorSystem}, LandID: "l1"})
 			})
-			return commit(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
+			return gitrepotest.CommitOn(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
 		}},
 		{"an abandoned change", func(t *testing.T, p string) (string, int64) {
 			below := closed(t, p+"a", func(ctx context.Context, tx *sql.Tx, n int64) error {
 				return w.changes.SetAbandoned(ctx, tx, "demo", n, "superseded")
 			})
-			return commit(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
+			return gitrepotest.CommitOn(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
 		}},
 		{"a change into another target branch", func(t *testing.T, p string) (string, int64) {
-			below := commit(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
+			below := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "a.txt": "a\n"})
 			w.openBranch(t, p+"a", func(in *change.OpenInput) { in.TargetBranch = new("release") })
-			return commit(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
+			return gitrepotest.CommitOn(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
 		}},
 		{"a change of another workspace with the same commits", func(t *testing.T, p string) (string, int64) {
 			files := map[string]string{p + "a.txt": "a\n"}
-			below := commit(t, other, p+"a", w.base, "A\n", files)
+			below := gitrepotest.CommitOn(t, other, p+"a", w.base, "A\n", files)
 			w.openBranch(t, p+"a", func(in *change.OpenInput) { in.Workspace = "other" })
-			if mine := commit(t, w.demo, p+"a", w.base, "A\n", files); mine != below {
+			if mine := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", files); mine != below {
 				t.Fatalf("demo's commit %s is not other's %s", mine, below)
 			}
-			return commit(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
+			return gitrepotest.CommitOn(t, w.demo, p+"new", below, "N\n", map[string]string{p + "n.txt": "n\n"}), 0
 		}},
 		{"a change with the same head", func(t *testing.T, p string) (string, int64) {
 			return w.stacked(t, p+"a")[0].HeadSHA, 0
@@ -165,7 +165,7 @@ func TestLinkVersion_LinksOnlyToADraftOrOpenChangeOfTheSameTargetBelowTheHead(t 
 			lower := w.stacked(t, p+"a")[0]
 			gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/"+p+"b", lower.HeadSHA)
 			w.openBranch(t, p+"b", nil)
-			return commit(t, w.demo, p+"new", lower.HeadSHA, "N\n", map[string]string{p + "n.txt": "n\n"}), lower.Number
+			return gitrepotest.CommitOn(t, w.demo, p+"new", lower.HeadSHA, "N\n", map[string]string{p + "n.txt": "n\n"}), lower.Number
 		}},
 	}
 	for i, c := range cases {
@@ -186,9 +186,9 @@ func TestDependants_AreTheDraftAndOpenChangesLinkedDirectlyAbove(t *testing.T) {
 	w := newWorld(t)
 	s := w.stacked(t, "a", "b")
 	a, b := s[0], s[1]
-	commit(t, w.demo, "c", a.HeadSHA, "C\n", map[string]string{"c.txt": "c\n"})
+	gitrepotest.CommitOn(t, w.demo, "c", a.HeadSHA, "C\n", map[string]string{"c.txt": "c\n"})
 	c := w.openBranch(t, "c", nil)
-	commit(t, w.demo, "d", b.HeadSHA, "D\n", map[string]string{"d.txt": "d\n"})
+	gitrepotest.CommitOn(t, w.demo, "d", b.HeadSHA, "D\n", map[string]string{"d.txt": "d\n"})
 	d := w.openBranch(t, "d", nil)
 	check := func(t *testing.T, want map[int64][]int64) {
 		t.Helper()
@@ -208,10 +208,10 @@ func TestDependants_AreTheDraftAndOpenChangesLinkedDirectlyAbove(t *testing.T) {
 func TestLinkVersion_MeasuresADependantByItsOwnCommits(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	a1 := commit(t, w.demo, "a", w.base, "A1\n", map[string]string{"a.txt": "x1\nl2\nl3\n"})
-	a2 := commit(t, w.demo, "a", a1, "A2\n", map[string]string{"a.txt": "x1\nx2\nl3\n"})
+	a1 := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A1\n", map[string]string{"a.txt": "x1\nl2\nl3\n"})
+	a2 := gitrepotest.CommitOn(t, w.demo, "a", a1, "A2\n", map[string]string{"a.txt": "x1\nx2\nl3\n"})
 	w.openBranch(t, "a", nil)
-	commit(t, w.demo, "b", a2, "B\n", map[string]string{"b.txt": "b\n"})
+	gitrepotest.CommitOn(t, w.demo, "b", a2, "B\n", map[string]string{"b.txt": "b\n"})
 	b := w.read(t, w.openBranch(t, "b", nil).Number)
 	if b.Stats.Commits != 1 || b.Stats.FilesChanged != 1 || !reflect.DeepEqual(b.Paths, []string{"b.txt"}) {
 		t.Errorf("stats, paths = %+v, %v; want 1 commit, 1 file, [b.txt]", b.Stats, b.Paths)
@@ -239,7 +239,7 @@ func TestDependsOn_LinksTheChangeToTheOneTheCallerNames(t *testing.T) {
 			a := w.stacked(t, p+"a")[0]
 			gitrepotest.Git(t, w.demo, "update-ref", "refs/heads/"+p+"a2", a.HeadSHA)
 			lower := w.openBranch(t, p+"a2", nil)
-			commit(t, w.demo, p+"b", a.HeadSHA, "B\n\nWhy.\n", map[string]string{p + "b.txt": "b\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"b", a.HeadSHA, "B\n\nWhy.\n", map[string]string{p + "b.txt": "b\n"})
 			status, got := w.post(t, "demo", w.ownerKey, map[string]any{"source": map[string]any{"branch": p + "b"}, "depends_on": lower.Number})
 			return status, got, lower
 		}, http.StatusCreated, true},
@@ -342,12 +342,12 @@ func TestLinkVersion_KeepsAnExplicitLinkForTheFirstVersionOnly(t *testing.T) {
 	w := newWorld(t)
 	w.set(t, "demo", "settings", `{"changes.auto_restack":false}`)
 	a, x := w.stacked(t, "a")[0], w.stacked(t, "x")[0]
-	head := commit(t, w.demo, "b", x.HeadSHA, "B\n", map[string]string{"b.txt": "b\n"})
+	head := gitrepotest.CommitOn(t, w.demo, "b", x.HeadSHA, "B\n", map[string]string{"b.txt": "b\n"})
 	b := w.openBranch(t, "b", func(in *change.OpenInput) { in.DependsOn = new(a.Number) }).Number
 	if got := w.read(t, b).DependsOn; got == nil || *got != a.Number {
 		t.Fatalf("depends_on after the open = %v, want %d", got, a.Number)
 	}
-	head = commit(t, w.demo, "b", head, "B2\n", map[string]string{"b.txt": "b2\n"})
+	head = gitrepotest.CommitOn(t, w.demo, "b", head, "B2\n", map[string]string{"b.txt": "b2\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 	if got := w.read(t, b).DependsOn; got == nil || *got != x.Number {
 		t.Errorf("depends_on after the next version = %v, want %d", got, x.Number)
@@ -443,7 +443,7 @@ func TestLinkVersion_ClearsANeedsRestackOnceTheChangeSitsOnWhatItMust(t *testing
 	// bottom, which reparents b onto the target, whose restack conflicts; it
 	// returns the target's head.
 	conflictOnTarget := func(t *testing.T, p string, a change.Change) string {
-		commit(t, w.demo, "main", w.head(t, "main"), "main clashes\n", map[string]string{p + "f.txt": "m\n"})
+		gitrepotest.CommitOn(t, w.demo, "main", w.head(t, "main"), "main clashes\n", map[string]string{p + "f.txt": "m\n"})
 		if status, out := w.abandon(t, a.Number, w.ownerKey, map[string]any{"dependants": "reparent"}); status != http.StatusOK {
 			t.Fatalf("abandon = %d %v, want 200", status, out)
 		}
@@ -479,7 +479,7 @@ func TestLinkVersion_ClearsANeedsRestackOnceTheChangeSitsOnWhatItMust(t *testing
 			p := fmt.Sprintf("x%d", i)
 			s := w.stacked(t, p+"a")
 			a := s[0]
-			commit(t, w.demo, p+"b", a.HeadSHA, "B\n", map[string]string{p + "f.txt": "b\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"b", a.HeadSHA, "B\n", map[string]string{p + "f.txt": "b\n"})
 			b := w.openBranch(t, p+"b", nil)
 			if b.Number != a.Number+1 {
 				t.Fatalf("b is demo#%d, want demo#%d", b.Number, a.Number+1)
@@ -488,7 +488,7 @@ func TestLinkVersion_ClearsANeedsRestackOnceTheChangeSitsOnWhatItMust(t *testing
 			if got := w.read(t, b.Number); !got.NeedsRestack || deref(got.RestackReason) != c.reason {
 				t.Fatalf("before the version, needs_restack %v for %q; want true for %q", got.NeedsRestack, deref(got.RestackReason), c.reason)
 			}
-			head := commit(t, w.demo, p+"b", c.on(below, a.HeadSHA), "B again\n", map[string]string{p + "f.txt": "b2\n"})
+			head := gitrepotest.CommitOn(t, w.demo, p+"b", c.on(below, a.HeadSHA), "B again\n", map[string]string{p + "f.txt": "b2\n"})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: p + "b", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 
 			got := w.read(t, b.Number)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/land"
 )
@@ -34,7 +35,7 @@ func (w *world) overridePolicy(t *testing.T) {
 // repository is at dir, that sets the files, and returns it.
 func (w *world) openIn(t *testing.T, slug, dir, branch string, files map[string]string, by change.Caller) change.Change {
 	t.Helper()
-	commit(t, dir, branch, w.base, branch, files)
+	gitrepotest.CommitOn(t, dir, branch, w.base, branch, files)
 	return w.opened(t, change.OpenInput{Workspace: "api", SourceWorkspace: slug, SourceBranch: branch, Intent: new("why"),
 		Kind: change.KindRef, Caller: by})
 }

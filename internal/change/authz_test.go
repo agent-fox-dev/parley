@@ -75,7 +75,7 @@ func newMiaWorldWith(t *testing.T, cfg hubtest.Config) *miaWorld {
 // of demo--t1 moved, and that no event of a change was written since.
 func (m *miaWorld) untouched(t *testing.T, numbers ...string) func(t *testing.T, what string) {
 	t.Helper()
-	commit(t, m.demo, "main", m.head(t, "main"), "main moved\n", map[string]string{"main.txt": "moved\n"})
+	gitrepotest.CommitOn(t, m.demo, "main", m.head(t, "main"), "main moved\n", map[string]string{"main.txt": "moved\n"})
 	state := func(t *testing.T) string {
 		t.Helper()
 		out := gitrepotest.Git(t, m.demo, "for-each-ref", "refs/heads/") + "\n" + gitrepotest.Git(t, m.t1, "for-each-ref", "refs/heads/")
@@ -108,7 +108,7 @@ func (m *miaWorld) caller() change.Caller {
 // and returns its number as a path names it.
 func (m *miaWorld) openAsMia(t *testing.T, branch string) string {
 	t.Helper()
-	commit(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": branch + "\n"})
+	gitrepotest.CommitOn(t, m.t1, branch, m.base, branch+"\n\nWhy.\n", map[string]string{branch + ".txt": branch + "\n"})
 	ch := m.openBranch(t, branch, func(in *change.OpenInput) {
 		in.SourceWorkspace = "demo--t1"
 		in.Caller = m.caller()
