@@ -15,10 +15,12 @@ import (
 
 // The delete route's behaviours share one hub: each row has a sandbox of
 // its own. The rows that fail the runtime change it for the whole hub, so
-// no row runs in parallel.
+// no row runs in parallel. The reconciliation waits longer than the clock is
+// advanced: a pass that ran late would delete at the runtime the sandbox a
+// failed deletion leaves there, which a row asserts is still held.
 func TestDeleteRoute(t *testing.T) {
 	t.Parallel()
-	h := startCheckpointHub(t)
+	h := startCheckpointHubWith(t, "reconcile_interval = \"10m\"\n")
 	path := func(id string) string { return "/workspaces/demo--t1/sandboxes/" + id }
 	// The request comes a minute after the sandbox was made, so that the
 	// deletion's times are the request's.
