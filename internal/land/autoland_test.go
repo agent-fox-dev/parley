@@ -210,6 +210,19 @@ func TestAutoLand_ClearsTheFlagWhenTheSetterMayNoLongerLand(t *testing.T) {
 					t.Fatalf("block the setter = %d %s, want 200", status, raw)
 				}
 			}},
+		{name: "the setter is an agent whose manager is blocked",
+			arrange: func(t *testing.T) (change.Caller, string, string) {
+				boss, _ := w.member(t, "boss")
+				id := w.CreateAgent(t, boss, "bot")
+				w.AssignAgent(t, "api", id, w.owner)
+				token := w.IssuePAT(t, identity.PATSpec{UserID: id, Permissions: []string{"changes:read", "changes:write"}})
+				return change.Caller{UserID: id, Username: "bot", Credential: change.Credential{Type: change.CredentialAPIKey}}, token, id
+			},
+			cause: func(t *testing.T, _ string) {
+				if status, raw := w.Call(t, http.MethodPost, "/api/v1/users/boss/block", w.Token, nil); status != http.StatusOK {
+					t.Fatalf("block the manager = %d %s, want 200", status, raw)
+				}
+			}},
 		{name: "the setter lost write access and is not the author",
 			arrange: func(t *testing.T) (change.Caller, string, string) {
 				id, key := w.member(t, "keeper")

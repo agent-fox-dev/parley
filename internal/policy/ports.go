@@ -16,12 +16,20 @@ type EventWriter interface {
 	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
 }
 
-// Users is what the validator asks about the users a document names: whether
-// a user record with exactly that username exists, whatever its status. A
-// failure of the lookup is returned as an error, never as false, so that a
-// document is not refused for an unknown user the store could not read.
+// Users is what the validator asks about the users a document names, each
+// by exactly the username and whatever the user's status: whether a user
+// record exists, whether the user is an agent, and whether the user is an
+// agent assigned to a workspace. A failure of a lookup is returned as an
+// error, never as false, so that a document is not refused for a user or
+// an assignment the store could not read.
 type Users interface {
 	UserExists(ctx context.Context, username string) (bool, error)
+	// IsAgent reports whether the user username is an agent; it is false
+	// when nobody has the username.
+	IsAgent(ctx context.Context, username string) (bool, error)
+	// AssignedAgent reports whether username is that of an agent assigned
+	// to the workspace slug.
+	AssignedAgent(ctx context.Context, slug, username string) (bool, error)
 }
 
 // Querier is what a read goes through: the store's *sql.DB or the caller's
@@ -90,7 +98,9 @@ type ChangeFiles interface {
 
 // EvidenceQuery is what the evidence source is asked about one requirement
 // of a change: the approvals of its approvers and the results of its named
-// checks on the current version (or carried over to it, unless FreshChecks).
+// checks on the current version (or carried over to it, unless FreshChecks),
+// and the verdicts of the agents it names by username on that version
+// (a verdict carried over to it included, unless FreshAgents).
 type EvidenceQuery struct {
 	Workspace   string
 	Number      int64
@@ -98,16 +108,22 @@ type EvidenceQuery struct {
 	Approvers   []string
 	Checks      []string
 	FreshChecks bool
+	Agents      []string
+	FreshAgents bool
 }
 
 // EvidenceAnswer is what counts toward one requirement: the approvals
 // counted, whether a counted rejection is outstanding, and the status
-// ("passed", "failed" or "pending") of each named check that has a result.
-// A named check missing from Checks has none and is pending.
+// ("passed", "failed" or "pending") of each named check that has a result,
+// and the status ("approved" or "rejected") of each named agent that has a
+// verdict. A named check missing from Checks has no result and is pending,
+// and so is a named agent missing from Agents: it has no verdict, or its
+// username names no agent assigned to the workspace.
 type EvidenceAnswer struct {
 	Counted              int
 	RejectionOutstanding bool
 	Checks               map[string]string
+	Agents               map[string]string
 }
 
 // Evidence is where the evaluator reads approvals and check results, asked

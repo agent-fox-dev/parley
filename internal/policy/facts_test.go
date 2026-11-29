@@ -197,6 +197,89 @@ func TestFacts_CountsForNamesTheRequirementsAVerdictCountsToward(t *testing.T) {
 	}
 }
 
+func TestFacts_CountsForNamesTheRulesWhoseAgentEntryAVerdictDecides(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	_, rev := w.agent(t, w.dana, "rev")
+	_, lint := w.agent(t, w.dana, "lint")
+	policyWith := func(freshDeploy bool) string {
+		return `{"default": {"approvals": 1, "approvers": ["owner"]}, "rules": [
+{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"], "fresh_agents": ` + strconv.FormatBool(freshDeploy) + `}},
+{"name": "infra", "paths": ["infra/**"], "require": {"agents": ["sec", "rev"]}}]}`
+	}
+	w.putPolicy(t, policyWith(false))
+	files := map[string]string{"deploy/a.yaml": "a: 1\n", "infra/b.tf": "b\n", "README.md": "work\n"}
+	p := w.openPushedFiles(t, "work", files)
+	// listed is counts_for of each user's verdict on the version, as the
+	// list answers it.
+	listed := func(t *testing.T, version int64) map[string]any {
+		t.Helper()
+		out := map[string]any{}
+		for user, v := range byUsername(w.onVersion(t, p.number, version)) {
+			out[user] = v["counts_for"]
+		}
+		return out
+	}
+	// The owner is an approver of every rule, as she was before a rule
+	// named an agent.
+	owners := []any{"deploy", "infra", "default"}
+	for _, s := range []struct {
+		name, credential string
+		body             map[string]any
+		want             []any
+	}{
+		{"sec approves", sec, approves, []any{"deploy", "infra"}},
+		{"rev rejects", rev, rejects, []any{"infra"}},
+		{"an agent no rule names approves", lint, approves, []any{}},
+		{"dana approves with her API key", w.danaKey, approves, owners},
+	} {
+		seq := w.seq(t)
+		got := w.give(t, p.number, s.credential, s.body)
+		if !reflect.DeepEqual(got["counts_for"], s.want) {
+			t.Errorf("%s: counts_for %v, want %v", s.name, got["counts_for"], s.want)
+		}
+		evs := w.verdictEvents(t, seq)
+		if len(evs) != 1 {
+			t.Fatalf("%s: %d verdict events, want 1", s.name, len(evs))
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(evs[0].Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(meta["counts_for"], s.want) {
+			t.Errorf("%s: the event's counts_for %v, want %v", s.name, meta["counts_for"], s.want)
+		}
+	}
+	all := map[string]any{"sec": []any{"deploy", "infra"}, "rev": []any{"infra"}, "lint": []any{}, "dana": owners}
+	if got := listed(t, 1); !reflect.DeepEqual(got, all) {
+		t.Errorf("listed counts_for %v, want %v", got, all)
+	}
+
+	// Under fresh_agents the entry of deploy does not take its status from
+	// a carried copy; the entries of infra do.
+	w.putPolicy(t, policyWith(true))
+	w.record(t, "work", w.rebased(t, "work", files), change.KindRebase, w.danaCaller())
+	carried := map[string]any{"sec": []any{"infra"}, "rev": []any{"infra"}, "lint": []any{}, "dana": owners}
+	if got := listed(t, 2); !reflect.DeepEqual(got, carried) {
+		t.Errorf("listed counts_for of the carried copies %v, want %v", got, carried)
+	}
+	none := map[string]any{"sec": []any{}, "rev": []any{}, "lint": []any{}, "dana": []any{}}
+	if got := listed(t, 1); !reflect.DeepEqual(got, none) {
+		t.Errorf("listed counts_for of the verdicts on version 1 %v, want %v", got, none)
+	}
+	if got := w.give(t, p.number, sec, approves)["counts_for"]; !reflect.DeepEqual(got, []any{"deploy", "infra"}) {
+		t.Errorf("sec approves version 2 itself: counts_for %v, want deploy and infra", got)
+	}
+
+	// An agent that is no longer assigned decides no entry.
+	w.remove(t, "/api/v1/workspaces/api/agents/sec", w.danaKey)
+	unassigned := map[string]any{"sec": []any{}, "rev": []any{"infra"}, "lint": []any{}, "dana": owners}
+	if got := listed(t, 2); !reflect.DeepEqual(got, unassigned) {
+		t.Errorf("listed counts_for once sec is not assigned %v, want %v", got, unassigned)
+	}
+}
+
 func TestFacts_VerdictsCountOnlyOnTheVersionTheyAreOn(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

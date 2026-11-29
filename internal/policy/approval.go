@@ -40,7 +40,8 @@ type storedVerdict struct {
 	CreatedAt   time.Time
 }
 
-// counting is what the counting rule knows of the verdict.
+// counting is what the counting rule knows of the verdict, but for the
+// kind of its user, which the verdict does not store.
 func (v storedVerdict) counting() verdict {
 	return verdict{UserID: v.UserID, Username: v.Username, Credential: v.Credential, Version: v.Version}
 }
@@ -241,15 +242,22 @@ func requirementsOf(l change.Landing) ([]Requirement, error) {
 
 // counter decides which requirements of one change the verdicts on it
 // count toward, reading through q, once, the workspace's owner and
-// organization and who created each version, and each user's memberships
-// the first time that user is asked about.
+// organization and who created each version, and, the first time each is
+// asked about, a user's memberships, whether a user is an agent, and the
+// agent a username names in the workspace.
 type counter struct {
 	q          Querier
+	workspace  string
 	owner, org string
 	current    int64
 	creators   []versionCreator
 	reqs       []Requirement
 	members    map[string]bool
+	// agents is whether each user asked about, by id, is an agent.
+	agents map[string]bool
+	// assigned is, by username, the id of the agent of that username
+	// assigned to the workspace, "" when there is none.
+	assigned map[string]string
 }
 
 // newCounter is the counter of the change number of the workspace against
@@ -265,17 +273,23 @@ func (c *Component) newCounter(ctx context.Context, q Querier, workspace string,
 	if err != nil {
 		return nil, err
 	}
-	return &counter{q: q, owner: rec.OwnerID, org: rec.OrgID, current: current,
-		creators: creatorsOf(versions), reqs: reqs, members: map[string]bool{}}, nil
+	return &counter{q: q, workspace: workspace, owner: rec.OwnerID, org: rec.OrgID, current: current,
+		creators: creatorsOf(versions), reqs: reqs, members: map[string]bool{},
+		agents: map[string]bool{}, assigned: map[string]string{}}, nil
 }
 
 // countsFor is the rules of the requirements v counts toward, in the
-// landing's order. A verdict on another version than the current one counts
+// landing's order: those whose approvers a person's verdict counts for,
+// and those whose entry for an agent takes its status from the agent's
+// verdict. A verdict on another version than the current one counts
 // toward none: the landing is the current version's.
 func (k *counter) countsFor(ctx context.Context, v storedVerdict) ([]string, error) {
 	out := []string{}
 	for _, r := range k.reqs {
 		ok, err := k.counts(ctx, v, r.Approvals.Approvers)
+		if err == nil && !ok {
+			ok, err = k.decides(ctx, v, r)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -288,17 +302,67 @@ func (k *counter) countsFor(ctx context.Context, v storedVerdict) ([]string, err
 
 // counts reports whether v counts toward a requirement whose approvers are
 // approvers. Only a verdict on the counter's version can: the requirement
-// is that version's.
+// is that version's. A verdict of an agent never does, by the counting
+// rule, which is told the kind here: it is read from the user's record,
+// since the verdict stores none; a user who no longer exists is counted as
+// the verdict's stored username says.
 func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []string) (bool, error) {
 	if v.Version != k.current || len(approvers) == 0 {
 		return false, nil
+	}
+	cv := v.counting()
+	var err error
+	if cv.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
+		return false, err
 	}
 	member, err := k.isMember(ctx, v.UserID)
 	if err != nil {
 		return false, err
 	}
 	pool := approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}
-	return counts(v.counting(), approvers, pool, k.creators), nil
+	return counts(cv, approvers, pool, k.creators), nil
+}
+
+// decides reports whether an entry of r's agents takes its status from v:
+// v is on the counter's version, its user is the agent the entry's
+// username names in the workspace now, and the entry is not pending. A
+// user has one verdict on a version, so an entry that has a status has it
+// from that verdict; one left pending, as for a copy carried under
+// fresh_agents, has it from none.
+func (k *counter) decides(ctx context.Context, v storedVerdict, r Requirement) (bool, error) {
+	if v.Version != k.current {
+		return false, nil
+	}
+	for _, a := range r.Agents {
+		if a.Status == agentPending {
+			continue
+		}
+		id, ok := k.assigned[a.Username]
+		if !ok {
+			var err error
+			if id, _, err = assignedAgent(ctx, k.q, k.workspace, a.Username); err != nil {
+				return false, err
+			}
+			k.assigned[a.Username] = id
+		}
+		if id != "" && id == v.UserID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// isAgent reports whether the user is an agent; nobody is none.
+func (k *counter) isAgent(ctx context.Context, user string) (bool, error) {
+	if a, ok := k.agents[user]; ok {
+		return a, nil
+	}
+	u, err := identity.UserByID(ctx, k.q, user)
+	if err != nil && !errors.Is(err, identity.ErrNotFound) {
+		return false, err
+	}
+	k.agents[user] = err == nil && u.Kind == identity.KindAgent
+	return k.agents[user], nil
 }
 
 // isMember reports whether the user is a member of the workspace's

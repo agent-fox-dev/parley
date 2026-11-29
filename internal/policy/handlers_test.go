@@ -47,6 +47,7 @@ func TestGetPolicy(t *testing.T) {
 			"revision": 0.0,
 			"default": map[string]any{
 				"approvals": 0.0, "approvers": []any{"owner"}, "checks": []any{}, "fresh_checks": false, "block": false,
+				"agents": []any{}, "fresh_agents": false,
 			},
 			"rules": []any{}, "updated_at": nil, "updated_by": nil,
 		}
@@ -202,6 +203,58 @@ func TestPutPolicy_StoresTheNormalFormAsTheNextRevision(t *testing.T) {
 	}
 }
 
+func TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	// Ten agents assigned to api, five of each manager.
+	names := []string{"rev", "sec", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}
+	for i, name := range names {
+		manager := w.dana
+		if i >= 5 {
+			manager = w.mel
+		}
+		w.agent(t, manager, name)
+	}
+	n := w.openTouching(t, "deploy", "deploy/a.yaml")
+	if rule := only(w.landing(t, n))["rule"]; rule != "default" {
+		t.Fatalf("before the put the change is governed by %v, want default", rule)
+	}
+
+	r := w.put(t, policyPath, w.danaKey, `{
+  "default": {"agents": ["rev"]},
+  "rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec", "rev"], "fresh_agents": true}}]
+}`, "")
+	if r.status != http.StatusOK || r.json["revision"] != 1.0 {
+		t.Fatalf("put = %d %s, want 200 at revision 1", r.status, r.body)
+	}
+	want := policy.Document{
+		Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+		Rules: []policy.Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
+			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}},
+	}
+	wantJSON := asJSON(t, want).(map[string]any)
+	if !reflect.DeepEqual(r.json["default"], wantJSON["default"]) || !reflect.DeepEqual(r.json["rules"], wantJSON["rules"]) {
+		t.Errorf("answered document = %s, want %v", r.body, wantJSON)
+	}
+	stored, err := policy.CurrentRevision(context.Background(), w.Store.Main(), "api")
+	if err != nil || stored.Number != 1 || !reflect.DeepEqual(stored.Document, want) {
+		t.Errorf("stored revision = %+v, %v; want revision 1 with %+v", stored, err, want)
+	}
+	if g := w.get(t, policyPath, w.danaKey); !bytes.Equal(g.body, r.body) {
+		t.Errorf("GET after the put = %s, want %s", g.body, r.body)
+	}
+	if rule := only(w.landing(t, n))["rule"]; rule != "deploy" {
+		t.Errorf("after the put the change is governed by %v, want the new rule deploy", rule)
+	}
+
+	ten := `{"default": {"agents": ["` + strings.Join(names, `", "`) + `"]}}`
+	r = w.put(t, policyPath, w.danaKey, ten, "")
+	got, _ := r.json["default"].(map[string]any)
+	if r.status != http.StatusOK || r.json["revision"] != 2.0 || !reflect.DeepEqual(got["agents"], asJSON(t, names)) {
+		t.Errorf("put with ten agents = %d %s, want 200 at revision 2 with the agents %v", r.status, r.body, names)
+	}
+}
+
 // failingEvents refuses every event, as a store that cannot write the log.
 type failingEvents struct{}
 
@@ -272,6 +325,13 @@ func TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.setPolicy(t, "api", threeRules, w.byDana(), time.Now())
+	// rev is assigned to api, away to web only and loose to no workspace.
+	w.agent(t, w.dana, "rev")
+	w.CreateAgent(t, w.dana, "loose")
+	w.AssignAgent(t, "web", w.CreateAgent(t, w.dana, "away"), w.dana)
+	inDefault := func(field string) map[string]any {
+		return map[string]any{"rule": "default", "index": nil, "field": field}
+	}
 	seq := w.seq(t)
 	tooLong := `{"rules": []` + strings.Repeat(" ", 65537-len(`{"rules": []}`)) + `}`
 	cases := []struct {
@@ -288,6 +348,18 @@ func TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch(t *testing.T) {
 			map[string]any{"rule": "default", "index": nil, "field": "approvers[0]"}},
 		{"a user named by id", `{"default": {"approvers": ["user:` + w.dana + `"]}}`, "", "invalid_policy",
 			map[string]any{"rule": "default", "index": nil, "field": "approvers[0]"}},
+		{"agents that are no list", `{"default": {"agents": "rev"}}`, "", "invalid_policy", inDefault("agents")},
+		{"an agent named twice", `{"default": {"agents": ["rev", "rev"]}}`, "", "invalid_policy", inDefault("agents[1]")},
+		{"an agent nobody is", `{"default": {"agents": ["rev", "nobody"]}}`, "", "invalid_policy", inDefault("agents[1]")},
+		{"an agent that is a person", `{"default": {"agents": ["dana"]}}`, "", "invalid_policy", inDefault("agents[0]")},
+		{"an agent that is not assigned", `{"default": {"agents": ["loose"]}}`, "", "invalid_policy", inDefault("agents[0]")},
+		{"an agent assigned to another workspace only", `{"default": {"agents": ["away"]}}`, "", "invalid_policy", inDefault("agents[0]")},
+		{"an agent in another letter case", `{"default": {"agents": ["REV"]}}`, "", "invalid_policy", inDefault("agents[0]")},
+		{"an agent named by id", `{"default": {"agents": ["` + w.dana + `"]}}`, "", "invalid_policy", inDefault("agents[0]")},
+		{"fresh_agents that is no boolean", `{"default": {"fresh_agents": 1}}`, "", "invalid_policy", inDefault("fresh_agents")},
+		{"an agent as an approver", `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"approvers": ["owner", "user:rev"]}}]}`, "", "invalid_policy",
+			map[string]any{"rule": "deploy", "index": 0.0, "field": "require.approvers[1]"}},
+		{"an unassigned agent as an approver", `{"default": {"approvers": ["user:loose"]}}`, "", "invalid_policy", inDefault("approvers[0]")},
 		{"a list", `[]`, "", "invalid_request", nil},
 		{"not JSON", `nope`, "", "invalid_request", nil},
 		{"If-Match abc", oneRule, "abc", "invalid_request", nil},
@@ -431,13 +503,19 @@ func TestPutPolicy_GivesConcurrentReplacementsConsecutiveRevisions(t *testing.T)
 	}
 }
 
-// evalWorld is the world with the threeRules document stored as api's
+// auditedRules is threeRules with a last rule, audited, that names the
+// agents sec and rev for audit/.
+var auditedRules = strings.Replace(threeRules, `{"block": true}}`,
+	`{"block": true}}, {"name": "audited", "paths": ["audit/**"], "require": {"agents": ["sec", "rev"]}}`, 1)
+
+// evalWorld is the world with the auditedRules document stored as api's
 // revision 1, an evidence source that would count an approval and pass
 // every check of every change, and api's changes: billing, open, touching
 // billing/a.go, whose stored landing that evidence makes ready; draft, a
 // draft touching docs/a.md; fromF1 and fromM1, open, from the forks api--f1
-// and api--m1. web is pending with no default branch yet, and wsWrite is a
-// PAT of dana with only workspaces:write.
+// and api--m1. web is pending with no default branch yet, wsWrite is a
+// PAT of dana with only workspaces:write, and rev and sec are agents of
+// dana assigned to api.
 type evalWorld struct {
 	*world
 	billing, draft, fromF1, fromM1 int64
@@ -447,7 +525,7 @@ type evalWorld struct {
 func newEvalWorld(t *testing.T) *evalWorld {
 	t.Helper()
 	w := &evalWorld{world: newWorld(t)}
-	w.setPolicy(t, "api", threeRules, w.byDana(), time.Now())
+	w.setPolicy(t, "api", auditedRules, w.byDana(), time.Now())
 	w.policy.RegisterEvidence(&evidence{approvals: 1, pass: true})
 	w.billing = w.openBilling(t, "billing")
 	w.draft = w.openTouching(t, "draft", "docs/a.md", func(in *change.OpenInput) { in.Draft = true })
@@ -463,6 +541,8 @@ func newEvalWorld(t *testing.T) *evalWorld {
 		return err
 	})
 	w.wsWrite = w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"workspaces:write"}})
+	w.agent(t, w.dana, "rev")
+	w.agent(t, w.dana, "sec")
 	return w
 }
 
@@ -470,7 +550,8 @@ func newEvalWorld(t *testing.T) *evalWorld {
 // slug (api for ""), with body, a value sent as JSON or a string sent as
 // it is, and the answer it wants: status, with errorType and details
 // (when not nil) for a refusal, and for 200 the landing status, the rules
-// of the requirements in order and the policy revision.
+// of the requirements in order and the policy revision, and, when agents
+// is not nil, the agents of each requirement by its rule, in order.
 type evalRow struct {
 	name, slug, credential string
 	body                   any
@@ -480,6 +561,7 @@ type evalRow struct {
 	landing                string
 	rules                  []string
 	revision               float64
+	agents                 map[string][]string
 }
 
 // evaluate sends the row's request.
@@ -491,7 +573,8 @@ func (w *evalWorld) evaluate(t *testing.T, r evalRow) answer {
 
 // check sends the row's request, asserts the answer it wants and returns
 // it. Every 200 holds exactly policy_revision, status and requirements,
-// counts no approval and has every check pending.
+// counts no approval, has every check pending and lists its agents, each
+// of them pending.
 func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 	t.Helper()
 	a := w.evaluate(t, r)
@@ -520,6 +603,22 @@ func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 				t.Errorf("requirement %v has the check %v, want it pending", req["rule"], c)
 			}
 		}
+		var want []string
+		for _, name := range r.agents[req["rule"].(string)] {
+			want = append(want, name, "pending")
+		}
+		agents, listed := req["agents"].([]any)
+		if !listed {
+			t.Errorf("requirement %v has the agents %v, want a list", req["rule"], req["agents"])
+		}
+		for _, a := range agents {
+			if a.(map[string]any)["status"] != "pending" {
+				t.Errorf("requirement %v has the agent %v, want it pending", req["rule"], a)
+			}
+		}
+		if r.agents != nil && !reflect.DeepEqual(agents, agentEntries(want...)) {
+			t.Errorf("requirement %v has the agents %v, want %v pending", req["rule"], req["agents"], r.agents[req["rule"].(string)])
+		}
 	}
 	if len(a.json) != 3 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
 		t.Errorf("= %s, want only policy_revision %v, status %s and the requirements %v", a.body, r.revision, r.landing, r.rules)
@@ -535,6 +634,11 @@ func manyPaths(n int) []string {
 	}
 	return out
 }
+
+// reviewed names the agents sec and rev for deploy/ and for billing/, the
+// second in the other order.
+const reviewed = `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec", "rev"]}},
+{"name": "billing", "paths": ["billing/**"], "require": {"agents": ["rev", "sec"], "fresh_agents": true}}]}`
 
 // stop blocks every file.
 const stop = `{"rules": [{"name": "stop", "paths": ["**"], "require": {"block": true}}]}`
@@ -586,6 +690,9 @@ func TestEvaluatePolicy(t *testing.T) {
 				status: http.StatusOK, landing: "pending", rules: []string{"billing"}, revision: 1},
 			{name: "secrets", body: map[string]any{"paths": []string{"deploy/secrets/k"}},
 				status: http.StatusOK, landing: "blocked", rules: []string{"secrets"}, revision: 1},
+			{name: "paths of a rule that names agents", body: map[string]any{"paths": []string{"audit/log.go", "src/a.go"}},
+				status: http.StatusOK, landing: "pending", rules: []string{"audited", "default"}, revision: 1,
+				agents: map[string][]string{"audited": {"sec", "rev"}, "default": {}}},
 			{name: "2 000 paths", body: map[string]any{"paths": manyPaths(2000)},
 				status: http.StatusOK, landing: "ready", rules: []string{"default"}, revision: 1},
 			{name: "secrets on a fork's own slug", slug: "api--m1", body: map[string]any{"paths": []string{"deploy/secrets/k"}},
@@ -603,6 +710,12 @@ func TestEvaluatePolicy(t *testing.T) {
 				status: http.StatusOK, landing: "pending", rules: []string{"all"}, revision: 1},
 			{name: "a change against a candidate", body: map[string]any{"change": w.billing, "policy": json.RawMessage(stop)},
 				status: http.StatusOK, landing: "blocked", rules: []string{"stop"}, revision: 1},
+			{name: "paths against a candidate that names agents", body: map[string]any{"paths": []string{"deploy/a.yaml", "src/a.go"}, "policy": json.RawMessage(reviewed)},
+				status: http.StatusOK, landing: "pending", rules: []string{"deploy", "default"}, revision: 1,
+				agents: map[string][]string{"deploy": {"sec", "rev"}, "default": {}}},
+			{name: "a change whose evidence approves the agents a candidate names", body: map[string]any{"change": w.billing, "policy": json.RawMessage(reviewed)},
+				status: http.StatusOK, landing: "pending", rules: []string{"billing"}, revision: 1,
+				agents: map[string][]string{"billing": {"rev", "sec"}}},
 		}},
 		{"refuses an invalid request", []evalRow{
 			refused("neither paths nor change", map[string]any{}),
@@ -634,6 +747,18 @@ func TestEvaluatePolicy(t *testing.T) {
 				status: http.StatusBadRequest, errorType: "invalid_policy", details: document},
 			{name: "a document of 65 537 bytes", body: `{"paths": ["a"], "policy": ` + tooLong + `}`,
 				status: http.StatusBadRequest, errorType: "invalid_policy", details: document},
+			{name: "an agent nobody is", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(`{"default": {"agents": ["nobody"]}}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "default", "index": nil, "field": "agents[0]"}},
+			{name: "an agent as an approver", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(
+				`{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"approvers": ["user:rev"]}}]}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "deploy", "index": 0.0, "field": "require.approvers[0]"}},
+			{name: "agents that are no list", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(`{"default": {"agents": "sec"}}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "default", "index": nil, "field": "agents"}},
+			{name: "agents of a rule that are no list", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(
+				`{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": {"sec": true}}}]}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "deploy", "index": 0.0, "field": "require.agents"}},
+			{name: "11 agents", body: map[string]any{"paths": []string{"a"}, "policy": json.RawMessage(`{"default": {"agents": ` + agentList(11) + `}}`)},
+				status: http.StatusBadRequest, errorType: "invalid_policy", details: map[string]any{"rule": "default", "index": nil, "field": "agents"}},
 		}},
 		{"hides a change of another source from a fork-bound token", []evalRow{
 			foreign,

@@ -49,7 +49,8 @@ func (c *Component) Reevaluate(ctx context.Context, workspace string, number int
 // and then runs the change component's announcement step, the one writer
 // of parley.change.ready, in tx, and returns the result with the revision.
 // The owners of the triggers call it: a new approval or its withdrawal, a
-// check report, a replacement of the policy.
+// check report, a replacement of the policy, a changed assignment of an
+// agent.
 //
 // A change that does not exist is ErrChangeNotFound and one that is closed
 // ErrChangeClosed, with nothing written. Any other error leaves tx to be
@@ -100,23 +101,26 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 	return res, rev, nil
 }
 
-// reevaluateWorkspace evaluates again, in tx, the transaction that has just
-// stored a new revision of the workspace's policy, the landing of each of
-// its draft and open changes, in ascending number order, against that
-// revision, and announces each one the new landing makes landable. Landed
-// and abandoned changes keep the landing they closed with. The new revision
-// and every landing commit together or not at all, so the first failure
-// fails the replacement as a whole. It is the hub's failure whatever it
-// says, a refusal of the change component included, so it is answered 500,
-// never as the caller's error.
-func (c *Component) reevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspace string) error {
+// ReevaluateWorkspace evaluates again, in tx, the landing of each draft and
+// open change of the workspace, changes from its task forks included, in
+// ascending number order, against what tx has written so far, and announces
+// each one the new landing makes landable. Landed and abandoned changes keep
+// the landing they closed with. It is the pass of every write that changes
+// what the landings of a whole workspace are evaluated from: a new revision
+// of its policy, and an agent assigned to it or no longer assigned, which
+// changes whose verdict a requirement's agents take their status from. That
+// write and every landing commit together or not at all, so the first
+// failure fails the caller's transaction as a whole. It is the hub's failure
+// whatever it says, a refusal of the change component included, so it is
+// answered 500, never as the caller's error.
+func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspace string) error {
 	numbers, err := c.deps.Changes.DraftAndOpen(ctx, tx, workspace)
 	if err != nil {
 		return fmt.Errorf("list the changes of %s to re-evaluate: %v", workspace, err)
 	}
 	for _, n := range numbers {
 		if _, _, err := c.ReevaluateIn(ctx, tx, workspace, n); err != nil {
-			return fmt.Errorf("re-evaluate %s against the new policy: %v", change.Ref(workspace, n), err)
+			return fmt.Errorf("re-evaluate %s of the workspace %s: %v", change.Ref(workspace, n), workspace, err)
 		}
 	}
 	return nil

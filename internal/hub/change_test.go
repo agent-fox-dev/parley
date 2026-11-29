@@ -8,11 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strconv"
 	"testing"
-	"time"
 
-	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/gitserver"
 	"github.com/agent-fox-dev/parley/internal/gitserver/pushrule"
@@ -30,27 +27,15 @@ func pushChangesHub(t *testing.T) (*hubtest.Hub, gitserver.ChangeService, string
 	t.Helper()
 	var c *hub.Composition
 	h := hubtest.Start(t, func(comp *hub.Composition) { c = comp })
-	ctx, now, dir := context.Background(), time.Now().UTC(), c.Workspaces().RepoPath("demo")
+	ctx, dir := context.Background(), c.Workspaces().RepoPath("demo")
 	owner, org := h.CreateUser(t, "owner"), h.CreateOrg(t, "acme")
 	commit := func(branch, from, file string) string {
-		data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-		stream := "commit refs/heads/" + branch + "\ncommitter T <t@example.invalid> 1700000000 +0000\n" + data(file)
-		if from != "" {
-			stream += "from " + from + "\n"
-		}
-		if _, err := gitrepotest.Run(dir, stream+"M 100644 inline "+file+"\n"+data(file)+"\n", "fast-import", "--quiet"); err != nil {
-			t.Fatal(err)
-		}
-		return gitrepotest.Refs(t, dir, "refs/heads/")[branch]
+		return commitFiles(t, dir, branch, from, map[string]string{file: file})
 	}
 	gitrepotest.InitBare(t, dir, "main")
 	base := commit("main", "", "a.txt")
 	if err := h.Store.Tx(ctx, func(tx *sql.Tx) error {
-		return workspace.Insert(ctx, tx, workspace.Workspace{
-			Slug: "demo", Kind: access.KindRepository, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
-			GitURL: new("https://origin.test/demo.git"), OwnerID: owner, OrgID: org, Status: workspace.StatusReady,
-			DisplayName: "demo", HeadSHA: &base, CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
-		})
+		return workspace.Insert(ctx, tx, readyRepository("demo", owner, org, base))
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -97,6 +99,61 @@ func TestReplace_KeepsTheFiftyHighestRevisions(t *testing.T) {
 		var rows int
 		if err := s.Main().QueryRowContext(ctx, `SELECT count(*) FROM policy_revisions WHERE workspace_slug = ?`, slug).Scan(&rows); err != nil || rows != 50 {
 			t.Errorf("stored revisions of %s = %d, %v; want 50", slug, rows, err)
+		}
+	}
+}
+
+func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	// The text as the store wrote it before a requirement had agents.
+	const text = `{"default":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":false},` +
+		`"rules":[{"name":"docs","paths":["docs/**"],"exclude":[],"require":{"approvals":1,"approvers":["owner","member"],"checks":["test"],"fresh_checks":true,"block":false}},` +
+		`{"name":"secrets","paths":["deploy/secrets/**"],"exclude":[],"targets":["main"],"require":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":true}}]}`
+	at := time.Date(2026, 11, 16, 10, 0, 1, 500, time.UTC)
+	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO policy_revisions
+	(workspace_slug, revision, document, updated_at, actor_type, actor_id, username) VALUES ('api', 1, ?, ?, 'api_key', ?, 'dana')`,
+			text, at.UnixNano(), w.dana)
+		return err
+	})
+
+	require := func(approvals float64, approvers, checks []any, fresh, block bool) map[string]any {
+		return map[string]any{"approvals": approvals, "approvers": approvers, "checks": checks, "fresh_checks": fresh, "block": block,
+			"agents": []any{}, "fresh_agents": false}
+	}
+	want := map[string]any{
+		"revision": 1.0,
+		"default":  require(0, []any{"owner"}, []any{}, false, false),
+		"rules": []any{
+			map[string]any{"name": "docs", "paths": []any{"docs/**"}, "exclude": []any{},
+				"require": require(1, []any{"owner", "member"}, []any{"test"}, true, false)},
+			map[string]any{"name": "secrets", "paths": []any{"deploy/secrets/**"}, "exclude": []any{}, "targets": []any{"main"},
+				"require": require(0, []any{"owner"}, []any{}, false, true)},
+		},
+		"updated_at": "2026-11-16T10:00:01Z",
+		"updated_by": map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"},
+	}
+	for _, query := range []string{"", "?revision=1"} {
+		r := w.get(t, policyPath+query, w.danaKey)
+		if r.status != http.StatusOK || !reflect.DeepEqual(r.json, want) || r.header.Get("ETag") != `"1"` {
+			t.Errorf("GET %s = %d ETag %q %s\nwant 200 at revision 1 with %v", query, r.status, r.header.Get("ETag"), r.body, want)
+		}
+	}
+	var stored string
+	if err := w.Store.Main().QueryRow(`SELECT document FROM policy_revisions WHERE workspace_slug = 'api'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count(t, "policy_revisions"); n != 1 || stored != text {
+		t.Errorf("after the reads %d revisions are stored, the document %s; want the one revision as it was written", n, stored)
+	}
+
+	// A change evaluated under that document names no agent.
+	n := w.openPushedFiles(t, "work", map[string]string{"docs/a.md": "work\n", "src/a.go": "package src\n"}).number
+	l := w.landing(t, n)
+	for _, rule := range []string{"docs", "default"} {
+		if req := requirementFor(l, rule); req == nil || !reflect.DeepEqual(req["agents"], []any{}) {
+			t.Errorf("the requirement %s of a change under the document = %v, want it with agents []", rule, req)
 		}
 	}
 }

@@ -3,27 +3,1028 @@
   "spec_id": "64",
   "spec_name": "required_agents_in_policy",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-11-29T02:25:55Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_AcceptsADocumentAndReturnsItsNormalForm/a_requirement_that_names_no_agent",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_AcceptsADocumentAndReturnsItsNormalForm/no_agents_and_fresh_agents_false,_as_written",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_AcceptsADocumentAndReturnsItsNormalForm/agents_in_the_order_given,_and_fresh_agents",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_AcceptsADocumentAndReturnsItsNormalForm/three_rules",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestGetPolicy/answers_revision_0_while_no_policy_is_set_and_on_a_fork",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agents_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agents_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agents_an_object",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agents_an_object",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agents_null",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agents_null",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_eleven_agents",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_eleven_agents",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/agents_that_are_no_list",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluatePolicy/refuses_an_invalid_candidate_as_a_replacement_would/an_agent_nobody_is",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_not_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_not_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_named_twice",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_named_twice",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_named_twice",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_nobody_is",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_nobody_is",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_that_is_a_person",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_that_is_a_person",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_that_is_not_assigned",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_that_is_not_assigned",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_assigned_to_another_workspace_only",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_assigned_to_another_workspace_only",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_agent_in_another_letter_case",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_agent_in_another_letter_case",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_nobody_is",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_that_is_a_person",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_that_is_not_assigned",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_assigned_to_another_workspace_only",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_in_another_letter_case",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluatePolicy/refuses_an_invalid_candidate_as_a_replacement_would/an_agent_nobody_is",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_fresh_agents_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_fresh_agents_a_string",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/fresh_agents_that_is_no_boolean",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/rule:_approver_that_is_an_agent",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat/default:_approver_that_is_an_agent",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPutPolicy_RefusesAnInvalidBodyDocumentOrIfMatch/an_agent_as_an_approver",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluatePolicy/refuses_an_invalid_candidate_as_a_replacement_would/an_agent_as_an_approver",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_FailsWhenAnAgentOrAnAssignmentCannotBeLookedUp",
+              "failed": {
+                "at": "2026-11-29T01:53:24Z",
+                "tree": "4a2dad3d361fe7fafbf036f95d5a70383981d256"
+              },
+              "passed": {
+                "at": "2026-11-29T01:57:08Z",
+                "tree": "eac9df640944bc307a2ecac27dddfc7c1b4403fc"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_ARequirementShowsTheVerdictOfEachAgentItsRuleNames",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_ACarriedVerdictGivesTheStatusUnlessTheRuleWantsFreshAgents/a_carried_verdict_counts",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_ACarriedVerdictGivesTheStatusUnlessTheRuleWantsFreshAgents/fresh_agents",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_AUsernameThatNamesNoAssignedAgentIsPending/the_assignment_is_removed",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestAgents_AUsernameThatNamesNoAssignedAgentIsPending/the_agent_is_deleted",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEvaluate_SatisfiesARequirementOnItsEvidence/every_agent_approved",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluate_SatisfiesARequirementOnItsEvidence/an_agent_with_no_verdict",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluate_SatisfiesARequirementOnItsEvidence/an_agent_that_rejected",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluate_SatisfiesARequirementOnItsEvidence/every_agent_approved,_no_approval_counted",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluate_SatisfiesARequirementOnItsEvidence/a_block_whose_agent_approved",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluate_DerivesTheStatusFromTheRequirements",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.6",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEvaluatePolicy/takes_a_candidate_in_place_of_the_stored_document/paths_against_a_candidate_that_names_agents",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluatePolicy/takes_a_candidate_in_place_of_the_stored_document/a_change_whose_evidence_approves_the_agents_a_candidate_names",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPreview_EvaluatesWithoutEvidenceOrCause",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_AgentsAndPeopleCountApart/the_approval_of_an_agent_counts_toward_no_approver_form",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            },
+            {
+              "test": "./internal/policy:TestCounts_MatchesTheOwnerTheOrganizationsMembersAndExactUsernames",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_AgentsAndPeopleCountApart/the_rejection_of_an_agent_holds_back_only_the_requirement_that_names_it",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestAgents_AgentsAndPeopleCountApart/the_verdict_of_a_person_changes_no_entry_of_agents",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestFacts_CountsForNamesTheRulesWhoseAgentEntryAVerdictDecides",
+              "failed": {
+                "at": "2026-11-29T02:02:59Z",
+                "tree": "d7a43cbf908be935d6e5427ec045ae320a8fbcc8"
+              },
+              "passed": {
+                "at": "2026-11-29T02:07:07Z",
+                "tree": "907fe290b9a0ba9b01b13c45ea9ba79bf46ad565"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsThePolicy",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsThePolicy",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/by_its_manager",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/by_an_admin",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo/with_its_manager",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AssigningAnAgentEvaluatesTheWorkspacesChangesAgainAndAnnouncesWhatBecomesReady",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_assignment_is_removed",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_agent_is_assigned",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            },
+            {
+              "test": "./internal/hub:TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain/an_agent_is_deleted",
+              "failed": {
+                "at": "2026-11-29T02:10:47Z",
+                "tree": "2287257f3068a9f264365804cbae22be9ae32f20"
+              },
+              "passed": {
+                "at": "2026-11-29T02:14:57Z",
+                "tree": "c4f717d1405ee450a83d992e2d6796ae2e7a06fd"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.5",
+          "no_red": "the override rule passes every pending landing since it was written, and a landing held back only by required agents is pending since the status of required agents was added to the requirement; no production code changes for this criterion",
+          "tests": [
+            {
+              "test": "./internal/hub:TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne",
+              "passed": {
+                "at": "2026-11-29T02:22:42Z",
+                "tree": "1755f1a1b55939ec5df20f2a4e66d220eea41af1"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_ARequiredAgentsApprovalMakesAChangeReady",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_APersonCannotStandInForARequiredAgentAndARebaseFollowsFreshAgents",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-3",
+          "no_red": "the path's smoke test was written in the integration of finished tasks; every step of the path was live once tasks 1 to 3 had landed",
+          "tests": [
+            {
+              "test": "./test/e2e:TestApprovalsChecks_AnOverrideLandsPastARemovedReviewer",
+              "passed": {
+                "at": "2026-11-29T02:25:52Z",
+                "tree": "60be396021cd85d25a4468adfc7c364fc7c94cf6"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

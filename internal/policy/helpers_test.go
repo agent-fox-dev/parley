@@ -138,6 +138,41 @@ func (w *world) addWorkspace(t *testing.T, slug, owner string) string {
 	return dir
 }
 
+// agent creates the agent username, managed by manager, assigns it to api,
+// and returns its id and a token of it holding changes:read and
+// changes:approve.
+func (w *world) agent(t *testing.T, manager, username string) (id, token string) {
+	t.Helper()
+	id = w.CreateAgent(t, manager, username)
+	w.AssignAgent(t, "api", id, w.dana)
+	return id, w.IssuePAT(t, identity.PATSpec{UserID: id, Permissions: []string{"changes:read", "changes:approve"}})
+}
+
+// remove sends DELETE path to the hub with credential and fails the test
+// unless it answers 204.
+func (w *world) remove(t *testing.T, path, credential string) {
+	t.Helper()
+	if status, body := w.Call(t, http.MethodDelete, path, credential, nil); status != http.StatusNoContent {
+		t.Fatalf("DELETE %s = %d %s, want 204", path, status, body)
+	}
+}
+
+// agentsOf are the agents of the requirement of rule in the landing l, as
+// the landing shows them.
+func agentsOf(l map[string]any, rule string) any {
+	return requirementFor(l, rule)["agents"]
+}
+
+// agentEntries are agents with their status, in the requirement's order,
+// as a landing shows them: pairs of a username and a status.
+func agentEntries(pairs ...string) []any {
+	out := []any{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		out = append(out, map[string]any{"username": pairs[i], "status": pairs[i+1]})
+	}
+	return out
+}
+
 // commit writes to the repository at dir a commit on top of from (a
 // commit id or a branch), or a root commit for from "", that sets each
 // file of files to its content and then runs the fast-import file
@@ -285,8 +320,9 @@ func (g *readyGate) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event
 
 // evidence is an evidence source for the changes of api: for the change
 // number at version version (0 for any) it counts approvals approvals and,
-// with pass set, has every check it is asked for passed; it fails for the
-// change fail, and has nothing for any other. It records every query.
+// with pass set, has every check it is asked for passed and every agent
+// it is asked for approved; it fails for the change fail, and has nothing
+// for any other. It records every query.
 type evidence struct {
 	mu                    sync.Mutex
 	number, version, fail int64
@@ -314,9 +350,12 @@ func (e *evidence) Evidence(_ context.Context, _ policy.Querier, in policy.Evide
 	}
 	answer := policy.EvidenceAnswer{Counted: e.approvals}
 	if e.pass {
-		answer.Checks = map[string]string{}
+		answer.Checks, answer.Agents = map[string]string{}, map[string]string{}
 		for _, c := range in.Checks {
 			answer.Checks[c] = "passed"
+		}
+		for _, a := range in.Agents {
+			answer.Agents[a] = "approved"
 		}
 	}
 	return answer, nil

@@ -60,9 +60,9 @@ const (
 // the admin token, and from everyone while the workspace's
 // land.allow_override is off. The override rule, asked by the land for a
 // gate answer that is not ready on a request the guard let through, lets a
-// pending change pass, one held back by approvals or checks, and never a
-// blocked one; the land records the override only when it let a change
-// pass. The policy's gate knows nothing of overrides.
+// pending change pass, one held back by approvals, checks or agents, and
+// never a blocked one; the land records the override only when it let a
+// change pass. The policy's gate knows nothing of overrides.
 //
 // It adds the automatic lander, with the schema of its rows, as the change
 // component's auto_land guard: a path-scoped credential may turn a
@@ -140,7 +140,9 @@ func composeLandRules(c *Composition) {
 }
 
 // landUsers reads the user records for the automatic lander: a user who
-// was deleted or is blocked may not act.
+// was deleted or is blocked may not act, and neither may an agent whose
+// manager was deleted or is blocked, as authentication refuses its tokens:
+// an agent never acts for longer than the person who answers for it.
 type landUsers struct{ store *store.Store }
 
 func (u landUsers) User(ctx context.Context, id string) (string, bool, error) {
@@ -151,7 +153,22 @@ func (u landUsers) User(ctx context.Context, id string) (string, bool, error) {
 	case err != nil:
 		return "", false, err
 	}
-	return user.Username, user.Status != identity.StatusBlocked, nil
+	if user.Status == identity.StatusBlocked {
+		return user.Username, false, nil
+	}
+	if user.Kind == identity.KindAgent {
+		manager, err := identity.UserByID(ctx, u.store.Main(), user.ManagedBy)
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			return user.Username, false, nil
+		case err != nil:
+			return "", false, err
+		}
+		if manager.Status == identity.StatusBlocked {
+			return user.Username, false, nil
+		}
+	}
+	return user.Username, true, nil
 }
 
 // AutoLander returns the hub's automatic lander, which runs once its start

@@ -71,14 +71,34 @@ type Result struct {
 }
 
 // Requirement is what one selected rule, or the default, demands of a
-// change, and whether the change meets it.
+// change, and whether the change meets it. Agents has one entry per agent
+// the rule names, in the rule's order.
 type Requirement struct {
-	Rule      string    `json:"rule"`
-	Paths     []string  `json:"paths"`
-	Approvals Approvals `json:"approvals"`
-	Checks    []Check   `json:"checks"`
-	Block     bool      `json:"block"`
-	Satisfied bool      `json:"satisfied"`
+	Rule      string        `json:"rule"`
+	Paths     []string      `json:"paths"`
+	Approvals Approvals     `json:"approvals"`
+	Checks    []Check       `json:"checks"`
+	Block     bool          `json:"block"`
+	Satisfied bool          `json:"satisfied"`
+	Agents    []AgentStatus `json:"agents"`
+}
+
+// MarshalJSON writes the requirement with agents never null, also for one
+// decoded from a landing stored before a requirement had agents.
+func (r Requirement) MarshalJSON() ([]byte, error) {
+	type plain Requirement
+	if r.Agents == nil {
+		r.Agents = []AgentStatus{}
+	}
+	return json.Marshal(plain(r))
+}
+
+// AgentStatus is an agent a requirement names, by the username the rule
+// gives, with the status of its verdict on the version evaluated:
+// "approved", "rejected", or "pending" while it has none that counts.
+type AgentStatus struct {
+	Username string `json:"username"`
+	Status   string `json:"status"`
 }
 
 // Approvals is how many approvals a requirement needs, from whom, and how
@@ -97,11 +117,12 @@ type Check struct {
 
 // Evaluate computes the landing of a change from doc: the files of its
 // current version, read through files, are grouped by the rule each
-// selects; each group becomes a requirement whose approvals and checks are
-// counted from ev, asked once per requirement through q. A draft, or a
-// change with a structural cause, is blocked whatever its requirements say,
-// and they are still listed. A failure to read the files or the evidence,
-// or the end of ctx, fails the evaluation as a whole, with the zero Result.
+// selects; each group becomes a requirement whose approvals, checks and
+// agents are counted from ev, asked once per requirement through q. A
+// draft, or a change with a structural cause, is blocked whatever its
+// requirements say, and they are still listed. A failure to read the files
+// or the evidence, or the end of ctx, fails the evaluation as a whole, with
+// the zero Result.
 func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, files ChangeFiles, ev Evidence) (Result, error) {
 	paths, err := files.Files(ctx, q, ch.Workspace, ch.Number)
 	if err != nil {
@@ -116,6 +137,7 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
 		a, err := ev.Evidence(ctx, q, EvidenceQuery{
 			Workspace: ch.Workspace, Number: ch.Number, Version: ch.Version,
 			Approvers: g.require.Approvers, Checks: distinct(g.require.Checks), FreshChecks: g.require.FreshChecks,
+			Agents: g.require.Agents, FreshAgents: g.require.FreshAgents,
 		})
 		if err != nil {
 			return Result{}, fmt.Errorf("evidence for rule %q of change %d: %w", g.rule, ch.Number, err)
@@ -131,7 +153,8 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
 
 // Preview computes what the files would need on a change into target under
 // doc, before or apart from any change: no evidence is asked, so nothing is
-// counted and every check is pending, and no structural cause applies. The
+// counted, every check and every agent is pending, and no structural cause
+// applies. The
 // end of ctx stops it with the zero Result and ctx's error, so that a
 // request its caller abandoned stops costing the hub.
 func Preview(ctx context.Context, doc *Document, target string, files []string) (Result, error) {
@@ -211,7 +234,10 @@ func group(ctx context.Context, doc *Document, target string, files []string) ([
 }
 
 // requirement is the requirement of a selection given its evidence. A named
-// check with no result is pending.
+// check with no result is pending, and so is a named agent with no status.
+// It is satisfied only when every agent approved as well: an agent that is
+// pending or rejected holds the requirement back as a missing approval
+// does, so that the landing is pending and never blocked for it.
 func requirement(g selection, a EvidenceAnswer) Requirement {
 	r := Requirement{
 		Rule:  g.rule,
@@ -223,6 +249,7 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 		},
 		Checks: []Check{},
 		Block:  g.require.Block,
+		Agents: make([]AgentStatus, 0, len(g.require.Agents)),
 	}
 	passed := true
 	for _, name := range distinct(g.require.Checks) {
@@ -232,6 +259,14 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 		}
 		passed = passed && status == checkPassed
 		r.Checks = append(r.Checks, Check{Name: name, Status: status})
+	}
+	for _, name := range g.require.Agents {
+		status, ok := a.Agents[name]
+		if !ok {
+			status = agentPending
+		}
+		passed = passed && status == agentApproved
+		r.Agents = append(r.Agents, AgentStatus{Username: name, Status: status})
 	}
 	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed
 	return r
@@ -245,6 +280,13 @@ const reasonDraft = "draft"
 const (
 	checkPassed  = "passed"
 	checkPending = "pending"
+)
+
+// The statuses of an agent a requirement names.
+const (
+	agentApproved = "approved"
+	agentRejected = "rejected"
+	agentPending  = "pending"
 )
 
 // distinct is names with each name once, at its first position.

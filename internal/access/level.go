@@ -81,6 +81,8 @@ type Deps struct {
 // the first request.
 type Service struct {
 	deps Deps
+	// observers are told of every changed assignment of an agent.
+	observers assignmentObservers
 }
 
 // Bind sets the service's dependencies. The hub calls it once, from a start

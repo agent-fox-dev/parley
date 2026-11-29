@@ -1,10 +1,10 @@
 // Package policy decides what may land by path. A workspace owner states
 // once, as a document of ordered rules, what each part of the repository
 // needs before a change touching it may land: nothing, named checks, a
-// person's approval, or a block. The package validates such a document and
-// keeps it in one normal form, so that what is stored is always a document
-// the evaluation can apply and a refused one names the rule and member to
-// fix.
+// person's approval, the verdict of named agents, or a block. The package
+// validates such a document and keeps it in one normal form, so that what
+// is stored is always a document the evaluation can apply and a refused
+// one names the rule and member to fix.
 package policy
 
 import (
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -24,13 +25,33 @@ import (
 
 // Require is what a rule, or the default, demands of a change: a number of
 // approvals from the approvers, named checks (on the current version only
-// when FreshChecks is set), or a block.
+// when FreshChecks is set), the approval of every agent of Agents (given on
+// the current version only when FreshAgents is set), or a block.
 type Require struct {
 	Approvals   int      `json:"approvals"`
 	Approvers   []string `json:"approvers"`
 	Checks      []string `json:"checks"`
 	FreshChecks bool     `json:"fresh_checks"`
 	Block       bool     `json:"block"`
+	Agents      []string `json:"agents"`
+	FreshAgents bool     `json:"fresh_agents"`
+}
+
+// UnmarshalJSON reads a requirement of a stored document. A document stored
+// before a requirement could name agents has no agents member; it is read
+// as one that names none, so that it is answered in the normal form without
+// being written again.
+func (r *Require) UnmarshalJSON(raw []byte) error {
+	type plain Require
+	var p plain
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if p.Agents == nil {
+		p.Agents = []string{}
+	}
+	*r = Require(p)
+	return nil
 }
 
 // Rule is one rule of a policy document: the files its Paths match and its
@@ -57,7 +78,7 @@ type Document struct {
 // 0, and of every task fork: no rules, and a default that requires nothing,
 // so every change may land. Callers must not modify it.
 var NeverSet = Document{
-	Default: Require{Approvers: []string{"owner"}, Checks: []string{}},
+	Default: Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
 	Rules:   []Rule{},
 }
 
@@ -68,6 +89,7 @@ const (
 	maxRules         = 200
 	maxGlobRunes     = 255
 	maxApprovals     = 10
+	maxAgents        = 10
 )
 
 var (
@@ -120,8 +142,10 @@ func (e *InvalidPolicyError) APIError() *server.Error {
 // and returns its normal form. A document that breaks the format is refused
 // with an *InvalidPolicyError naming the first violation, in a fixed order:
 // size, top-level member types, rule count, default, then each rule in
-// document order. A failure of the user lookup is returned as it is.
-func Validate(ctx context.Context, raw []byte, users Users) (*Document, error) {
+// document order. The agents a requirement names are checked against the
+// assignments of the workspace slug, the one the document is for. A failure
+// of a lookup of users or assignments is returned as it is.
+func Validate(ctx context.Context, raw []byte, slug string, users Users) (*Document, error) {
 	if len(raw) > maxDocumentBytes {
 		return nil, invalid(nil, nil, "document", fmt.Sprintf("is longer than %d bytes", maxDocumentBytes))
 	}
@@ -145,7 +169,7 @@ func Validate(ctx context.Context, raw []byte, users Users) (*Document, error) {
 		return nil, invalid(nil, nil, "rules", fmt.Sprintf("holds more than %d rules", maxRules))
 	}
 
-	v := validator{ctx: ctx, users: users}
+	v := validator{ctx: ctx, users: users, workspace: slug}
 	doc := &Document{Rules: make([]Rule, 0, len(list))}
 	var err error
 	if doc.Default, err = v.require(def, new(defaultRule), nil, ""); err != nil {
@@ -186,6 +210,8 @@ func invalid(rule *string, index *int, field, reason string) *InvalidPolicyError
 type validator struct {
 	ctx   context.Context
 	users Users
+	// workspace is the slug of the workspace the document is for.
+	workspace string
 }
 
 // rule checks the rule at index i, in the order name, paths, exclude,
@@ -305,13 +331,13 @@ func stringList(obj map[string]any, member string) (entries []string, present bo
 func entry(member string, i int) string { return fmt.Sprintf("%s[%d]", member, i) }
 
 // require checks a requirement, the default (obj nil when absent) or a
-// rule's, in the order approvals, approvers, checks, fresh_checks, block;
-// prefix is put before each field it names.
+// rule's, in the order approvals, approvers, checks, fresh_checks, block,
+// agents, fresh_agents; prefix is put before each field it names.
 func (v validator) require(obj map[string]any, rule *string, index *int, prefix string) (Require, error) {
 	fail := func(field, reason string) (Require, error) {
 		return Require{}, invalid(rule, index, prefix+field, reason)
 	}
-	r := Require{Approvers: []string{"owner"}, Checks: []string{}}
+	r := Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
 
 	if raw, present := obj["approvals"]; present {
 		n, ok := raw.(json.Number)
@@ -337,7 +363,7 @@ func (v validator) require(obj map[string]any, rule *string, index *int, prefix 
 			return Require{}, err
 		}
 		if !ok {
-			return fail(entry("approvers", i), `must be "owner", "member" or "user:" followed by an existing username`)
+			return fail(entry("approvers", i), `must be "owner", "member" or "user:" followed by the username of an existing user that is no agent; an agent is named in agents`)
 		}
 	}
 
@@ -354,24 +380,80 @@ func (v validator) require(obj map[string]any, rule *string, index *int, prefix 
 		r.Checks = checks
 	}
 
-	for _, flag := range []struct {
+	flag := func(member string, to *bool) bool {
+		raw, present := obj[member]
+		if !present {
+			return true
+		}
+		b, ok := raw.(bool)
+		*to = b
+		return ok
+	}
+	for _, f := range []struct {
 		member string
 		to     *bool
 	}{{"fresh_checks", &r.FreshChecks}, {"block", &r.Block}} {
-		if raw, present := obj[flag.member]; present {
-			b, ok := raw.(bool)
-			if !ok {
-				return fail(flag.member, "is not a boolean")
-			}
-			*flag.to = b
+		if !flag(f.member, f.to) {
+			return fail(f.member, "is not a boolean")
 		}
+	}
+
+	if raw, present := obj["agents"]; present {
+		agents, field, reason, err := v.agents(raw)
+		if err != nil {
+			return Require{}, err
+		}
+		if field != "" {
+			return fail(field, reason)
+		}
+		r.Agents = agents
+	}
+	if !flag("fresh_agents", &r.FreshAgents) {
+		return fail("fresh_agents", "is not a boolean")
 	}
 	return r, nil
 }
 
+// agents reads the agents member raw of a requirement: a list of at most
+// maxAgents distinct usernames, each exactly that of an agent assigned to
+// the document's workspace when the document is validated, so that a policy
+// never waits for a reviewer that cannot read the change. An empty list is
+// valid. A violation is returned as its field and reason, a failure of the
+// lookup as the error.
+func (v validator) agents(raw any) (agents []string, field, reason string, err error) {
+	list, ok := raw.([]any)
+	switch {
+	case !ok:
+		return nil, "agents", "is not a list", nil
+	case len(list) > maxAgents:
+		return nil, "agents", fmt.Sprintf("holds more than %d agents", maxAgents), nil
+	}
+	agents = make([]string, 0, len(list))
+	for i, item := range list {
+		name, ok := item.(string)
+		switch {
+		case !ok:
+			return nil, entry("agents", i), "is not a string", nil
+		case slices.Contains(agents, name):
+			return nil, entry("agents", i), "an earlier entry names the same agent", nil
+		}
+		assigned, err := v.users.AssignedAgent(v.ctx, v.workspace, name)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("look up the agent %q of %s: %w", name, v.workspace, err)
+		}
+		if !assigned {
+			return nil, entry("agents", i), "must be the username of an agent assigned to the workspace", nil
+		}
+		agents = append(agents, name)
+	}
+	return agents, "", "", nil
+}
+
 // approver reports whether a is an approver the format knows. A user entry
 // is valid when the username exists, whatever the user's status, since a
-// later change of status does not make the text wrong.
+// later change of status does not make the text wrong, and is not an
+// agent's: an agent's verdict counts only where agents names it, never as a
+// person's approval.
 func (v validator) approver(a string) (bool, error) {
 	switch a {
 	case "owner", "member":
@@ -385,5 +467,12 @@ func (v validator) approver(a string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("look up approver %q: %w", username, err)
 	}
-	return exists, nil
+	if !exists {
+		return false, nil
+	}
+	agent, err := v.users.IsAgent(v.ctx, username)
+	if err != nil {
+		return false, fmt.Errorf("look up approver %q: %w", username, err)
+	}
+	return !agent, nil
 }

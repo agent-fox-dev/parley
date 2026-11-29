@@ -66,9 +66,9 @@ func overrideNotAllowed(message string) error {
 }
 
 // PendingOverride is the override rule: an accepted override lets a change
-// whose landing is pending, held back by approvals or checks, pass the
-// policy gate, and never one that is blocked, by a block requirement or a
-// structural reason, nor any other answer.
+// whose landing is pending, held back by approvals, checks or required
+// agents, pass the policy gate, and never one that is blocked, by a block
+// requirement or a structural reason, nor any other answer.
 type PendingOverride struct{}
 
 // Passes reports whether answer is pending.
