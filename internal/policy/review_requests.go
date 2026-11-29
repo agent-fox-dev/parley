@@ -287,16 +287,15 @@ func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, num
 	if i < 0 {
 		return reviewRequestItem{}, false, nil
 	}
-	versions, err := c.deps.Changes.ReadVersions(ctx, q, slug, number)
+	v, found, err := c.deps.Changes.ReadVersion(ctx, q, slug, number, ch.Version)
 	if err != nil {
 		return reviewRequestItem{}, false, err
 	}
-	v := slices.IndexFunc(versions, func(v change.Version) bool { return v.Number == ch.Version })
-	if v < 0 {
+	if !found {
 		return reviewRequestItem{}, false, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
 	}
 	return reviewRequestItem{
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
-		Rules: waiting[i].Rules, recorded: versions[v].CreatedAt.UnixNano(),
+		Rules: waiting[i].Rules, recorded: v.CreatedAt.UnixNano(),
 	}, true, nil
 }
