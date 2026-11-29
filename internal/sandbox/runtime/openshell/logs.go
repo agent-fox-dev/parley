@@ -115,15 +115,35 @@ func (s *logStream) Close() error {
 	return nil
 }
 
-// lastEntries hands emit the entries, the last tail of them when tail is
-// above 0.
-func lastEntries(entries []runtime.LogEntry, tail int, emit func(runtime.LogEntry) bool) {
-	if tail > 0 && len(entries) > tail {
-		entries = entries[len(entries)-tail:]
+// lastEntries keeps the entries it is given, only the last tail of them
+// when tail is above 0, so that a long log cut to its end is not held whole.
+type lastEntries struct {
+	tail    int
+	entries []runtime.LogEntry
+	// oldest is where the oldest entry is once entries holds tail of them
+	// and each new one takes the place of the oldest.
+	oldest int
+}
+
+// add keeps e in place of the oldest entry once tail are kept; it takes
+// the place of an emit, so it returns true.
+func (l *lastEntries) add(e runtime.LogEntry) bool {
+	if l.tail <= 0 || len(l.entries) < l.tail {
+		l.entries = append(l.entries, e)
+		return true
 	}
-	for _, e := range entries {
-		if !emit(e) {
-			return
+	l.entries[l.oldest] = e
+	l.oldest = (l.oldest + 1) % l.tail
+	return true
+}
+
+// emit hands emit the entries kept, in the order they were added.
+func (l *lastEntries) emit(emit func(runtime.LogEntry) bool) {
+	for _, part := range [2][]runtime.LogEntry{l.entries[l.oldest:], l.entries[:l.oldest]} {
+		for _, e := range part {
+			if !emit(e) {
+				return
+			}
 		}
 	}
 }
@@ -226,10 +246,10 @@ func (c *client) processLog(ctx context.Context, sandbox string, gated bool, q r
 	}
 	defer s.Close()
 	in := bufio.NewReader(&output{c: c, ctx: ctx, op: runtime.OpLogs, s: s, endsWhenClosed: true})
-	var all []runtime.LogEntry
+	kept := &lastEntries{tail: q.Tail}
 	take := emit
 	if !q.Follow {
-		take = func(e runtime.LogEntry) bool { all = append(all, e); return true }
+		take = kept.add
 	}
 	for {
 		head, err := in.ReadString('\n')
@@ -258,7 +278,7 @@ func (c *client) processLog(ctx context.Context, sandbox string, gated bool, q r
 	}
 	if !q.Follow {
 		lines.flush(take)
-		lastEntries(all, q.Tail, emit)
+		kept.emit(emit)
 	}
 	return nil
 }
@@ -278,8 +298,13 @@ func parseIndex(raw []byte) []mark {
 type outputLines struct {
 	// index is the index as it was before the reader started: a byte it
 	// covers has the time of the first mark that reaches it, and a byte
-	// after it the time the reader printed it with.
+	// after it the time the reader printed it with. Readers that run at
+	// once append to it in no set order, so its sizes need not grow.
 	index []mark
+	// next is, for each file, the first mark that may still reach the end
+	// of a line: each mark before it is short of an offset already passed,
+	// and as the offsets only grow, it can reach no later line's end.
+	next [2]int
 	// start is the offset of each file from which lines are wanted: a line
 	// that ends at or before it is left out.
 	start [2]int64
@@ -325,11 +350,11 @@ func (l *outputLines) end(track int, emit func(runtime.LogEntry) bool) bool {
 		return true
 	}
 	at := l.heldAt[track]
-	for _, m := range l.index {
-		if m.size[track] >= l.pos[track] {
-			at = m.time
-			break
-		}
+	for l.next[track] < len(l.index) && l.index[l.next[track]].size[track] < l.pos[track] {
+		l.next[track]++
+	}
+	if l.next[track] < len(l.index) {
+		at = l.index[l.next[track]].time
 	}
 	return emit(runtime.LogEntry{Time: time.Unix(at, 0).UTC(), Source: runtime.SourceProcess, Stream: tracks[track].stream, Text: text})
 }
@@ -373,13 +398,13 @@ func (c *client) policyLog(ctx context.Context, sandbox string, q runtime.LogQue
 		if err != nil {
 			return err
 		}
-		var all []runtime.LogEntry
+		kept := &lastEntries{tail: q.Tail}
 		for i := range res.Lines {
 			if e, ok := wanted(&res.Lines[i]); ok {
-				all = append(all, e)
+				kept.add(e)
 			}
 		}
-		lastEntries(all, q.Tail, emit)
+		kept.emit(emit)
 		return nil
 	}
 	w, err := c.sdk.SandboxLogsWatch().WatchLogs(ctx, c.ws, name, v1.WatchLogsOptions{
