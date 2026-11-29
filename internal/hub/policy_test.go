@@ -1,6 +1,7 @@
 package hub_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -99,10 +100,16 @@ func readyRepository(slug, owner, org, head string) workspace.Workspace {
 // branch.
 func (w *policyWorld) repository(t *testing.T, slug string) {
 	t.Helper()
+	w.repositoryOf(t, slug, w.owner, w.org)
+}
+
+// repositoryOf is repository for a workspace of the user owner in the org.
+func (w *policyWorld) repositoryOf(t *testing.T, slug, owner, org string) {
+	t.Helper()
 	ctx, dir := context.Background(), w.workspaces.RepoPath(slug)
 	gitrepotest.InitBare(t, dir, "main")
 	head := commitFiles(t, dir, "main", "", map[string]string{"a.txt": "a\n"})
-	rec := readyRepository(slug, w.owner, w.org, head)
+	rec := readyRepository(slug, owner, org, head)
 	rec.Settings = map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")}
 	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) }); err != nil {
 		t.Fatal(err)
@@ -550,6 +557,61 @@ func TestPolicy_AssigningAnAgentEvaluatesTheWorkspacesChangesAgainAndAnnouncesWh
 	}
 }
 
+func TestPolicy_AssigningAnAgentAsksItOnceForTheChangeThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	secID, _ := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", deployNeedsSec)
+	// unassigned removes the assignment of sec through the route.
+	unassigned := func(t *testing.T) {
+		t.Helper()
+		if status, body := w.Call(t, http.MethodDelete, agentsPath("demo", "sec"), w.ownerKey, nil); status != http.StatusNoContent {
+			t.Fatalf("DELETE the assignment of sec = %d %s, want 204", status, body)
+		}
+	}
+	// asked is how many review requests ask sec for version 1 of the
+	// change n.
+	asked := func(t *testing.T, n int64) int {
+		t.Helper()
+		got := 0
+		for _, r := range w.eventsOf(t, "parley.change.review_requested") {
+			var meta map[string]any
+			if err := json.Unmarshal(r.Metadata, &meta); err != nil {
+				t.Fatalf("decode the metadata %s: %v", r.Metadata, err)
+			}
+			if r.Workspace != nil && *r.Workspace == "demo" && meta["number"] == float64(n) && meta["version"] == 1.0 &&
+				meta["agent"] == "sec" && meta["agent_id"] == secID {
+				got++
+			}
+		}
+		return got
+	}
+
+	// The policy names sec, which is assigned to no workspace when the
+	// change is opened.
+	unassigned(t)
+	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "demo", n)
+	w.wantLanding(t, "while sec is not assigned", "demo", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 0 {
+		t.Fatalf("%d review requests for sec while it is not assigned, want none", got)
+	}
+
+	w.assigned(t, "demo", "sec")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec once it is assigned, want exactly 1", got)
+	}
+
+	unassigned(t)
+	w.assigned(t, "demo", "sec")
+	w.wantLanding(t, "once sec is assigned a second time", "demo", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec after it was unassigned and assigned again, want the 1 of before", got)
+	}
+}
+
 func TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -687,4 +749,545 @@ func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *
 			}
 		})
 	}
+}
+
+// reviewRequest is an entry of GET /user/review-requests.
+type reviewRequest struct {
+	Workspace string   `json:"workspace"`
+	Number    int64    `json:"number"`
+	Ref       string   `json:"ref"`
+	Version   int64    `json:"version"`
+	HeadSHA   string   `json:"head_sha"`
+	Rules     []string `json:"rules"`
+}
+
+// reviewRequestsPath is the route of what waits for the caller.
+const reviewRequestsPath = "/api/v1/user/review-requests"
+
+// reviewRequests reads, with credential, the page of what waits for the
+// caller that query ("" for none) selects, and returns its entries and
+// its next cursor, "" for none. It fails the test unless the answer is
+// 200 with a page whose items are a list.
+func (w *policyWorld) reviewRequests(t *testing.T, credential, query string) ([]reviewRequest, string) {
+	t.Helper()
+	path := reviewRequestsPath
+	if query != "" {
+		path += "?" + query
+	}
+	status, body := w.Call(t, http.MethodGet, path, credential, nil)
+	var page struct {
+		Items      []reviewRequest `json:"items"`
+		NextCursor *string         `json:"next_cursor"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &page) != nil || page.Items == nil {
+		t.Fatalf("GET %s = %d %s, want 200 with a page", path, status, body)
+	}
+	if page.NextCursor == nil {
+		return page.Items, ""
+	}
+	return page.Items, *page.NextCursor
+}
+
+// waitingFor is the entry GET /user/review-requests owes the agent
+// username for the change number of the workspace slug, from the change as
+// GET answers it to the owner: its current version and head, and the rules
+// of the requirements in which the agent's entry is pending, in the
+// landing's order.
+func (w *policyWorld) waitingFor(t *testing.T, slug string, number int64, username string) reviewRequest {
+	t.Helper()
+	ch := w.read(t, slug, number)
+	want := reviewRequest{Workspace: slug, Number: number, Rules: []string{}}
+	want.Ref, _ = ch["ref"].(string)
+	want.HeadSHA, _ = ch["head_sha"].(string)
+	version, _ := ch["version"].(float64)
+	want.Version = int64(version)
+	l, _ := ch["landing"].(map[string]any)
+	reqs, _ := l["requirements"].([]any)
+	for _, r := range reqs {
+		req, _ := r.(map[string]any)
+		agents, _ := req["agents"].([]any)
+		if slices.ContainsFunc(agents, func(a any) bool {
+			return reflect.DeepEqual(a, map[string]any{"username": username, "status": "pending"})
+		}) {
+			want.Rules = append(want.Rules, req["rule"].(string))
+		}
+	}
+	return want
+}
+
+// newVersion commits files on top of the branch of the workspace source,
+// records the move as a version of the change number of the workspace
+// target, waits until its mergeable is computed, and returns the new head.
+func (w *policyWorld) newVersion(t *testing.T, target, source, branch string, number int64, files map[string]string) string {
+	t.Helper()
+	dir := w.workspaces.RepoPath(source)
+	head := commitFiles(t, dir, branch, gitrepotest.Refs(t, dir, "refs/heads/")[branch], files)
+	ctx := context.Background()
+	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
+		v, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: source, Branch: branch, Head: head, Kind: change.KindRef})
+		if err == nil && v == nil {
+			err = errors.New("no version recorded")
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("record %s of %s as a version: %v", head, branch, err)
+	}
+	w.checked(t, target, number)
+	return head
+}
+
+// deployAndAuditNeedAgents is a policy whose rule deploy needs the agent
+// sec and whose rule audit needs sec and the agent rev.
+const deployAndAuditNeedAgents = `{"rules": [
+	{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"]}},
+	{"name": "audit", "paths": ["audit/**"], "require": {"agents": ["sec", "rev"]}}]}`
+
+func TestReviewRequests_ListWhatWaitsForTheAgentOldestCurrentVersionFirst(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	w.repository(t, "beta")
+	w.fork(t, "demo--t1", "demo")
+	_, sec := w.agent(t, w.owner, "sec")
+	_, rev := w.agent(t, w.owner, "rev")
+	w.assigned(t, "demo", "sec")
+	w.assigned(t, "beta", "sec")
+	w.assigned(t, "demo", "rev")
+	w.setPolicy(t, "demo", deployAndAuditNeedAgents)
+	w.setPolicy(t, "beta", deployNeedsSec)
+	// listed reports an error unless the entries got are those owed to the
+	// agent username for the changes of keys, pairs of a workspace and a
+	// number, in that order.
+	type key struct {
+		slug   string
+		number int64
+	}
+	listed := func(t *testing.T, when, username string, got []reviewRequest, keys ...key) {
+		t.Helper()
+		want := []reviewRequest{}
+		for _, k := range keys {
+			want = append(want, w.waitingFor(t, k.slug, k.number, username))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s, the list is\n%+v, want\n%+v", when, got, want)
+		}
+	}
+
+	if got, next := w.reviewRequests(t, sec, ""); len(got) != 0 || next != "" {
+		t.Fatalf("before any change waits, the list is %+v with the cursor %q, want no entry and no cursor", got, next)
+	}
+	first := key{"demo", w.open(t, "demo", "demo", "one", map[string]string{"deploy/one": "one\n", "audit/one": "one\n"})}
+	w.checked(t, first.slug, first.number)
+	second := key{"beta", w.open(t, "beta", "beta", "two", map[string]string{"deploy/two": "two\n"})}
+	w.checked(t, second.slug, second.number)
+	third := key{"demo", w.open(t, "demo", "demo--t1", "three", map[string]string{"deploy/three": "three\n"})}
+	w.checked(t, third.slug, third.number)
+
+	all, next := w.reviewRequests(t, sec, "")
+	listed(t, "for sec", "sec", all, first, second, third)
+	if len(all) == 3 && !slices.Equal(all[0].Rules, []string{"deploy", "audit"}) {
+		t.Errorf("the rules of the change that touches both are %v, want deploy and audit", all[0].Rules)
+	}
+	if next != "" {
+		t.Errorf("the whole list has the cursor %q, want none", next)
+	}
+
+	page, next := w.reviewRequests(t, sec, "limit=2")
+	listed(t, "on the first page of two", "sec", page, first, second)
+	if next == "" {
+		t.Fatalf("the first page of two has no cursor, want one")
+	}
+	page, next = w.reviewRequests(t, sec, "limit=2&cursor="+next)
+	listed(t, "on the second page of two", "sec", page, third)
+	if next != "" {
+		t.Errorf("the last page has the cursor %q, want none", next)
+	}
+
+	only, _ := w.reviewRequests(t, rev, "")
+	listed(t, "for rev", "rev", only, first)
+	if len(only) == 1 && !slices.Equal(only[0].Rules, []string{"audit"}) {
+		t.Errorf("the rules that wait for rev are %v, want audit alone", only[0].Rules)
+	}
+
+	head := w.newVersion(t, "demo", "demo", "one", first.number, map[string]string{"deploy/one": "one again\n"})
+	all, _ = w.reviewRequests(t, sec, "")
+	listed(t, "after a new version of the first change", "sec", all, second, third, first)
+	if len(all) == 3 && (all[2].Version != 2 || all[2].HeadSHA != head) {
+		t.Errorf("the change with a new version is listed with version %d at %s, want 2 at %s", all[2].Version, all[2].HeadSHA, head)
+	}
+}
+
+func TestReviewRequests_ListAChangeExactlyWhileItWaitsForTheAgent(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	_, sec := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", deployNeedsSec)
+	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "demo", n)
+	// listed reports an error unless the list of sec holds the change n,
+	// as the change is then, exactly when present.
+	listed := func(t *testing.T, when string, present bool) {
+		t.Helper()
+		want := []reviewRequest{}
+		if present {
+			want = append(want, w.waitingFor(t, "demo", n, "sec"))
+		}
+		if got, _ := w.reviewRequests(t, sec, ""); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s, the list of sec is %+v, want %+v", when, got, want)
+		}
+	}
+	// sent sends a request as the owner and fails the test unless it is
+	// answered with the status want.
+	sent := func(t *testing.T, method, path string, body any, want int) {
+		t.Helper()
+		if status, answer := w.Call(t, method, path, w.ownerKey, body); status != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, status, answer, want)
+		}
+	}
+	// given gives the verdict of sec on the change and returns its id.
+	given := func(t *testing.T, verdict string) string {
+		t.Helper()
+		status, body := w.Call(t, http.MethodPost, changePath("demo", n)+"/approvals", sec, map[string]any{"verdict": verdict})
+		var v struct {
+			ID string `json:"id"`
+		}
+		if status != http.StatusCreated || json.Unmarshal(body, &v) != nil || v.ID == "" {
+			t.Fatalf("%s of %s = %d %s, want 201 with the verdict", verdict, change.Ref("demo", n), status, body)
+		}
+		return v.ID
+	}
+
+	listed(t, "while the change waits for sec", true)
+	id := given(t, "approve")
+	listed(t, "once sec approved", false)
+
+	if status, body := w.Call(t, http.MethodDelete, changePath("demo", n)+"/approvals/"+id, sec, nil); status != http.StatusNoContent {
+		t.Fatalf("DELETE the verdict of sec = %d %s, want 204", status, body)
+	}
+	listed(t, "once sec withdrew its verdict", true)
+	if got := len(w.eventsOf(t, "parley.change.review_requested")); got != 1 {
+		t.Errorf("%d review requests after the withdrawal, want the 1 of the open", got)
+	}
+
+	given(t, "reject")
+	listed(t, "once sec rejected", false)
+
+	w.newVersion(t, "demo", "demo", "work", n, map[string]string{"deploy/work": "work again\n"})
+	listed(t, "after a new version", true)
+
+	sent(t, http.MethodPatch, changePath("demo", n), map[string]any{"state": "draft"}, http.StatusOK)
+	listed(t, "while the change is a draft", false)
+	sent(t, http.MethodPatch, changePath("demo", n), map[string]any{"state": "open"}, http.StatusOK)
+	listed(t, "once the draft is opened", true)
+
+	w.setPolicy(t, "demo", `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"], "block": true}}]}`)
+	listed(t, "while the rule blocks", false)
+	w.setPolicy(t, "demo", deployNeedsSec)
+	listed(t, "once the block is removed", true)
+
+	sent(t, http.MethodDelete, agentsPath("demo", "sec"), nil, http.StatusNoContent)
+	listed(t, "while sec is not assigned", false)
+	w.assigned(t, "demo", "sec")
+	listed(t, "once sec is assigned again", true)
+
+	sent(t, http.MethodPost, changePath("demo", n)+"/abandon", nil, http.StatusOK)
+	listed(t, "once the change is abandoned", false)
+
+	// A change that lands while it waits, by an override, leaves the list
+	// as well.
+	n = w.open(t, "demo", "demo", "hot", map[string]string{"deploy/hot": "hot\n"})
+	w.checked(t, "demo", n)
+	listed(t, "while the second change waits for sec", true)
+	if status, a := w.land(t, "demo", n, w.ownerKey, map[string]any{"override": map[string]any{"reason": "hotfix"}}); status != http.StatusOK || a["status"] != "landed" {
+		t.Fatalf("land with an override = %d %v, want 200 landed", status, a)
+	}
+	listed(t, "once the second change landed", false)
+}
+
+func TestReviewRequests_LeaveOutAnArchivedWorkspaceWhereNoVerdictIsTaken(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	_, sec := w.agent(t, w.owner, "sec")
+	numbers := map[string]int64{}
+	for _, slug := range []string{"demo", "live"} {
+		w.repository(t, slug)
+		w.assigned(t, slug, "sec")
+		w.setPolicy(t, slug, deployNeedsSec)
+		numbers[slug] = w.open(t, slug, slug, "work", map[string]string{"deploy/work": "work\n"})
+		w.checked(t, slug, numbers[slug])
+	}
+	want := []reviewRequest{w.waitingFor(t, "demo", numbers["demo"], "sec"), w.waitingFor(t, "live", numbers["live"], "sec")}
+	if got, _ := w.reviewRequests(t, sec, ""); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the list of sec is %+v, want %+v", got, want)
+	}
+
+	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/demo/archive", w.ownerKey, nil); status != http.StatusOK {
+		t.Fatalf("POST the archive of demo = %d %s, want 200", status, body)
+	}
+
+	w.wantLanding(t, "in the archived workspace", "demo", numbers["demo"], change.LandingPending, "deploy", "sec", "pending")
+	status, body := w.Call(t, http.MethodPost, changePath("demo", numbers["demo"])+"/approvals", sec, map[string]any{"verdict": "approve"})
+	if status != http.StatusConflict || !strings.Contains(string(body), "workspace_archived") {
+		t.Fatalf("a verdict of sec in the archived demo = %d %s, want 409 workspace_archived", status, body)
+	}
+	if got, _ := w.reviewRequests(t, sec, ""); !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("once demo is archived, the list of sec is %+v, want %+v", got, want[1:])
+	}
+}
+
+func TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	changes := map[string]int64{}
+	secID, _ := w.agent(t, w.owner, "sec")
+	for _, slug := range []string{"demo", "beta"} {
+		w.repository(t, slug)
+		w.assigned(t, slug, "sec")
+		w.setPolicy(t, slug, deployNeedsSec)
+		changes[slug] = w.open(t, slug, slug, "work", map[string]string{"deploy/work": "work\n"})
+		w.checked(t, slug, changes[slug])
+	}
+	pat := func(user, bound string, permissions ...string) string {
+		return w.IssuePAT(t, identity.PATSpec{UserID: user, Permissions: permissions, Workspace: bound})
+	}
+	for _, tc := range []struct {
+		name, credential string
+		// status and errorType are the answer's, errorType "" for a page;
+		// slugs are the workspaces of the page's entries, in order.
+		status    int
+		errorType string
+		slugs     []string
+	}{
+		{"a person's API key", w.ownerKey, http.StatusOK, "", nil},
+		{"a person's token that reads changes", pat(w.owner, "", "changes:read"), http.StatusOK, "", nil},
+		{"an agent's token that does not read changes", pat(secID, "", "git:read"), http.StatusForbidden, "insufficient_scope", nil},
+		{"the admin token", w.Token, http.StatusForbidden, "forbidden", nil},
+		{"an agent's token bound to a workspace", pat(secID, "demo", "changes:read"), http.StatusOK, "", []string{"demo"}},
+		{"an agent's token bound to none", pat(secID, "", "changes:read"), http.StatusOK, "", []string{"demo", "beta"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := w.Call(t, http.MethodGet, reviewRequestsPath, tc.credential, nil)
+			var a struct {
+				Items []reviewRequest `json:"items"`
+				Error struct {
+					ErrorType string `json:"error_type"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(body, &a); err != nil || status != tc.status || a.Error.ErrorType != tc.errorType {
+				t.Fatalf("GET %s = %d %s, want %d %s", reviewRequestsPath, status, body, tc.status, tc.errorType)
+			}
+			if tc.errorType != "" {
+				return
+			}
+			want := []reviewRequest{}
+			for _, slug := range tc.slugs {
+				want = append(want, w.waitingFor(t, slug, changes[slug], "sec"))
+			}
+			// An empty page holds a list, never null.
+			if !reflect.DeepEqual(a.Items, want) {
+				t.Errorf("the list is %s, want the entries %+v", body, want)
+			}
+		})
+	}
+}
+
+// loggedEvent is a hub event as the event log and the stream show it.
+type loggedEvent struct {
+	Type      string  `json:"type"`
+	Workspace *string `json:"workspace"`
+	Metadata  struct {
+		Number int64  `json:"number"`
+		Agent  string `json:"agent"`
+	} `json:"metadata"`
+}
+
+// logged reads, with credential, the events of the log that the types
+// filter selects.
+func (w *policyWorld) logged(t *testing.T, credential, types string) []loggedEvent {
+	t.Helper()
+	path := "/api/v1/events/log?after=0&types=" + types
+	status, body := w.Call(t, http.MethodGet, path, credential, nil)
+	var page struct {
+		Items []loggedEvent `json:"items"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &page) != nil {
+		t.Fatalf("GET %s = %d %s, want 200 with a page", path, status, body)
+	}
+	return page.Items
+}
+
+// streamed opens, with credential, the event stream from the start of the
+// log with the types filter, and returns the first want events it sends,
+// which come in the order of the log. A stream never says that it sent
+// everything, so a test that must know what a caller is not shown reads up
+// to an event written later that the caller is shown.
+func (w *policyWorld) streamed(t *testing.T, credential, types string, want int) []loggedEvent {
+	t.Helper()
+	path := "/api/v1/events?after=0&types=" + types
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.URL(path), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+credential)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("GET %s = %d %s, want 200 with an event stream", path, res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	// frames takes the kind and the data of each frame; the reader ends
+	// with the connection, which the deferred cancel closes.
+	type frame struct{ event, data string }
+	frames := make(chan frame, 64)
+	go func() {
+		defer close(frames)
+		var f frame
+		for sc := bufio.NewScanner(res.Body); sc.Scan(); {
+			line := sc.Text()
+			if v, ok := strings.CutPrefix(line, "event: "); ok {
+				f.event = v
+			} else if v, ok := strings.CutPrefix(line, "data: "); ok {
+				f.data = v
+			} else if line == "" {
+				select {
+				case frames <- f:
+				case <-ctx.Done():
+					return
+				}
+				f = frame{}
+			}
+		}
+	}()
+	var events []loggedEvent
+	limit := time.After(30 * time.Second)
+	for len(events) < want {
+		select {
+		case f, ok := <-frames:
+			switch {
+			case !ok:
+				t.Fatalf("the stream of %s ended after %d events, want %d", path, len(events), want)
+			case f.event == "hub_event":
+				var e loggedEvent
+				if err := json.Unmarshal([]byte(f.data), &e); err != nil {
+					t.Fatalf("decode the frame %s: %v", f.data, err)
+				}
+				events = append(events, e)
+			}
+		case <-limit:
+			t.Fatalf("the stream of %s sent %d events in 30 s, want %d", path, len(events), want)
+		}
+	}
+	return events
+}
+
+func TestReviewRequests_AreShownToTheReadersOfTheWorkspaceAndToNobodyElse(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	w.repository(t, "demo")
+	secID, _ := w.agent(t, w.owner, "sec")
+	w.assigned(t, "demo", "sec")
+	w.setPolicy(t, "demo", deployNeedsSec)
+	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "demo", n)
+	member, outsider := w.CreateUser(t, "member"), w.CreateUser(t, "outsider")
+	w.AddMember(t, w.org, member)
+	outsiderKey := w.IssueKey(t, outsider)
+	auditor := func(agent string) string {
+		return w.IssuePAT(t, identity.PATSpec{UserID: agent, Permissions: []string{"changes:read", "audit:read"}})
+	}
+	const requested = "parley.change.review_requested"
+
+	// aside is the outsider's repository in another org, which waits for
+	// the outsider's agent other. Its request is written after the one of
+	// demo, so a caller who reads aside and not demo has been shown
+	// everything before it once that request arrives: a request of demo
+	// that leaked would have come first.
+	ext := w.CreateOrg(t, "ext")
+	w.AddMember(t, ext, outsider)
+	w.repositoryOf(t, "aside", outsider, ext)
+	otherID, _ := w.agent(t, outsider, "other")
+	for _, put := range []struct{ path, doc string }{
+		{agentsPath("aside", "other"), ""},
+		{"/api/v1/workspaces/aside/policy", `{"default": {"agents": ["other"]}}`},
+	} {
+		var body any
+		if put.doc != "" {
+			body = put.doc
+		}
+		if status, answer := w.Call(t, http.MethodPut, put.path, outsiderKey, body); status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("PUT %s = %d %s, want it stored", put.path, status, answer)
+		}
+	}
+	aside := w.open(t, "aside", "aside", "work", map[string]string{"work": "work\n"}, func(in *change.OpenInput) {
+		in.Caller.UserID, in.Caller.Username = outsider, "outsider"
+	})
+	w.checked(t, "aside", aside)
+	// A second change of demo waits for nobody: its open is the event the
+	// owner is shown after the request.
+	w.checked(t, "demo", w.open(t, "demo", "demo", "plain", map[string]string{"plain": "plain\n"}))
+
+	// wantRequest reports an error unless events are the one request that
+	// asks agent for the change number of the workspace slug.
+	wantRequest := func(t *testing.T, how string, events []loggedEvent, slug string, number int64, agent string) {
+		t.Helper()
+		if len(events) != 1 || events[0].Type != requested || events[0].Workspace == nil || *events[0].Workspace != slug ||
+			events[0].Metadata.Number != number || events[0].Metadata.Agent != agent {
+			t.Errorf("%s shows %+v, want the one request that asks %s for %s", how, events, agent, change.Ref(slug, number))
+		}
+	}
+	for _, tc := range []struct {
+		name, credential string
+		// sees says that the caller is shown the request of demo; one who
+		// is not is shown the request of aside alone.
+		sees bool
+	}{
+		{"the owner of the workspace", w.ownerKey, true},
+		{"a member of its org", w.IssueKey(t, member), true},
+		{"the agent it names", auditor(secID), true},
+		{"an agent that is not assigned", auditor(otherID), false},
+		{"a user outside the org", outsiderKey, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			slug, number, agent := "demo", n, "sec"
+			if !tc.sees {
+				slug, number, agent = "aside", aside, "other"
+			}
+			wantRequest(t, "the log", w.logged(t, tc.credential, requested), slug, number, agent)
+			wantRequest(t, "the stream", w.streamed(t, tc.credential, requested, 1), slug, number, agent)
+		})
+	}
+	t.Run("the types filter selects it as every other type", func(t *testing.T) {
+		t.Parallel()
+		of := func(events []loggedEvent) (got int) {
+			for _, e := range events {
+				if e.Type == requested {
+					got++
+				}
+			}
+			return got
+		}
+		every := w.logged(t, w.ownerKey, "parley.change.*")
+		if got := of(every); got != 1 {
+			t.Errorf("types=parley.change.* selects %d review requests, want 1", got)
+		}
+		if got := w.streamed(t, w.ownerKey, "parley.change.*", len(every)); !reflect.DeepEqual(got, every) {
+			t.Errorf("the stream with types=parley.change.* sends %+v, want the events of the log %+v", got, every)
+		}
+		opens := w.logged(t, w.ownerKey, "parley.change.open")
+		if len(opens) != 2 || of(opens) != 0 {
+			t.Errorf("types=parley.change.open selects %+v, want the opens of the two changes and no review request", opens)
+		}
+		// The second open was written after the request, so a stream that
+		// sent both opens has passed it.
+		if got := w.streamed(t, w.ownerKey, "parley.change.open", 2); !reflect.DeepEqual(got, opens) {
+			t.Errorf("the stream with types=parley.change.open sends %+v, want the two opens %+v", got, opens)
+		}
+	})
 }

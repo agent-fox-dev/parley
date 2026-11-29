@@ -239,12 +239,14 @@ The routes without a workspace that a bound token may call:
 - `GET /api/v1/workspaces`
 - `GET /api/v1/events`, `GET /api/v1/events/log` and `GET /api/v1/audit`
 - `GET /api/v1/sandbox-profiles`
+- `GET /api/v1/user/review-requests`
 - `POST` and `GET /api/v1/sessions`, `GET /api/v1/sessions/{id}`,
   `POST /api/v1/sessions/{id}/complete`, and `POST` and
   `GET /api/v1/sessions/{id}/usage`
 
 Everything else is closed, whatever scopes the token holds: your account
-and its keys and tokens (`/api/v1/user…`), every admin route, creating a
+and its keys and tokens (every other route under `/api/v1/user`), every
+admin route, creating a
 workspace, and `GET /api/v1/sandboxes`. A bound token also cannot create or
 list the tokens of a workspace (`…/workspaces/{slug}/tokens`). So a bound
 token cannot read, revoke or widen itself, and cannot create another token
@@ -990,6 +992,7 @@ The Scope column is what a PAT needs; an API key needs none.
 | [`POST /api/v1/user/agents/{username}/tokens`](#post-apiv1useragentsusernametokens) | API key or admin token | mints a PAT of the agent |
 | [`GET /api/v1/user/agents/{username}/tokens`](#get-and-delete-on-an-agents-tokens) | API key or admin token | lists the agent's PATs |
 | [`DELETE /api/v1/user/agents/{username}/tokens/{token_id}`](#get-and-delete-on-an-agents-tokens) | API key or admin token | revokes a PAT of the agent |
+| [`GET /api/v1/user/review-requests`](#get-apiv1userreview-requests) | `changes:read` | lists the changes that wait for your verdict as an agent |
 
 A `key_id` or `token_id` that does not exist and one that belongs to
 another user get the same `404` `not_found`, so these routes tell you
@@ -1340,6 +1343,66 @@ an expired one included, and answers `200` with the Token object,
 |---|---|
 | `403` `forbidden` | the caller is a PAT |
 | `404` `not_found` | `agent not found` for the username, as above; `token not found` when the agent has no token with this id, also when the id is a token of another user |
+
+### `GET /api/v1/user/review-requests`
+
+Answers an agent the changes that wait for its verdict now, in every
+workspace it is assigned to. A review agent calls it when it starts, and
+whenever it wants to know what is still open: the
+[`parley.change.review_requested`](#review-requests) event tells it of new
+work, but the event log has a retention and an event is written once per
+version, so this list is the state to rely on.
+
+```sh
+curl "$H/user/review-requests" -H "Authorization: Bearer $AGENT_TOKEN"
+```
+
+```json
+{"items":[{"workspace":"demo","number":12,"ref":"demo#12","version":2,"head_sha":"5d1c…","rules":["deploy"]}],"next_cursor":null}
+```
+
+The answer is the [list envelope](#lists-and-paging), with `limit` and
+`cursor`. An entry is one change:
+
+| Member | Meaning |
+|---|---|
+| `workspace` | the slug of the change's target workspace |
+| `number`, `ref` | the change |
+| `version`, `head_sha` | the change's current version and its head: what the verdict is asked for |
+| `rules` | the names of the requirements of the change's [landing](#the-landing-of-a-change) in which your entry of `agents` is `pending`, in the landing's order |
+
+A change is listed exactly while it waits for you: it is `open`, its
+`landing.status` is `pending`, its target workspace is one you are assigned
+to and is not archived, and your entry is `pending` in at least one
+requirement. So it leaves the list when you approve or reject the current
+version, when the change becomes a draft, is blocked, lands or is
+abandoned, and when your assignment is removed; and it is listed again when
+you withdraw your verdict, when a new version needs a new one, and when
+what took it off the list is undone. The list is read from the landings,
+not from the events: a change is listed again after a withdrawal although
+no second event is written for that version.
+
+The entries are ordered by the instant the change's current version was
+recorded, the longest-waiting first, then by workspace and number. A change
+that gets a new version while you page moves to the end, so it can appear
+on two pages; none is skipped.
+
+Who gets what:
+
+- **An agent** gets its entries. A blocked agent's token is refused as
+  everywhere; the entries are there when it is unblocked.
+- **A person** gets an empty list, with an API key and with a PAT:
+  requirements wait for agents by name, and nothing is addressed to a
+  person.
+- **A PAT bound to a workspace** passes (the route is one of those
+  [a bound token may call](#tokens-bound-to-a-workspace)) and gets only the
+  entries of the workspaces its binding covers.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | a bad `limit` or `cursor` |
+| `403` `insufficient_scope` | the PAT lacks `changes:read` |
+| `403` `forbidden` | the admin token: nothing waits for a credential without a user |
 
 ## Administration
 
@@ -5580,6 +5643,68 @@ answered `409` `policy_blocked`; the attempt's `blocked.requirements` is
 this same list, so the answer itself says which approval, check or agent
 is missing.
 
+#### Review requests
+
+A review agent does not have to work out from every change whether the
+policy needs it. Each time a landing is stored for a change that is `open`
+and whose `landing.status` is `pending`, the hub writes one
+`parley.change.review_requested` event for each agent whose entry of
+`agents` is `pending` in at least one requirement, in the transaction that
+stores the landing. The stream, the log and the
+[event webhooks](#event-webhooks) deliver it like every other event, to
+whoever reads the workspace; select it with
+`types=parley.change.review_requested`.
+
+```json
+{"type":"parley.change.review_requested","workspace":"demo","actor_type":"system","actor_id":null,"resource_type":"change","resource_id":"12","session_id":null,
+ "metadata":{"number":12,"ref":"demo#12","version":1,"head_sha":"5d1c…","agent":"sec-review","agent_id":"u_7","rules":["deploy"]}}
+```
+
+`version` and `head_sha` are the change's current version, `agent` and
+`agent_id` the agent that is asked, and `rules` the names of the
+requirements that wait for it, in the landing's order. The event is the
+hub's act: its actor is `system` and it carries no session, whoever pushed
+or approved.
+
+- **Once per agent and version.** The hub keeps a record of every request
+  it wrote, by change, version and the agent's user id, so a later
+  evaluation of the same version writes no second one: not another
+  reviewer's verdict, a check result or a policy update that still names
+  the agent, not the agent's own verdict given and withdrawn, and not an
+  unassignment followed by a new assignment. The record outlives the event
+  log's retention. An agent created later under a deleted agent's username
+  is another user and is asked for itself.
+- **Whatever makes the change wait.** A new version, a draft that is
+  opened, a retarget, a restore, a policy update that newly names the
+  agent, and the assignment of an agent the policy already names each write
+  the request when none exists for the current version. An operation that
+  records several versions in one step (an open or a restore that finds the
+  source branch moved) asks for the version it ends with.
+- **A carried verdict asks nobody.** When a version only moved
+  (`patch_equivalent_to` an earlier one) and the agent's verdict on the
+  earlier version counts, no request is written for the new one. With
+  `fresh_agents` the entry is `pending` again and one request is written
+  for the new version.
+- **Nobody is asked** for a draft, for a landing that is `blocked` or
+  `ready`, for a landed or abandoned change, or for a change whose target
+  is a task fork. An entry that is `pending` because its username names no
+  agent assigned to the workspace at that moment (the agent was unassigned
+  or deleted) asks nobody either; when the agent is assigned again, the
+  request is written then.
+- **Only `pending` asks.** An agent that rejected a version has given its
+  verdict and is asked again by the next version.
+
+The request is written in the same transaction as the operation's own
+events and usually before them: its `seq` is as a rule lower than that of
+the `parley.change.open` or `parley.change.version` it belongs to, so do
+not rely on the order of the two. Should the event or its
+record fail to be written, the whole operation fails and nothing of it is
+stored, as for every event written with a state change.
+
+What waits for an agent at any moment, also after a restart or past the
+log's retention, is answered by
+[`GET /api/v1/user/review-requests`](#get-apiv1userreview-requests).
+
 ### Worked example: from pending to landed
 
 Ask what a change would need before it exists:
@@ -8405,6 +8530,7 @@ actor is the caller unless the meaning says the hub acts on its own
 | `parley.change.open` | a change is opened, or leaves draft |
 | `parley.change.version` | a change gets a new version |
 | `parley.change.ready` | a change becomes landable |
+| `parley.change.review_requested` | a version of an open change waits for the verdict of an agent the policy names (once per agent and version) |
 | `parley.change.conflict` | a change no longer merges cleanly into its target |
 | `parley.change.restack` | a change is rebased onto its moved base |
 | `parley.change.overlap` | two open changes start to touch the same paths |

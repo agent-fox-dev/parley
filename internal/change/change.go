@@ -404,6 +404,7 @@ type Component struct {
 	stack     StackLinker
 	evaluator LandingEvaluator
 	observers []VersionObserver
+	landings  LandingObserver
 	guard     AutoLandGuard
 	activity  ForkActivity
 	restacker Restacker

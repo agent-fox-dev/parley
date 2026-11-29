@@ -112,6 +112,21 @@ func newChangeApprovalsCommand() *cobra.Command {
 	})
 }
 
+// newChangeReviewRequestsCommand builds parley change review-requests: the
+// changes that wait for the caller's verdict as a review agent. It names no
+// workspace, because the hub answers every workspace the agent is assigned
+// to, and pages as the other lists of the group do.
+func newChangeReviewRequestsCommand() *cobra.Command {
+	return scmRead{
+		command: command{
+			Name:        "review-requests",
+			Description: "List the changes that wait for your verdict as a review agent, the longest-waiting version first",
+			Path:        "/user/review-requests",
+		},
+		query: []queryFlag{limitFlag, cursorFlag},
+	}.build()
+}
+
 // newChangeCheckCommand builds parley change check: the result of a named
 // check on a version of a change, as a check runner reports it.
 func newChangeCheckCommand() *cobra.Command {

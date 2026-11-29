@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -210,7 +211,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 	if got := toolNames(tools); !slices.Equal(got, want) {
 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
 	}
-	for _, name := range []string{"change_land", "scm_commit", "fork_create", "activity", "sandbox_exec", "workspace_get"} {
+	for _, name := range []string{"change_land", "change_review_requests", "scm_commit", "fork_create", "activity", "sandbox_exec", "workspace_get"} {
 		toolNamed(t, tools, name)
 	}
 	if slices.Contains(toolNames(tools), "workspace_delete") {
@@ -251,6 +252,27 @@ func TestMCPList_ServesTheDeclarationsOfAFileAsAReadingTool(t *testing.T) {
 				if in.Properties[param]["type"] != "string" {
 					t.Errorf("the parameter %s is %v, want a string", param, in.Properties[param])
 				}
+			}
+		})
+	}
+}
+
+func TestMCPList_ServesWhatWaitsForTheCallerAsAReadingToolThatTakesNoWorkspace(t *testing.T) {
+	for _, args := range [][]string{{"--no-code-mode"}, {"--no-code-mode", "--read-only"}, {"--no-code-mode", "--groups", "change:read"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tool := toolNamed(t, mcpList(t, defaultOptions(), args...), "change_review_requests")
+			if want := "List the changes that wait for your verdict as a review agent, the longest-waiting version first"; tool.Description != want {
+				t.Errorf("the description is %q, want the command's, %q", tool.Description, want)
+			}
+			in := tool.InputSchema
+			if len(in.Required) != 0 {
+				t.Errorf("required = %v, want nothing", in.Required)
+			}
+			if got := sortedKeys(in.Properties); !slices.Equal(got, []string{"cursor", "limit"}) {
+				t.Errorf("the parameters are %v, want cursor and limit and no workspace", got)
+			}
+			if in.Properties["limit"]["type"] != "integer" || in.Properties["cursor"]["type"] != "string" {
+				t.Errorf("limit is %v and cursor %v, want an integer and a string", in.Properties["limit"], in.Properties["cursor"])
 			}
 		})
 	}
@@ -328,8 +350,12 @@ func TestMCPList_ServesTheGroupsNamed(t *testing.T) {
 func TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal(t *testing.T) {
 	opts := withProbeGroup(defaultOptions(), probeGet, probeSecret, probeTerminal, probePublic, probeAdmin)
 	cmds := helpCommands(t, opts)
-	groups := nameableGroups(cmds)
-	tools := mcpList(t, opts, "--no-code-mode", "--groups", strings.Join(groups, ","))
+	// The groups are listed one at a time: with the probes, every group in
+	// one selection is more tools than one session serves.
+	var tools []listedTool
+	for _, group := range nameableGroups(cmds) {
+		tools = append(tools, mcpList(t, opts, "--no-code-mode", "--groups", group)...)
+	}
 
 	byTool := map[string]commandHelp{}
 	for _, c := range cmds {
@@ -407,7 +433,7 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
 
 func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
-	for _, name := range []string{"change_show", "scm_log", "activity", "workspace_get", "workspace_agent_list"} {
+	for _, name := range []string{"change_show", "change_review_requests", "scm_log", "activity", "workspace_get", "workspace_agent_list"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("--read-only does not serve %s", name)
 		}
@@ -733,6 +759,38 @@ func TestToolCall_GivesTheWorkspaceOfTheSessionToACallThatNamesNone(t *testing.T
 	}
 	if r := callTool(t, session, "change_show", map[string]any{"slug": "demo--t1", "number": "3"}); !r.OK || r.Data["title"] != "Fork's" {
 		t.Errorf("a call with another slug: %+v; want the fork's change", r)
+	}
+}
+
+func TestToolCall_ListsWhatWaitsForTheCallerWhateverTheSessionsWorkspace(t *testing.T) {
+	const page = `{"items":[{"workspace":"demo","number":3,"ref":"refs/changes/3","version":1,"head_sha":"0123","rules":["deploy"]}],"next_cursor":null}`
+	hub := newStubHub(t).answer(http.MethodGet, "/api/v1/user/review-requests", http.StatusOK, page)
+	fixed := mcpDefaults()
+	fixed.workspace = "demo"
+	readOnly := mcpDefaults()
+	readOnly.readOnly = true
+	for _, row := range []struct {
+		name     string
+		settings mcpSettings
+	}{{"no workspace", mcpDefaults()}, {"a workspace", fixed}, {"read-only", readOnly}} {
+		t.Run(row.name, func(t *testing.T) {
+			session := toolSessionOn(t, defaultOptions(), hub.URL, row.settings)
+
+			r := callTool(t, session, "change_review_requests", map[string]any{"limit": 2, "cursor": "c1"})
+
+			var want map[string]any
+			if err := json.Unmarshal([]byte(page), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !r.OK || !reflect.DeepEqual(r.Data, want) {
+				t.Fatalf("the result is %+v; want the hub's page as data", r)
+			}
+			sent := hub.last(t)
+			if sent.method != http.MethodGet || sent.rawPath != "/api/v1/user/review-requests" {
+				t.Errorf("the tool sent %s %s, want GET /api/v1/user/review-requests", sent.method, sent.rawPath)
+			}
+			wantQuery(t, sent.query, url.Values{"limit": {"2"}, "cursor": {"c1"}})
+		})
 	}
 }
 

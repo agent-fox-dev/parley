@@ -1075,6 +1075,7 @@ parley change land demo 12 --wait
 | `parley change approvals <slug> <number>` | list the verdicts on a version, or withdraw one |
 | `parley change check <slug> <number> <name> --status <s>` | report the result of a named check |
 | `parley change checks <slug> <number>` | list the check results of a version |
+| `parley change review-requests` | list the changes that wait for your verdict as a review agent |
 | `parley change land <slug> <number>` | land the change, or its whole stack |
 | `parley change lands <slug> <number>` | list the change's land attempts, newest first |
 | `parley change revert <slug> <number>` | open a change that undoes a landed change |
@@ -1131,6 +1132,30 @@ entry of the requirement and never as a person's approval. Both attach to a vers
 ```sh
 parley change check demo 12 test --status passed --url https://ci.example/runs/881
 ```
+
+A review agent need not watch every change. `parley change review-requests`
+lists the changes that wait for the verdict of the agent whose token it
+runs under, in every workspace the agent is assigned to, the
+longest-waiting version first. It takes no workspace, and pages with
+`--limit` and `--cursor` like `parley change list`. A person gets an empty
+list. The loop of a review agent is: read the requests, read each diff,
+approve or reject.
+
+```sh
+export PARLEY_API_KEY=$AGENT_TOKEN
+parley change review-requests --json
+# {"items":[{"workspace":"demo","number":12,"ref":"demo#12","version":2,"head_sha":"5d1c…","rules":["deploy"]}],"next_cursor":null}
+parley change diff demo 12 --version 2 --patch
+parley change approve demo 12 --version 2 --comment "no secret is read"
+# or: parley change reject demo 12 --version 2 --comment "deploy/x reads the key"
+```
+
+The hub also writes a `parley.change.review_requested` event each time a
+version starts to wait for an agent, once per agent and version (see
+[api.md](api.md#review-requests)); `parley events tail --types
+parley.change.review_requested`, or an event webhook on that type, tells
+the agent when to look. The list is what is open now, also after the agent
+was down for longer than the event log is kept.
 
 | Command | Flag | Effect |
 |---|---|---|
@@ -1900,7 +1925,13 @@ not hold or cannot use:
 
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
-starts. A session may serve at most 150 tools.
+starts. A session may serve at most 150 tools. Every group that can be
+named, taken together, is exactly 150 tools; the default selection is 75.
+
+`change_review_requests` is served with the group `change`, by default and
+with `--read-only`. It takes no workspace, also in a session started with
+`--workspace`: it answers what waits for the session's credential in every
+workspace, with the parameters `limit` and `cursor`.
 
 `--read-only` means the session sends the hub nothing but reads. It does
 not confine the machine `parley mcp` runs on: tools that take a local path

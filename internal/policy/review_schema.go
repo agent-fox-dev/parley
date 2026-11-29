@@ -64,3 +64,27 @@ var ReviewStep = store.Step{
 		return nil
 	},
 }
+
+// ReviewRequestsStep creates the record of the review requests written:
+// one row per change, version and agent, by the agent's user id, so that
+// an agent is asked once for a version however often the landing is
+// stored, also once the event log's retention has removed the event, and
+// an agent created later under a deleted agent's username is asked for
+// itself. requested_at is in nanoseconds. It applies after ReviewStep, and
+// like its tables has no foreign key: the teardown of a workspace deletes
+// its rows (WorkspaceDeleted).
+var ReviewRequestsStep = store.Step{
+	Name:   "change_review_requests",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE change_review_requests (
+	workspace_slug TEXT NOT NULL,
+	number         INTEGER NOT NULL,
+	version        INTEGER NOT NULL CHECK (version > 0),
+	agent_id       TEXT NOT NULL,
+	requested_at   INTEGER NOT NULL,
+	PRIMARY KEY (workspace_slug, number, version, agent_id)
+)`)
+		return err
+	},
+}

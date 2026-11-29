@@ -16,13 +16,14 @@ import (
 )
 
 // openStore opens a store with nothing but the schema of the policy
-// revisions and of the verdicts and check results.
+// revisions, of the verdicts and check results and of the review requests
+// written.
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := store.Open(context.Background(), store.Options{
 		DatabasePath: filepath.Join(dir, "parley.db"), WorkspaceRoot: filepath.Join(dir, "workspaces"),
-	}, []store.Step{policy.SchemaStep, policy.ReviewStep})
+	}, []store.Step{policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -49,6 +50,10 @@ func TestWorkspaceDeleted_DropsThePolicyAndEvidenceOfTheWorkspaceOnly(t *testing
 	actor_type, updated_at) VALUES (?, 1, ?, 'test', 'passed', '', 'admin_token', 0)`, slug, n); err != nil {
 					return err
 				}
+				if _, err := tx.ExecContext(ctx, `INSERT INTO change_review_requests (workspace_slug, number, version, agent_id,
+	requested_at) VALUES (?, 1, ?, 'a1', 0)`, slug, n); err != nil {
+					return err
+				}
 			}
 		}
 		return (&policy.Component{}).WorkspaceDeleted(ctx, tx, "api")
@@ -64,7 +69,7 @@ func TestWorkspaceDeleted_DropsThePolicyAndEvidenceOfTheWorkspaceOnly(t *testing
 		if _, found, err := policy.RevisionAt(ctx, s.Main(), slug, 1); err != nil || found != (want > 0) {
 			t.Errorf("revision 1 of %s found = %v, %v; want %v", slug, found, err, want > 0)
 		}
-		for _, table := range []string{"change_approvals", "change_checks"} {
+		for _, table := range []string{"change_approvals", "change_checks", "change_review_requests"} {
 			var n int64
 			if err := s.Main().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE workspace_slug = ?`, slug).Scan(&n); err != nil || n != want {
 				t.Errorf("rows of %s in %s = %d, %v; want %d", slug, table, n, err, want)
