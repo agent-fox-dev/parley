@@ -15,6 +15,8 @@ import (
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
+	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
 // eventReviewRequested is the type of the event that tells an agent a
@@ -122,9 +124,12 @@ VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_slug, number, version, agent_id) D
 
 // LandingObserver returns the observer of the landings the change
 // component stores itself, from the landing evaluator: for a new version,
-// an opened draft, a retarget. It asks the agents such a landing waits for
-// (requestReviews), as a re-evaluation of the policy's own does after it
-// stores one.
+// the first of an open included, for a move between draft and open, a
+// retarget and a restore, and when a mergeability check finds the target
+// branch gone or there again. It is told once for an operation, of the
+// change as the operation leaves it. It asks the agents such a landing
+// waits for (requestReviews), as a re-evaluation of the policy's own does
+// after it stores one.
 func (c *Component) LandingObserver() change.LandingObserver { return reviewRequester{c} }
 
 // reviewRequester asks the agents a landing the change component stored
@@ -208,55 +213,83 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
 // waitingFor are the entries of the changes that wait for the agent, the
 // caller of r, in no order: the open changes with a pending landing, in
 // the workspaces the agent is assigned to and the caller's binding covers,
-// in which an entry of the agent's username is pending.
+// in which an entry of the agent's username is pending. A workspace that
+// is archived is left out, since no verdict is taken there while it is,
+// and so is one whose record is gone.
+//
+// It reads one snapshot of the store, so that a change or a workspace
+// deleted while it reads is listed whole or not at all.
 func (c *Component) waitingFor(r *http.Request, agent identity.User) ([]reviewRequestItem, error) {
-	ctx, q := r.Context(), c.deps.Store.Main()
-	slugs, err := access.StoreAssignments(q).AssignedSlugs(ctx, agent.ID)
-	if err != nil {
-		return nil, err
-	}
-	if b, bound := access.BindingOf(r); bound {
-		covered, err := c.deps.Covered(ctx, b.TokenID, b.Workspace)
-		if err != nil {
+	ctx := r.Context()
+	var covered []string
+	b, bound := access.BindingOf(r)
+	if bound {
+		var err error
+		if covered, err = c.deps.Covered(ctx, b.TokenID, b.Workspace); err != nil {
 			return nil, err
 		}
-		slugs = slices.DeleteFunc(slugs, func(slug string) bool { return !slices.Contains(covered, slug) })
 	}
 	var items []reviewRequestItem
-	for _, slug := range slugs {
-		numbers, err := c.deps.Changes.DraftAndOpen(ctx, q, slug)
+	err := store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
+		slugs, err := access.StoreAssignments(q).AssignedSlugs(ctx, agent.ID)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, number := range numbers {
-			ch, err := c.deps.Changes.ReadChange(ctx, q, slug, number)
-			if err != nil {
-				return nil, err
-			}
-			if ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+		for _, slug := range slugs {
+			if bound && !slices.Contains(covered, slug) {
 				continue
 			}
-			waiting, err := waitingAgents(ch.Landing)
+			ws, found, err := c.deps.Workspaces.Workspace(ctx, q, slug)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			i := slices.IndexFunc(waiting, func(a waitingAgent) bool { return a.Username == agent.Username })
-			if i < 0 {
+			if !found || ws.Status == string(workspace.StatusArchived) {
 				continue
 			}
-			versions, err := c.deps.Changes.ReadVersions(ctx, q, slug, number)
+			numbers, err := c.deps.Changes.DraftAndOpen(ctx, q, slug)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			v := slices.IndexFunc(versions, func(v change.Version) bool { return v.Number == ch.Version })
-			if v < 0 {
-				return nil, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
+			for _, number := range numbers {
+				item, waits, err := c.waitingItem(ctx, q, slug, number, agent.Username)
+				if err != nil {
+					return err
+				}
+				if waits {
+					items = append(items, item)
+				}
 			}
-			items = append(items, reviewRequestItem{
-				Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
-				Rules: waiting[i].Rules, recorded: versions[v].CreatedAt.UnixNano(),
-			})
 		}
+		return nil
+	})
+	return items, err
+}
+
+// waitingItem is the entry of the change number of the workspace slug,
+// read through q, and whether the change waits for the agent username.
+func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, number int64, username string) (reviewRequestItem, bool, error) {
+	ch, err := c.deps.Changes.ReadChange(ctx, q, slug, number)
+	if err != nil || ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+		return reviewRequestItem{}, false, err
 	}
-	return items, nil
+	waiting, err := waitingAgents(ch.Landing)
+	if err != nil {
+		return reviewRequestItem{}, false, err
+	}
+	i := slices.IndexFunc(waiting, func(a waitingAgent) bool { return a.Username == username })
+	if i < 0 {
+		return reviewRequestItem{}, false, nil
+	}
+	versions, err := c.deps.Changes.ReadVersions(ctx, q, slug, number)
+	if err != nil {
+		return reviewRequestItem{}, false, err
+	}
+	v := slices.IndexFunc(versions, func(v change.Version) bool { return v.Number == ch.Version })
+	if v < 0 {
+		return reviewRequestItem{}, false, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
+	}
+	return reviewRequestItem{
+		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
+		Rules: waiting[i].Rules, recorded: versions[v].CreatedAt.UnixNano(),
+	}, true, nil
 }

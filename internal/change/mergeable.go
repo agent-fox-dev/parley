@@ -439,6 +439,13 @@ func (c *Component) emitConflict(ctx context.Context, tx *sql.Tx, ch Change, rep
 // given the cause; without one the change is blocked for its cause, or
 // ready. The landing observer is told of the landing stored.
 func (c *Component) reevaluateLanding(ctx context.Context, tx *sql.Tx, workspace string, number int64) error {
+	return c.rederiveLanding(ctx, tx, c.collaborators(), workspace, number)
+}
+
+// rederiveLanding is reevaluateLanding with the collaborators co, whose
+// landing observer a caller removes when a later step of its transaction
+// stores the landing again and tells it then.
+func (c *Component) rederiveLanding(ctx context.Context, tx *sql.Tx, co collaborators, workspace string, number int64) error {
 	ch, err := readChange(ctx, tx, workspace, number)
 	if err != nil {
 		return err
@@ -447,7 +454,6 @@ func (c *Component) reevaluateLanding(ctx context.Context, tx *sql.Tx, workspace
 	if err != nil {
 		return err
 	}
-	co := c.collaborators()
 	evaluator := co.evaluator
 	var v Version
 	if evaluator != nil {
@@ -467,13 +473,7 @@ func (c *Component) reevaluateLanding(ctx context.Context, tx *sql.Tx, workspace
 	if err := storeLanding(ctx, tx, workspace, number, landing, c.now()); err != nil {
 		return err
 	}
-	if co.landings == nil {
-		return nil
-	}
-	if ch, err = readChange(ctx, tx, workspace, number); err != nil {
-		return err
-	}
-	return co.landings.LandingStored(ctx, tx, ch)
+	return co.landingStored(ctx, tx, workspace, number)
 }
 
 // reasonDraft is the reason a draft cannot land for.

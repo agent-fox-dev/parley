@@ -100,10 +100,16 @@ func readyRepository(slug, owner, org, head string) workspace.Workspace {
 // branch.
 func (w *policyWorld) repository(t *testing.T, slug string) {
 	t.Helper()
+	w.repositoryOf(t, slug, w.owner, w.org)
+}
+
+// repositoryOf is repository for a workspace of the user owner in the org.
+func (w *policyWorld) repositoryOf(t *testing.T, slug, owner, org string) {
+	t.Helper()
 	ctx, dir := context.Background(), w.workspaces.RepoPath(slug)
 	gitrepotest.InitBare(t, dir, "main")
 	head := commitFiles(t, dir, "main", "", map[string]string{"a.txt": "a\n"})
-	rec := readyRepository(slug, w.owner, w.org, head)
+	rec := readyRepository(slug, owner, org, head)
 	rec.Settings = map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")}
 	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) }); err != nil {
 		t.Fatal(err)
@@ -1000,6 +1006,37 @@ func TestReviewRequests_ListAChangeExactlyWhileItWaitsForTheAgent(t *testing.T) 
 	listed(t, "once the second change landed", false)
 }
 
+func TestReviewRequests_LeaveOutAnArchivedWorkspaceWhereNoVerdictIsTaken(t *testing.T) {
+	t.Parallel()
+	w := newPolicyWorld(t)
+	_, sec := w.agent(t, w.owner, "sec")
+	numbers := map[string]int64{}
+	for _, slug := range []string{"demo", "live"} {
+		w.repository(t, slug)
+		w.assigned(t, slug, "sec")
+		w.setPolicy(t, slug, deployNeedsSec)
+		numbers[slug] = w.open(t, slug, slug, "work", map[string]string{"deploy/work": "work\n"})
+		w.checked(t, slug, numbers[slug])
+	}
+	want := []reviewRequest{w.waitingFor(t, "demo", numbers["demo"], "sec"), w.waitingFor(t, "live", numbers["live"], "sec")}
+	if got, _ := w.reviewRequests(t, sec, ""); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the list of sec is %+v, want %+v", got, want)
+	}
+
+	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/demo/archive", w.ownerKey, nil); status != http.StatusOK {
+		t.Fatalf("POST the archive of demo = %d %s, want 200", status, body)
+	}
+
+	w.wantLanding(t, "in the archived workspace", "demo", numbers["demo"], change.LandingPending, "deploy", "sec", "pending")
+	status, body := w.Call(t, http.MethodPost, changePath("demo", numbers["demo"])+"/approvals", sec, map[string]any{"verdict": "approve"})
+	if status != http.StatusConflict || !strings.Contains(string(body), "workspace_archived") {
+		t.Fatalf("a verdict of sec in the archived demo = %d %s, want 409 workspace_archived", status, body)
+	}
+	if got, _ := w.reviewRequests(t, sec, ""); !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("once demo is archived, the list of sec is %+v, want %+v", got, want[1:])
+	}
+}
+
 func TestReviewRequests_AnswerEachCallerWhatItsCredentialCovers(t *testing.T) {
 	t.Parallel()
 	w := newPolicyWorld(t)
@@ -1082,10 +1119,10 @@ func (w *policyWorld) logged(t *testing.T, credential, types string) []loggedEve
 }
 
 // streamed opens, with credential, the event stream from the start of the
-// log with the types filter, and returns the events it sends. A stream
-// never says that it sent everything, so it is read until want events
-// arrived, and for want 0 for a short while after its first heartbeat,
-// which the hub sends before it replays the log.
+// log with the types filter, and returns the first want events it sends,
+// which come in the order of the log. A stream never says that it sent
+// everything, so a test that must know what a caller is not shown reads up
+// to an event written later that the caller is shown.
 func (w *policyWorld) streamed(t *testing.T, credential, types string, want int) []loggedEvent {
 	t.Helper()
 	path := "/api/v1/events?after=0&types=" + types
@@ -1129,15 +1166,12 @@ func (w *policyWorld) streamed(t *testing.T, credential, types string, want int)
 	}()
 	var events []loggedEvent
 	limit := time.After(30 * time.Second)
-	var quiet <-chan time.Time
-	for len(events) < want || want == 0 {
+	for len(events) < want {
 		select {
 		case f, ok := <-frames:
 			switch {
 			case !ok:
 				t.Fatalf("the stream of %s ended after %d events, want %d", path, len(events), want)
-			case f.event == "heartbeat" && want == 0 && quiet == nil:
-				quiet = time.After(300 * time.Millisecond)
 			case f.event == "hub_event":
 				var e loggedEvent
 				if err := json.Unmarshal([]byte(f.data), &e); err != nil {
@@ -1145,8 +1179,6 @@ func (w *policyWorld) streamed(t *testing.T, credential, types string, want int)
 				}
 				events = append(events, e)
 			}
-		case <-quiet:
-			return events
 		case <-limit:
 			t.Fatalf("the stream of %s sent %d events in 30 s, want %d", path, len(events), want)
 		}
@@ -1159,50 +1191,76 @@ func TestReviewRequests_AreShownToTheReadersOfTheWorkspaceAndToNobodyElse(t *tes
 	w := newPolicyWorld(t)
 	w.repository(t, "demo")
 	secID, _ := w.agent(t, w.owner, "sec")
-	otherID, _ := w.agent(t, w.owner, "other")
 	w.assigned(t, "demo", "sec")
 	w.setPolicy(t, "demo", deployNeedsSec)
 	n := w.open(t, "demo", "demo", "work", map[string]string{"deploy/work": "work\n"})
 	w.checked(t, "demo", n)
 	member, outsider := w.CreateUser(t, "member"), w.CreateUser(t, "outsider")
 	w.AddMember(t, w.org, member)
+	outsiderKey := w.IssueKey(t, outsider)
 	auditor := func(agent string) string {
 		return w.IssuePAT(t, identity.PATSpec{UserID: agent, Permissions: []string{"changes:read", "audit:read"}})
 	}
 	const requested = "parley.change.review_requested"
-	// wantRequest reports an error unless events are the one request that
-	// asks sec for the change, when sees, and none otherwise.
-	wantRequest := func(t *testing.T, how string, sees bool, events []loggedEvent) {
-		t.Helper()
-		if !sees {
-			if len(events) != 0 {
-				t.Errorf("%s shows %+v, want no event", how, events)
-			}
-			return
+
+	// aside is the outsider's repository in another org, which waits for
+	// the outsider's agent other. Its request is written after the one of
+	// demo, so a caller who reads aside and not demo has been shown
+	// everything before it once that request arrives: a request of demo
+	// that leaked would have come first.
+	ext := w.CreateOrg(t, "ext")
+	w.AddMember(t, ext, outsider)
+	w.repositoryOf(t, "aside", outsider, ext)
+	otherID, _ := w.agent(t, outsider, "other")
+	for _, put := range []struct{ path, doc string }{
+		{agentsPath("aside", "other"), ""},
+		{"/api/v1/workspaces/aside/policy", `{"default": {"agents": ["other"]}}`},
+	} {
+		var body any
+		if put.doc != "" {
+			body = put.doc
 		}
-		if len(events) != 1 || events[0].Type != requested || events[0].Workspace == nil || *events[0].Workspace != "demo" ||
-			events[0].Metadata.Number != n || events[0].Metadata.Agent != "sec" {
-			t.Errorf("%s shows %+v, want the one request that asks sec for %s", how, events, change.Ref("demo", n))
+		if status, answer := w.Call(t, http.MethodPut, put.path, outsiderKey, body); status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("PUT %s = %d %s, want it stored", put.path, status, answer)
+		}
+	}
+	aside := w.open(t, "aside", "aside", "work", map[string]string{"work": "work\n"}, func(in *change.OpenInput) {
+		in.Caller.UserID, in.Caller.Username = outsider, "outsider"
+	})
+	w.checked(t, "aside", aside)
+	// A second change of demo waits for nobody: its open is the event the
+	// owner is shown after the request.
+	w.checked(t, "demo", w.open(t, "demo", "demo", "plain", map[string]string{"plain": "plain\n"}))
+
+	// wantRequest reports an error unless events are the one request that
+	// asks agent for the change number of the workspace slug.
+	wantRequest := func(t *testing.T, how string, events []loggedEvent, slug string, number int64, agent string) {
+		t.Helper()
+		if len(events) != 1 || events[0].Type != requested || events[0].Workspace == nil || *events[0].Workspace != slug ||
+			events[0].Metadata.Number != number || events[0].Metadata.Agent != agent {
+			t.Errorf("%s shows %+v, want the one request that asks %s for %s", how, events, agent, change.Ref(slug, number))
 		}
 	}
 	for _, tc := range []struct {
 		name, credential string
-		sees             bool
+		// sees says that the caller is shown the request of demo; one who
+		// is not is shown the request of aside alone.
+		sees bool
 	}{
 		{"the owner of the workspace", w.ownerKey, true},
 		{"a member of its org", w.IssueKey(t, member), true},
 		{"the agent it names", auditor(secID), true},
 		{"an agent that is not assigned", auditor(otherID), false},
-		{"a user outside the org", w.IssueKey(t, outsider), false},
+		{"a user outside the org", outsiderKey, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			wantRequest(t, "the log", tc.sees, w.logged(t, tc.credential, requested))
-			want := 0
-			if tc.sees {
-				want = 1
+			slug, number, agent := "demo", n, "sec"
+			if !tc.sees {
+				slug, number, agent = "aside", aside, "other"
 			}
-			wantRequest(t, "the stream", tc.sees, w.streamed(t, tc.credential, requested, want))
+			wantRequest(t, "the log", w.logged(t, tc.credential, requested), slug, number, agent)
+			wantRequest(t, "the stream", w.streamed(t, tc.credential, requested, 1), slug, number, agent)
 		})
 	}
 	t.Run("the types filter selects it as every other type", func(t *testing.T) {
@@ -1215,11 +1273,21 @@ func TestReviewRequests_AreShownToTheReadersOfTheWorkspaceAndToNobodyElse(t *tes
 			}
 			return got
 		}
-		if got := of(w.logged(t, w.ownerKey, "parley.change.*")); got != 1 {
+		every := w.logged(t, w.ownerKey, "parley.change.*")
+		if got := of(every); got != 1 {
 			t.Errorf("types=parley.change.* selects %d review requests, want 1", got)
 		}
-		if got := w.logged(t, w.ownerKey, "parley.change.open"); len(got) == 0 || of(got) != 0 {
-			t.Errorf("types=parley.change.open selects %+v, want the open of the change and no review request", got)
+		if got := w.streamed(t, w.ownerKey, "parley.change.*", len(every)); !reflect.DeepEqual(got, every) {
+			t.Errorf("the stream with types=parley.change.* sends %+v, want the events of the log %+v", got, every)
+		}
+		opens := w.logged(t, w.ownerKey, "parley.change.open")
+		if len(opens) != 2 || of(opens) != 0 {
+			t.Errorf("types=parley.change.open selects %+v, want the opens of the two changes and no review request", opens)
+		}
+		// The second open was written after the request, so a stream that
+		// sent both opens has passed it.
+		if got := w.streamed(t, w.ownerKey, "parley.change.open", 2); !reflect.DeepEqual(got, opens) {
+			t.Errorf("the stream with types=parley.change.open sends %+v, want the two opens %+v", got, opens)
 		}
 	})
 }

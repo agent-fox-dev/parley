@@ -167,7 +167,14 @@ func (c *Component) Open(ctx context.Context, tx *sql.Tx, in OpenInput) (_ Chang
 			return Change{}, err
 		}
 	}
-	if err := c.afterVersion(ctx, tx, co, ch.WorkspaceSlug, number, v, in.DependsOn, nil); err != nil {
+	// followSource may record another version or abandon the change in
+	// this transaction, so it is the one that tells the landing observer,
+	// of the change as the open leaves it.
+	first := co
+	if in.AfterMove {
+		first.landings = nil
+	}
+	if err := c.afterVersion(ctx, tx, first, ch.WorkspaceSlug, number, v, in.DependsOn, nil); err != nil {
 		return Change{}, err
 	}
 	if o.source.Fork && co.activity != nil {
@@ -185,7 +192,7 @@ func (c *Component) Open(ctx context.Context, tx *sql.Tx, in OpenInput) (_ Chang
 		return Change{}, err
 	}
 	if in.AfterMove {
-		return c.followSource(ctx, tx, o, ch)
+		return c.followSource(ctx, tx, co, o, ch)
 	}
 	return ch, nil
 }
@@ -194,7 +201,12 @@ func (c *Component) Open(ctx context.Context, tx *sql.Tx, in OpenInput) (_ Chang
 // of its source branch since the trigger moved it to o.head: another head
 // is the next version, of kind ref by the hub; a branch that is gone
 // abandons the change. It returns the change as stored then.
-func (c *Component) followSource(ctx context.Context, tx *sql.Tx, o *opening, ch Change) (Change, error) {
+//
+// The landing observer of co, which Open kept from version 1, is told once
+// of the change as this leaves it: by the version recorded here, or here of
+// version 1 when the branch is where it was. It is not told of a change
+// abandoned here, whose landing nobody acts on.
+func (c *Component) followSource(ctx context.Context, tx *sql.Tx, co collaborators, o *opening, ch Change) (Change, error) {
 	head, found, err := o.sourceRepo.ResolveBranch(ctx, ch.Source.Branch)
 	switch {
 	case err != nil:
@@ -203,8 +215,8 @@ func (c *Component) followSource(ctx context.Context, tx *sql.Tx, o *opening, ch
 		err = c.SourceDeleted(ctx, tx, ch.Source.WorkspaceSlug, ch.Source.Branch, Caller{})
 	case head != o.head:
 		_, err = c.RecordVersion(ctx, tx, VersionInput{Workspace: ch.Source.WorkspaceSlug, Branch: ch.Source.Branch, Head: head, Kind: KindRef})
-	default:
-		return ch, nil
+	case co.derivesLanding(ch):
+		err = co.landingStored(ctx, tx, ch.WorkspaceSlug, ch.Number)
 	}
 	if err != nil {
 		return Change{}, err
@@ -234,7 +246,7 @@ func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborato
 			return err
 		}
 	}
-	stored := ch.State != StateDraft || co.evaluator != nil
+	stored := co.derivesLanding(ch)
 	if stored {
 		cause := structural
 		if ch.State == StateDraft {
@@ -261,11 +273,8 @@ func (c *Component) afterVersion(ctx context.Context, tx *sql.Tx, co collaborato
 			return err
 		}
 	}
-	if stored && co.landings != nil {
-		if ch, err = readChange(ctx, tx, workspace, number); err != nil {
-			return err
-		}
-		return co.landings.LandingStored(ctx, tx, ch)
+	if stored {
+		return co.landingStored(ctx, tx, workspace, number)
 	}
 	return nil
 }

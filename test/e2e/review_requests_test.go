@@ -92,11 +92,12 @@ func TestReviewRequests_AnAgentIsToldOfAChangeReviewsItAndHasNothingLeft(t *test
 		t.Fatal(err)
 	}
 	head := h.version(t, n, "1")["head_sha"]
+	agentID, _ := h.get(t, "/user/agents/sec-review")["id"].(string)
 	meta := record.Metadata
 	if record.Workspace == nil || *record.Workspace != "demo" || record.SessionID != nil || requests[0].ActorType != "system" ||
 		fmt.Sprint(meta["number"]) != n || meta["version"] != float64(1) || meta["head_sha"] != head || head == nil ||
-		meta["agent"] != "sec-review" || meta["agent_id"] == nil || meta["agent_id"] == "" || !reflect.DeepEqual(meta["rules"], []any{"deploy"}) {
-		t.Errorf("the review request is %s, want the hub's own in demo, without a session, for version 1 at %v, the agent sec-review with its id and the rules [deploy]", requests[0].raw, head)
+		meta["agent"] != "sec-review" || agentID == "" || meta["agent_id"] != agentID || !reflect.DeepEqual(meta["rules"], []any{"deploy"}) {
+		t.Errorf("the review request is %s, want the hub's own in demo, without a session, for version 1 at %v, the agent sec-review with its id %q and the rules [deploy]", requests[0].raw, head, agentID)
 	}
 
 	seq := strconv.FormatInt(requests[0].Seq, 10)

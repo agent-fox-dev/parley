@@ -297,7 +297,14 @@ func (c *Component) restore(ctx context.Context, tx *sql.Tx, ch Change, caller C
 		}
 		return err
 	}
-	if err := c.reevaluateLanding(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
+	// A branch at another head is recorded below as the next version, which
+	// tells the landing observer; it is not told of the version that one
+	// replaces in this transaction.
+	co := c.collaborators()
+	if head != ch.HeadSHA {
+		co.landings = nil
+	}
+	if err := c.rederiveLanding(ctx, tx, co, ch.WorkspaceSlug, ch.Number); err != nil {
 		return err
 	}
 	if err := c.ScheduleMergeable(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
@@ -312,7 +319,7 @@ func (c *Component) restore(ctx context.Context, tx *sql.Tx, ch Change, caller C
 		return err
 	}
 	// A change's source is its own workspace or a fork of it.
-	if activity := c.collaborators().activity; activity != nil && source.WorkspaceSlug != ch.WorkspaceSlug {
+	if activity := co.activity; activity != nil && source.WorkspaceSlug != ch.WorkspaceSlug {
 		if err := activity.RecordActivity(ctx, tx, source.WorkspaceSlug); err != nil {
 			c.deps.Logger.Warn("the fork's activity was not recorded", "fork", source.WorkspaceSlug, "change", ch.Ref, "error", err)
 		}

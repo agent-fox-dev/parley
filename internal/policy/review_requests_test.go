@@ -448,3 +448,211 @@ func TestReviewRequests_FailTheStoreOfTheLandingWhenTheyCannotBeWritten(t *testi
 			ch.Version, len(versions), verr, w.count(t, "change_review_requests"))
 	}
 }
+
+func TestReviewRequests_FailTheStoreOfTheLandingWhenTheirRecordCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.agent(t, w.dana, "sec")
+	const secByDefault = `{"default": {"agents": ["sec"]}}`
+	n := w.openPushed(t, "work").number
+	before, revision := w.readChange(t, "api", n), w.revisionOf(t, policyPath)
+	// records moves the table of the records away, so that none can be
+	// written, or back.
+	records := func(t *testing.T, there bool) {
+		t.Helper()
+		from, to := "change_review_requests", "change_review_requests_away"
+		if there {
+			from, to = to, from
+		}
+		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `ALTER TABLE `+from+` RENAME TO `+to)
+			return err
+		})
+	}
+
+	// A policy replacement whose pass cannot record that it asked sec
+	// stores nothing.
+	records(t, false)
+	if r := w.put(t, policyPath, w.danaKey, secByDefault, ""); r.status != http.StatusInternalServerError || r.errorType() != "internal" {
+		t.Fatalf("PUT a policy that newly names sec = %d %s, want 500 internal", r.status, r.body)
+	}
+	if got := w.revisionOf(t, policyPath); got != revision {
+		t.Errorf("the policy is at revision %v, was %v", got, revision)
+	}
+	if after := w.readChange(t, "api", n); !reflect.DeepEqual(asJSON(t, after.Landing), asJSON(t, before.Landing)) {
+		t.Errorf("the landing is %+v, was %+v", after.Landing, before.Landing)
+	}
+	if got := w.requests(t, 0); len(got) != 0 {
+		t.Errorf("%d review requests were written without their record, want none: %+v", len(got), got)
+	}
+
+	// A version whose landing cannot record that it asked sec is not
+	// recorded.
+	records(t, true)
+	w.putPolicy(t, secByDefault)
+	if got := w.asked(t, 0, n, 1, "sec"); got != 1 {
+		t.Fatalf("%d requests for sec and version 1 once the record takes them, want 1", got)
+	}
+	records(t, false)
+	head := commit(t, w.api, "work", "work", map[string]string{"work.txt": "edited\n"})
+	ctx := context.Background()
+	err := w.Store.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: "work", Head: head,
+			Kind: change.KindCommit, Caller: w.danaCaller()})
+		return err
+	})
+	if err == nil {
+		t.Error("a version was recorded although its review request could not be recorded")
+	}
+	versions, verr := w.changes.ReadVersions(ctx, nil, "api", n)
+	if ch := w.readChange(t, "api", n); verr != nil || ch.Version != 1 || len(versions) != 1 || len(w.requests(t, 0)) != 1 {
+		t.Errorf("after the failure the change is at version %d with %d versions (%v) and %d requests written, want version 1 alone and 1",
+			ch.Version, len(versions), verr, len(w.requests(t, 0)))
+	}
+}
+
+func TestReviewRequests_AskAnAgentCreatedAgainUnderADeletedAgentsUsername(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, _ := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"]}}`)
+	n := w.openPushed(t, "work").number
+	if got := w.asked(t, 0, n, 1, "sec"); got != 1 {
+		t.Fatalf("%d requests for sec and version 1 once the change is opened, want 1", got)
+	}
+	w.remove(t, "/api/v1/user/agents/sec", w.danaKey)
+	seq := w.seq(t)
+
+	// The world stores the assignment without its observers, so the
+	// landing is stored again by a re-evaluation.
+	second, _ := w.agent(t, w.dana, "sec")
+	w.reevaluated(t, n)
+
+	got := w.requests(t, seq)
+	if second == first || len(got) != 1 || got[0].meta["agent"] != "sec" || got[0].meta["agent_id"] != second ||
+		got[0].meta["number"] != float64(n) || got[0].meta["version"] != 1.0 {
+		t.Errorf("the requests once another agent sec (%s, the first was %s) is assigned are %+v, want one that asks it for version 1 of the change %d",
+			second, first, got, n)
+	}
+}
+
+func TestReviewRequests_AskOnlyForTheVersionAnOperationLeavesTheChangeAt(t *testing.T) {
+	t.Parallel()
+	const secByDefault = `{"default": {"agents": ["sec"]}}`
+	// abandoned opens a change of api from work before any policy names
+	// sec, abandons it and then puts the policy, which leaves an abandoned
+	// change alone: sec was asked for none of its versions.
+	abandoned := func(t *testing.T, w *world) int64 {
+		n := w.openPushed(t, "work").number
+		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+			return w.changes.Abandon(ctx, tx, "api", n, "undone", w.danaCaller())
+		})
+		w.putPolicy(t, secByDefault)
+		return n
+	}
+	restore := func(t *testing.T, w *world, n int64) {
+		path := "/api/v1/workspaces/api/changes/" + strconv.FormatInt(n, 10) + "/restore"
+		if r := w.send(t, http.MethodPost, path, w.danaKey, nil, nil); r.status != http.StatusOK {
+			t.Fatalf("POST %s = %d %s, want 200", path, r.status, r.body)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// does runs the operation and returns the change's number.
+		does func(t *testing.T, w *world) int64
+		// version is the version the operation leaves the change at.
+		version int64
+	}{
+		{name: "an open whose source branch moved again", version: 2, does: func(t *testing.T, w *world) int64 {
+			w.putPolicy(t, secByDefault)
+			first := commit(t, w.api, "work", w.base, map[string]string{"work.txt": "work\n"})
+			commit(t, w.api, "work", "work", map[string]string{"work.txt": "moved\n"})
+			return w.open(t, "api", "work", func(in *change.OpenInput) { in.Head, in.AfterMove = first, true }).Number
+		}},
+		{name: "a restore at the head the change had", version: 1, does: func(t *testing.T, w *world) int64 {
+			n := abandoned(t, w)
+			restore(t, w, n)
+			return n
+		}},
+		{name: "a restore that records the head its source branch moved to", version: 2, does: func(t *testing.T, w *world) int64 {
+			n := abandoned(t, w)
+			commit(t, w.api, "work", "work", map[string]string{"work.txt": "moved\n"})
+			restore(t, w, n)
+			return n
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.agent(t, w.dana, "sec")
+
+			n := tc.does(t, w)
+
+			ch := w.readChange(t, "api", n)
+			if ch.Version != tc.version || ch.State != change.StateOpen || ch.Landing.Status != change.LandingPending {
+				t.Fatalf("the change is %s at version %d with a %s landing, want open at %d and pending", ch.State, ch.Version, ch.Landing.Status, tc.version)
+			}
+			got := w.requests(t, 0)
+			if len(got) != 1 || w.asked(t, 0, n, tc.version, "sec") != 1 {
+				t.Errorf("the review requests are %+v, want one, for sec and version %d", got, tc.version)
+			}
+			if rows := w.count(t, "change_review_requests"); rows != 1 {
+				t.Errorf("%d requests are recorded, want 1", rows)
+			}
+		})
+	}
+}
+
+// vanishing passes the policy's reads of the changes on and, while gone is
+// set, runs it once the numbers of a workspace's changes are read, as a
+// writer that commits while a list is being answered.
+type vanishing struct {
+	policy.Changes
+	gone atomic.Pointer[func(context.Context) error]
+}
+
+func (v *vanishing) DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error) {
+	numbers, err := v.Changes.DraftAndOpen(ctx, q, workspace)
+	if gone := v.gone.Load(); err == nil && gone != nil {
+		err = (*gone)(ctx)
+	}
+	return numbers, err
+}
+
+func TestReviewRequests_AreListedFromOneStateOfTheStore(t *testing.T) {
+	t.Parallel()
+	changes := &vanishing{}
+	w := newWorld(t, func(d *policy.Deps) {
+		changes.Changes = d.Changes
+		d.Changes = changes
+	})
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"]}}`)
+	n := w.openPushed(t, "work").number
+	const path = "/api/v1/user/review-requests"
+	listed := func() answer {
+		r := w.get(t, path, sec)
+		if r.status != http.StatusOK {
+			t.Fatalf("GET %s = %d %s, want 200", path, r.status, r.body)
+		}
+		return r
+	}
+	want := listed().json["items"]
+	if items, _ := want.([]any); len(items) != 1 || items[0].(map[string]any)["number"] != float64(n) {
+		t.Fatalf("the list is %v, want the change %d alone", want, n)
+	}
+
+	// The changes of api are deleted while the list is read: it answers
+	// the state it began with, and the next one the state after.
+	gone := func(ctx context.Context) error {
+		return w.Store.Tx(ctx, func(tx *sql.Tx) error { return w.changes.WorkspaceDeleted(ctx, tx, "api") })
+	}
+	changes.gone.Store(&gone)
+	if got := listed().json["items"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("the list read while the changes were deleted is %v, want %v", got, want)
+	}
+	changes.gone.Store(nil)
+	if got := listed().json["items"]; !reflect.DeepEqual(got, []any{}) {
+		t.Errorf("the list once the changes are deleted is %v, want none", got)
+	}
+}
