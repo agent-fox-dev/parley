@@ -1010,6 +1010,28 @@ runs, as an assignment observer of the access service, when an agent is
 assigned to the workspace, unassigned from it or deleted. `POST …/policy/evaluate` previews
 what a set of paths or a change would need, without writing anything.
 
+The policy is also the writer of `parley.change.review_requested`, the
+event that tells an agent a version waits for its verdict
+(`requestReviews`, `internal/policy/review_requests.go`). It is written in
+the transaction that stores a landing, whoever stores it. The policy asks
+after each landing its own re-evaluations store. The landings the change
+component derives itself (a new version, a move between draft and open, a
+retarget, a restore, a mergeability check) reach it through a **landing
+observer**, which the hub registers on the change component while it is
+composed (the pattern of
+[ADR 08](adr/08-register-the-push-collaborators-on-the-ref-writer.md)) and
+whose error fails the transaction. For a new version the observer is told
+after the version observers, because one of them, the verdict carrier,
+stores the landing again with the verdicts of a patch-equivalent version:
+an agent whose carried verdict counts is not asked. That a request was
+written is kept in the table `change_review_requests`, by change, version
+and the agent's user id, so "once per agent and version" does not depend on
+the event log's retention; the rows go with their workspace
+([ADR 07](adr/07-register-the-teardown-collaborators-on-the-workspace-service.md)).
+`GET /user/review-requests` does not read that table: it answers from the
+stored landings of the workspaces the caller is assigned to, so it shows
+what waits now.
+
 Approvals and checks attach to a **version**, so evidence refers to exact
 commits. An **approval** is a user's verdict on a version. It counts when
 the user is among the rule's approvers and the verdict was not given with
