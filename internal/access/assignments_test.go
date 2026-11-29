@@ -27,7 +27,7 @@ import (
 // has no level on any of them. Each has an API key.
 type assignHub struct {
 	*accessHub
-	clock                      *testClock
+	clock                      *hubtest.JobClock
 	alice, bob, carol          string
 	aliceKey, bobKey, carolKey string
 }
@@ -35,7 +35,7 @@ type assignHub struct {
 func startAssignHub(t *testing.T) *assignHub {
 	t.Helper()
 	h := &assignHub{accessHub: &accessHub{}, clock: newTestClock()}
-	h.Hub = hubtest.StartWith(t, hubtest.Config{Now: h.clock.now})
+	h.Hub = hubtest.StartWith(t, hubtest.Config{Now: h.clock.Now})
 	h.alice, h.bob, h.carol = h.CreateUser(t, "alice"), h.CreateUser(t, "bob"), h.CreateUser(t, "carol")
 	h.aliceKey, h.bobKey, h.carolKey = h.IssueKey(t, h.alice), h.IssueKey(t, h.bob), h.IssueKey(t, h.carol)
 	org := h.CreateOrg(t, "team")
@@ -173,13 +173,13 @@ func TestAssign_StoresAnAgentOnceAndAnswersTheStoredAssignmentAfterwards(t *test
 		{"the admin token", "beta", "rev", rev, h.Token, h.aliceKey, nil},
 		{"a blocked agent", "acme", "idle", idle, h.aliceKey, h.Token, &h.alice},
 	} {
-		want := assignment{tt.username, tt.id, tt.by, timefmt.Format(h.clock.now())}
+		want := assignment{tt.username, tt.id, tt.by, timefmt.Format(h.clock.Now())}
 		first := h.call(t, http.MethodPut, agentOn(tt.slug, tt.username), tt.first, nil)
 		var got assignment
 		if first.status != http.StatusCreated || json.Unmarshal(first.body, &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: the assignment = %d %s, want 201 with %+v", tt.name, first.status, first.body, want)
 		}
-		h.clock.advance(time.Hour)
+		h.clock.Advance(time.Hour)
 		again := h.call(t, http.MethodPut, agentOn(tt.slug, tt.username), tt.again, nil)
 		if again.status != http.StatusOK || !bytes.Equal(again.body, first.body) {
 			t.Errorf("%s: the repeated assignment = %d %s, want 200 with the first answer, %s", tt.name, again.status, again.body, first.body)

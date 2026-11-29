@@ -107,13 +107,18 @@ grepping for declarations.
   `AddMember`, `AddWorkspace`, `CreateAgent`, which stores an agent of a
   manager, `AssignAgent`, which stores the assignment of an agent to a
   workspace, `Restart`, which stops the hub and serves
-  it again on the same data directory and port, and `RestartEnv`, which
-  does so with other variables added to the hub's environment),
+  it again on the same data directory and port, `RestartEnv`, which
+  does so with other variables added to the hub's environment, and
+  `MaintenancePass`, which runs one maintenance pass of a hub started
+  with `ManualMaintenance` and returns once it has ended),
   `hubtest.StartWith` does the same with a `hubtest.Config` (`Server`
   inside `[server]`, `TOML` after it, `Files` in the config dir, `Env`
   added to the hub's environment, `Compose` on the composition, `Now` the
   hub's clock, `MaintenanceInterval` the time between maintenance
-  passes), `hubtest.Serve` runs a hub
+  passes, `ManualMaintenance` to run a pass only when the test asks, with
+  the first pass of every run ended before `StartWith`, `Restart` and
+  `RestartEnv` return; a test that depends on what a pass does or must
+  not do uses it), `hubtest.Serve` runs a hub
   with the options a test gives until the test ends (its `Served` has
   `URL(path)` and `Call(t, method, path, credential, body)`, which sends a
   request with a bearer credential and returns the answer's status and

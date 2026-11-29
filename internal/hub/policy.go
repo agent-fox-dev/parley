@@ -23,10 +23,11 @@ const policyHook = "policy"
 // binding and access the shared checks decide, and the component, bound in
 // a start hook to the store, to the workspace records, to the users of the
 // identity records and the assignments of agents, to the event component,
-// to the change component, to the workspaces' repositories, to the hub's
-// clock and to its logger. Its evidence source is its own facts, the
-// verdicts and check results it records, registered in place of the one
-// that reads none; tests register their own on the instance after it.
+// to the change component, to the workspaces' repositories, to the access
+// rule's readable sets, to the hub's clock and to its logger. Its evidence
+// source is its own facts, the verdicts and check results it records,
+// registered in place of the one that reads none; tests register their own
+// on the instance after it.
 //
 // It comes before the change component's part, so that the component is
 // bound before the change component's own start hooks record versions,
@@ -58,10 +59,7 @@ func composePolicy(c *Composition) {
 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
 				return git.Open(ctx, c.workspaces.RepoPath(slug))
 			},
-			Covered: func(ctx context.Context, tokenID, slug string) ([]string, error) {
-				return c.access.CoveredSet(ctx, access.Caller{TokenID: tokenID, Workspace: slug})
-			},
-			Now: rt.Now, Logger: rt.Logger,
+			Readable: c.access.Readable, Now: rt.Now, Logger: rt.Logger,
 		}
 		for _, adjust := range c.policyAdjusters {
 			adjust(&d)
@@ -96,8 +94,8 @@ func composePolicy(c *Composition) {
 //
 // It registers the policy as the change component's landing observer too,
 // so that the agents a landing waits for are asked whoever stores it: the
-// change component tells it of the landings it derives itself, and the
-// policy asks them for the ones its own re-evaluations store.
+// change component tells it of the landings it derives itself and of those
+// the policy's own re-evaluations store.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
@@ -146,37 +144,25 @@ func (policyWorkspaces) Workspace(ctx context.Context, q policy.Querier, slug st
 
 // policyUsers answers what a policy document's validation asks about the
 // users it names, from the identity records and the assignments of agents
-// to workspaces: whether a user with that username exists, whatever its
-// status, since disabling or deleting a user later does not invalidate the
-// document either, whether it is an agent, and whether it is an agent
+// to workspaces: the kind of the user with that username, which says it
+// exists, whatever its status, since disabling or deleting a user later
+// does not invalidate the document either, and whether it is an agent
 // assigned to a workspace. Every lookup is by username alone, never by id
 // or e-mail, so that a reader trying out a candidate document cannot probe
 // the hub's e-mails and ids through it.
 type policyUsers struct{ q access.Querier }
 
-func (u policyUsers) UserExists(ctx context.Context, username string) (bool, error) {
-	_, found, err := u.user(ctx, username)
-	return found, err
-}
-
-func (u policyUsers) IsAgent(ctx context.Context, username string) (bool, error) {
-	user, found, err := u.user(ctx, username)
-	return found && user.Kind == identity.KindAgent, err
+func (u policyUsers) UserKind(ctx context.Context, username string) (string, error) {
+	user, err := identity.UserByUsername(ctx, u.q, username)
+	if errors.Is(err, identity.ErrNotFound) {
+		return "", nil
+	}
+	return user.Kind, err
 }
 
 func (u policyUsers) AssignedAgent(ctx context.Context, slug, username string) (bool, error) {
 	_, assigned, err := access.AssignedAgent(ctx, u.q, slug, username)
 	return assigned, err
-}
-
-// user reads the user with exactly the username; found is false when
-// nobody has it.
-func (u policyUsers) user(ctx context.Context, username string) (identity.User, bool, error) {
-	user, err := identity.UserByUsername(ctx, u.q, username)
-	if errors.Is(err, identity.ErrNotFound) {
-		return identity.User{}, false, nil
-	}
-	return user, err == nil, err
 }
 
 // Policy returns the hub's policy component, which serves once its start

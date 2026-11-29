@@ -519,15 +519,7 @@ func (w *world) set(t testing.TB, slug, column, value string) {
 // reached by no ref, and returns its id.
 func commit(t *testing.T, dir, parent, file, content string) string {
 	t.Helper()
-	const tmp = "refs/scm-test/new"
-	stream := "commit " + tmp + "\n" + testCommitter + "data 4\nnext\nfrom " + parent + "\nM 100644 inline " + file + "\n" +
-		"data " + strconv.Itoa(len(content)) + "\n" + content + "\n"
-	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
-		t.Fatal(err)
-	}
-	id := strings.TrimSpace(gitrepotest.Git(t, dir, "rev-parse", tmp))
-	gitrepotest.Git(t, dir, "update-ref", "-d", tmp)
-	return id
+	return gitrepotest.CommitOn(t, dir, "", parent, "next", map[string]string{file: content})
 }
 
 // reply is an answer of the hub, its body read and, when it is a JSON

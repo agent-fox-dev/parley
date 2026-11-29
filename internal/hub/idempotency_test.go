@@ -5,32 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/hub"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server"
 )
-
-// clock is a time the test advances.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
 
 // thingsRoute composes a create route POST /api/v1/things whose token is
 // shown once, and an authenticator that reports caller u1. Its handler counts
@@ -85,7 +67,7 @@ func postThing(t *testing.T, r *running, key string) thing {
 func TestRun_ReplaysAnIdempotentCreateRecordedBeforeARestart(t *testing.T) {
 	t.Parallel()
 	dir := workDir(t, localConfig)
-	clk := &clock{now: time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)}
+	clk := hubtest.NewClock(time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC))
 
 	var before atomic.Int64
 	first := startHub(t, hub.Options{WorkDir: dir, Now: clk.Now, Compose: thingsRoute(&before)})

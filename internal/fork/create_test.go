@@ -64,7 +64,7 @@ func TestCreate_Defaults(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, nil)
 	slug := regexp.MustCompile(`^demo--[a-z0-9]{8}$`)
-	expires := timefmt.Format(w.clock().Add(7 * 24 * time.Hour))
+	expires := timefmt.Format(w.clock.Now().Add(7 * 24 * time.Hour))
 	for name, body := range map[string]any{
 		"absent": nil, "empty without a length": io.MultiReader(), "empty": "{}", "unknown member": `{"colour":"red"}`,
 		"null members": `{"name":null,"ref":null,"ttl":null,"auto_change":null,"token":null,"purpose":null,"session_id":null,"sandbox":null}`,

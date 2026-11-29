@@ -13,7 +13,9 @@ import (
 // base, the clock the test gives the hub, plus what Advance has added, and
 // its timers fire only when Advance reaches them, so that the queue passes
 // on its interval or ends a stop's grace only when the test makes it. A
-// hub that should see the time Advance adds is given Now as its clock.
+// hub that should see the time Advance adds is given Now as its clock. It
+// serves too as the settable clock of a test that has no job timers: one
+// from NewClock stands still until Advance or Set moves it.
 type JobClock struct {
 	base   func() time.Time
 	mu     sync.Mutex
@@ -30,6 +32,12 @@ func NewJobClock(base func() time.Time) *JobClock {
 		base = time.Now
 	}
 	return &JobClock{base: base, timers: map[*jobTimer]bool{}, armed: map[time.Duration]chan struct{}{}}
+}
+
+// NewClock returns a job clock that stands at at until Advance or Set
+// moves it.
+func NewClock(at time.Time) *JobClock {
+	return NewJobClock(func() time.Time { return at })
 }
 
 // Now is the clock's time.
@@ -60,6 +68,20 @@ func (c *JobClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.offset += d
+	c.fireLocked()
+}
+
+// Set puts the clock at at, forward or back, and fires the timers that are
+// then due. A clock on a base that moves goes on from at as the base moves.
+func (c *JobClock) Set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offset = at.Sub(c.base())
+	c.fireLocked()
+}
+
+// fireLocked fires the timers that are due at the clock's time.
+func (c *JobClock) fireLocked() {
 	now := c.base().Add(c.offset)
 	for t := range c.timers {
 		if !t.at.After(now) {

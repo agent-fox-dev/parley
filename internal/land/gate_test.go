@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/land"
 )
 
@@ -53,7 +54,7 @@ func TestRun_AsksTheGateOnceForEachChangeAndNotAgainOnARetry(t *testing.T) {
 	gate.answer(ch.Number, land.GateAnswer{Status: change.LandingReady, Revision: 7})
 	land.SetSeams(w.land, land.Seams{BeforeSwap: func(_ context.Context, _ string, try int) {
 		if try == 1 {
-			commit(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
 		}
 	}})
 

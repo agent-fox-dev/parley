@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sync"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
@@ -17,16 +18,16 @@ type EventWriter interface {
 }
 
 // Users is what the validator asks about the users a document names, each
-// by exactly the username and whatever the user's status: whether a user
-// record exists, whether the user is an agent, and whether the user is an
+// by exactly the username and whatever the user's status: the kind of the
+// user, which says whether a user record exists, and whether the user is an
 // agent assigned to a workspace. A failure of a lookup is returned as an
-// error, never as false, so that a document is not refused for a user or
-// an assignment the store could not read.
+// error, never as a missing user, so that a document is not refused for a
+// user or an assignment the store could not read.
 type Users interface {
-	UserExists(ctx context.Context, username string) (bool, error)
-	// IsAgent reports whether the user username is an agent; it is false
-	// when nobody has the username.
-	IsAgent(ctx context.Context, username string) (bool, error)
+	// UserKind is the kind of the user username, identity.KindPerson or
+	// identity.KindAgent, read from one record; it is "" when nobody has
+	// the username.
+	UserKind(ctx context.Context, username string) (string, error)
 	// AssignedAgent reports whether username is that of an agent assigned
 	// to the workspace slug.
 	AssignedAgent(ctx context.Context, slug, username string) (bool, error)
@@ -56,13 +57,16 @@ type WorkspaceReader interface {
 // Changes is what the policy reads and writes of the change records, which
 // the change component keeps: the numbers of a workspace's draft and open
 // changes, a change, its versions with the credential that created each,
-// the cause it cannot land for whatever the policy requires, its landing,
+// one of its versions alone (found is false for a version it does not
+// have), the cause it cannot land for whatever the policy requires, its
+// landing,
 // and the announcement step that is the one writer of parley.change.ready.
 // Every call goes through the caller's querier or transaction.
 type Changes interface {
 	DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error)
 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
+	ReadVersion(ctx context.Context, q change.Querier, workspace string, number, version int64) (change.Version, bool, error)
 	LandingCause(ctx context.Context, q change.Querier, ch change.Change) (*string, error)
 	SetLanding(ctx context.Context, tx *sql.Tx, workspace string, number int64, l change.Landing) error
 	AnnounceLandable(ctx context.Context, tx *sql.Tx, workspace string, number int64) error
@@ -71,10 +75,10 @@ type Changes interface {
 // Repos opens the repository of the workspace slug.
 type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 
-// Covered returns the workspaces the binding of the token tokenID, bound to
-// the workspace slug, reaches in full: what a route that names no workspace
-// confines its answer to for such a caller.
-type Covered func(ctx context.Context, tokenID, slug string) ([]string, error)
+// Readable returns the readable set of the caller c, the access rule's:
+// what a route that names no workspace confines its answer to, cut down,
+// for a token bound to a workspace, to the workspaces its binding covers.
+type Readable func(ctx context.Context, c access.Caller) (access.ReadableSet, error)
 
 // ChangeFacts is what the evaluator knows of a change besides its files.
 type ChangeFacts struct {

@@ -282,7 +282,7 @@ type patchHub struct {
 func startPatchHub(t *testing.T, adjust ...func(d *carrypatch.Deps)) *patchHub {
 	t.Helper()
 	h := &patchHub{
-		addHub:   &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond)},
+		addHub:   &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond))},
 		rebuilds: &recordingRebuilds{},
 		caBundle: filepath.Join(t.TempDir(), "ca-bundle.pem"),
 	}
@@ -290,7 +290,7 @@ func startPatchHub(t *testing.T, adjust ...func(d *carrypatch.Deps)) *patchHub {
 		t.Fatal(err)
 	}
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now: h.clock,
+		Now: h.clock.Now,
 		// The order tests send thousands of requests as one caller, more
 		// than the rate limit lets through.
 		TOML: "[limits]\nrequests_per_minute = 0\n",
@@ -756,13 +756,13 @@ type rebuildHub struct {
 func startRebuildHub(t *testing.T) *rebuildHub {
 	t.Helper()
 	h := &rebuildHub{
-		addHub: &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond)},
+		addHub: &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond))},
 		runner: &rebuildRunner{attempts: map[string]*rebuildAttempt{}, calls: map[string]int{}, done: make(chan struct{})},
 	}
 	// The queue's timers never fire: the test does not advance its clock.
-	clock := hubtest.NewJobClock(h.clock)
+	clock := hubtest.NewJobClock(h.clock.Now)
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now:  h.clock,
+		Now:  h.clock.Now,
 		TOML: "[limits]\nrequests_per_minute = 0\n",
 		Compose: func(c *hub.Composition) {
 			h.comp, h.queue = c.CarryPatch(), c.Jobs()
@@ -1141,7 +1141,7 @@ func (h *rebuildHub) fail(t *testing.T, id string, n int) {
 	t.Helper()
 	for range n {
 		h.attempt(t, id, errors.New("fetch failed"))
-		h.advance(h.job(t, id).NextAttemptAt.Sub(h.clock()))
+		h.clock.Set(*h.job(t, id).NextAttemptAt)
 	}
 }
 

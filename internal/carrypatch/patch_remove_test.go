@@ -33,7 +33,7 @@ func TestDeletePatch_SoftDeletes(t *testing.T) {
 			branch := ps[c.letter].BranchName
 			refs := []string{"refs/heads/" + branch, carrypatch.ReplacedRefPrefix + branch}
 			before := []string{refIn(dir, refs[0]), refIn(dir, refs[1])}
-			h.advance(time.Minute)
+			h.clock.Advance(time.Minute)
 
 			r := h.remove(t, slug, ps[c.letter].ID, nil)
 			if r.status != http.StatusNoContent || len(r.raw) != 0 {
@@ -114,7 +114,7 @@ func TestDeletePatch_TwiceIsANoOp(t *testing.T) {
 		t.Fatalf("DELETE B = %d %s, want 204", r.status, r.raw)
 	}
 	before, n := h.get(t, path), len(h.patchEvents(t, "carry", "parley.patch.delete"))
-	h.advance(time.Hour)
+	h.clock.Advance(time.Hour)
 	if r := h.remove(t, "carry", ps["B"].ID, nil); r.status != http.StatusNoContent || len(r.raw) != 0 {
 		t.Errorf("DELETE of a deleted patch = %d %q, want 204 with an empty body", r.status, r.raw)
 	}
@@ -158,7 +158,7 @@ func TestRestorePatch_AppendsAsActive(t *testing.T) {
 			slug := fmt.Sprintf("restore-%d", i)
 			ps := h.carryList(t, slug, workspace.StatusReady, workspace.MarkerNone)
 			w.delete(t, slug, ps)
-			h.advance(time.Minute)
+			h.clock.Advance(time.Minute)
 			r := h.restore(t, slug, ps["A"].ID, nil)
 			if r.status != http.StatusOK || r.patch["status"] != "active" || r.patch["position"] != float64(3) ||
 				r.patch["deleted_at"] != nil || !reflect.DeepEqual(r.patch["conflict_files"], []any{}) || r.patch["updated_at"] != h.stamp() {

@@ -26,7 +26,7 @@ import (
 func TestPurgeDeletedPatches_RemovesThePatchesDeletedMoreThanSevenDaysAgo(t *testing.T) {
 	t.Parallel()
 	h := startPurgeHub(t)
-	now := h.clock()
+	now := h.clock.Now()
 	h.add(t, "a", workspace.ModeCarryPatch, workspace.StatusReady, workspace.MarkerNone)
 	h.add(t, "b", workspace.ModeCarryPatch, workspace.StatusArchived, workspace.MarkerNone)
 	day := 24 * time.Hour
@@ -103,7 +103,7 @@ func TestPurgeDeletedPatches_RemovesThePatchesDeletedMoreThanSevenDaysAgo(t *tes
 func TestPurgeDeletedPatches_DeletesTheBackupRefWhenNoLivePatchUsesTheBranch(t *testing.T) {
 	t.Parallel()
 	h := startPurgeHub(t)
-	now := h.clock()
+	now := h.clock.Now()
 	h.add(t, "demo", workspace.ModeCarryPatch, workspace.StatusReady, workspace.MarkerNone)
 	dir := h.purgeCopy(t, "demo", "p-old", "p-reused", "p-live")
 	before := gitrepotest.Refs(t, dir, "")
@@ -130,7 +130,7 @@ func TestPurgeDeletedPatches_DeletesTheBackupRefWhenNoLivePatchUsesTheBranch(t *
 func TestPurgeDeletedPatches_RemovesTheRecordsOfAWorkspaceWithoutACopy(t *testing.T) {
 	t.Parallel()
 	h := startPurgeHub(t)
-	now := h.clock()
+	now := h.clock.Now()
 	rows := []struct {
 		slug   string
 		status workspace.Status
@@ -163,7 +163,7 @@ func TestPurgeDeletedPatches_RemovesTheRecordsOfAWorkspaceWithoutACopy(t *testin
 func TestPurgeDeletedPatches_LetsARestoreAtTheSameMomentWin(t *testing.T) {
 	t.Parallel()
 	h := startPurgeHub(t)
-	now := h.clock()
+	now := h.clock.Now()
 	h.add(t, "demo", workspace.ModeCarryPatch, workspace.StatusReady, workspace.MarkerNone)
 	dir := h.purgeCopy(t, "demo", "p-old")
 	backup := carrypatch.ReplacedRefPrefix + "p-old"
@@ -235,7 +235,7 @@ func TestPurgeDeletedPatches_LetsARestoreAtTheSameMomentWin(t *testing.T) {
 func TestPurgeDeletedPatches_KeepsAPatchItCannotRemoveAndPurgesTheOthers(t *testing.T) {
 	t.Parallel()
 	h := startPurgeHub(t)
-	now := h.clock()
+	now := h.clock.Now()
 	cases := []struct {
 		name string
 		// fault makes the removal of the patch p of the workspace whose copy
@@ -333,11 +333,11 @@ type purgeHub struct {
 
 func startPurgeHub(t *testing.T) *purgeHub {
 	t.Helper()
-	h := &purgeHub{addHub: &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond)}}
+	h := &purgeHub{addHub: &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond))}}
 	passed := make(chan struct{})
 	var once sync.Once
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now: h.clock,
+		Now: h.clock.Now,
 		Compose: func(c *hub.Composition) {
 			h.comp = c.CarryPatch()
 			// Tasks of names the maintenance loop does not know run last in a

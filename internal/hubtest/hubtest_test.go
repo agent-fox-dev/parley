@@ -1,6 +1,7 @@
 package hubtest_test
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
@@ -108,4 +110,36 @@ func TestRestart_HoldsThePortWhileTheHubIsDown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A hub whose maintenance the test drives passes once as it starts and once
+// as it restarts, each pass ended before the call returns, and otherwise only
+// when MaintenancePass asks, which returns once that pass has ended.
+func TestMaintenancePass_RunsOnePassAndReturnsOnceItHasEnded(t *testing.T) {
+	var passes atomic.Int32
+	h := hubtest.StartWith(t, hubtest.Config{ManualMaintenance: true, MaintenanceInterval: time.Millisecond,
+		Compose: func(c *hub.Composition) {
+			c.AddMaintenanceTask("counted", func(context.Context, *hub.Runtime) error {
+				// A pass that takes a while, so that a return before its end
+				// shows.
+				time.Sleep(20 * time.Millisecond)
+				passes.Add(1)
+				return nil
+			})
+		}})
+	check := func(when string, want int32) {
+		t.Helper()
+		if got := passes.Load(); got != want {
+			t.Errorf("%s: %d passes, want %d", when, got, want)
+		}
+	}
+	check("after the start", 1)
+	h.MaintenancePass(t)
+	check("after a pass", 2)
+	h.MaintenancePass(t)
+	check("after another pass", 3)
+	h.Restart(t)
+	check("after a restart", 4)
+	time.Sleep(50 * time.Millisecond)
+	check("with no pass asked for", 4)
 }

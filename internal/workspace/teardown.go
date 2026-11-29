@@ -64,13 +64,10 @@ type ForkRemover interface {
 // an archive and a delete then touch the workspace records alone.
 // Registration is safe from several goroutines.
 type Teardown struct {
-	mu        sync.RWMutex
-	revoker   TokenRevoker
-	removers  []Remover
-	closer    SessionCloser
-	sandboxes SandboxRemover
-	observers []ArchiveObserver
-	forks     ForkRemover
+	mu sync.RWMutex
+	// co are the registered collaborators, which an operation reads once,
+	// as a snapshot.
+	co teardownSet
 }
 
 // RegisterTokenRevoker makes r the token revoker, replacing the one
@@ -78,7 +75,7 @@ type Teardown struct {
 func (t *Teardown) RegisterTokenRevoker(r TokenRevoker) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.revoker = r
+	t.co.revoker = r
 }
 
 // RegisterRemover adds fn to the removers of owned data, after those
@@ -89,7 +86,7 @@ func (t *Teardown) RegisterRemover(fn Remover) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.removers = append(t.removers, fn)
+	t.co.removers = append(t.co.removers, fn)
 }
 
 // RegisterSessionCloser makes c the session closer, replacing the one
@@ -97,7 +94,7 @@ func (t *Teardown) RegisterRemover(fn Remover) {
 func (t *Teardown) RegisterSessionCloser(c SessionCloser) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.closer = c
+	t.co.closer = c
 }
 
 // RegisterSandboxRemover makes r the sandbox remover, replacing the one
@@ -105,7 +102,7 @@ func (t *Teardown) RegisterSessionCloser(c SessionCloser) {
 func (t *Teardown) RegisterSandboxRemover(r SandboxRemover) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.sandboxes = r
+	t.co.sandboxes = r
 }
 
 // RegisterArchiveObserver adds o to the observers an archive tells, after
@@ -116,7 +113,7 @@ func (t *Teardown) RegisterArchiveObserver(o ArchiveObserver) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.observers = append(t.observers, o)
+	t.co.observers = append(t.co.observers, o)
 }
 
 // RegisterForkRemover makes f the fork remover, replacing the one
@@ -124,10 +121,11 @@ func (t *Teardown) RegisterArchiveObserver(o ArchiveObserver) {
 func (t *Teardown) RegisterForkRemover(f ForkRemover) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.forks = f
+	t.co.forks = f
 }
 
-// teardownSet is what a Teardown holds at one moment, for one operation.
+// teardownSet is the collaborators of a Teardown, and, as a snapshot, what
+// it holds at one moment, for one operation.
 type teardownSet struct {
 	revoker   TokenRevoker
 	removers  []Remover
@@ -142,8 +140,9 @@ type teardownSet struct {
 func (t *Teardown) snapshot() teardownSet {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return teardownSet{revoker: t.revoker, removers: slices.Clone(t.removers), closer: t.closer,
-		sandboxes: t.sandboxes, observers: slices.Clone(t.observers), forks: t.forks}
+	set := t.co
+	set.removers, set.observers = slices.Clone(set.removers), slices.Clone(set.observers)
+	return set
 }
 
 // Teardown is the service's collaborator set, which the hub's composition

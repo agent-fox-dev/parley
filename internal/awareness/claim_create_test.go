@@ -15,6 +15,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/awareness"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -22,7 +23,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 func TestCreateClaim_StoresTheClaimAndAnswersItsActivity(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	s := newServedWith(t, servedConfig{Now: (&clock{now: at}).Now})
+	s := newServedWith(t, servedConfig{Now: hubtest.NewClock(at).Now})
 	s.version(s.touching(1, 1, "", "api/a.go"))
 	s.pass()
 	stamp := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
@@ -255,7 +256,7 @@ func TestCreateClaim_RefusesAClaimOverTheLimits(t *testing.T) {
 	t.Parallel()
 	t.Run("workspace", func(t *testing.T) {
 		t.Parallel()
-		clk := &clock{now: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
+		clk := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
 		s := newServedWith(t, servedConfig{TOML: "[awareness]\nmax_claims_per_workspace = 3\n", Now: clk.Now})
 		s.hub.AddWorkspace(t, access.Record{Slug: "demo-fork", OwnerID: s.owner, OrgID: s.org, Kind: access.KindFork,
 			ParentSlug: "demo", Status: access.StatusReady})
@@ -298,7 +299,7 @@ func TestCreateClaim_RefusesAClaimOverTheLimits(t *testing.T) {
 
 		// The short claim is past its expires_at, which no expiry run has
 		// stored yet.
-		clk.advance(6 * time.Minute)
+		clk.Advance(6 * time.Minute)
 		s.createClaim(t, "demo", body)
 		refused("demo")
 	})

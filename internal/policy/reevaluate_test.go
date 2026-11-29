@@ -1,18 +1,23 @@
 package policy_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
 
@@ -72,8 +77,14 @@ func only(l map[string]any) map[string]any {
 // and fails the test unless it answers 200.
 func (w *world) putPolicy(t *testing.T, doc string) {
 	t.Helper()
-	if r := w.put(t, "/api/v1/workspaces/api/policy", w.danaKey, doc, ""); r.status != http.StatusOK {
-		t.Fatalf("PUT the policy = %d %s, want 200", r.status, r.body)
+	w.putPolicyIn(t, "api", doc)
+}
+
+// putPolicyIn is putPolicy for the workspace slug.
+func (w *world) putPolicyIn(t *testing.T, slug, doc string) {
+	t.Helper()
+	if r := w.put(t, "/api/v1/workspaces/"+slug+"/policy", w.danaKey, doc, ""); r.status != http.StatusOK {
+		t.Fatalf("PUT the policy of %s = %d %s, want 200", slug, r.status, r.body)
 	}
 }
 
@@ -662,5 +673,324 @@ func TestEvaluateLanding_AnswersForAVersionTheHubRecordsAsItStarts(t *testing.T)
 		!strings.Contains(string(ch.Landing.Requirements[0]), `"rule":"docs"`) {
 		t.Errorf("after the restart the change is at version %d with landing %s %s, want version 2 ready on docs",
 			ch.Version, ch.Landing.Status, ch.Landing.Requirements)
+	}
+}
+
+// updatedAt is the stored instant of the last write to the change number
+// of the workspace slug, in nanoseconds.
+func (w *world) updatedAt(t *testing.T, slug string, number int64) int64 {
+	t.Helper()
+	var at int64
+	if err := w.Store.Main().QueryRow(`SELECT updated_at FROM changes WHERE workspace_slug = ? AND number = ?`, slug, number).Scan(&at); err != nil {
+		t.Fatalf("read updated_at of %s: %v", change.Ref(slug, number), err)
+	}
+	return at
+}
+
+// assignedUsernames are the usernames of the agents assigned to the
+// workspace slug, as its list answers them to dana.
+func (w *world) assignedUsernames(t *testing.T, slug string) []string {
+	t.Helper()
+	r := w.get(t, "/api/v1/workspaces/"+slug+"/agents", w.danaKey)
+	items, ok := r.json["items"].([]any)
+	if r.status != http.StatusOK || !ok {
+		t.Fatalf("GET the agents of %s = %d %s, want 200 with a page", slug, r.status, r.body)
+	}
+	names := []string{}
+	for _, it := range items {
+		names = append(names, it.(map[string]any)["username"].(string))
+	}
+	return names
+}
+
+// watchedEvidence is the hub's own evidence source, which notes the number
+// of each change it is asked about and fails for the change fail.
+type watchedEvidence struct {
+	inner policy.Evidence
+	mu    sync.Mutex
+	fail  int64
+	asked []int64
+}
+
+func (e *watchedEvidence) Evidence(ctx context.Context, q policy.Querier, in policy.EvidenceQuery) (policy.EvidenceAnswer, error) {
+	e.mu.Lock()
+	e.asked = append(e.asked, in.Number)
+	fail := e.fail
+	e.mu.Unlock()
+	if in.Number == fail {
+		return policy.EvidenceAnswer{}, errors.New("the evidence cannot be read")
+	}
+	return e.inner.Evidence(ctx, q, in)
+}
+
+// watch installs, in place of the hub's evidence source, one that reads as
+// it does, notes what it is asked and fails for the change fail, 0 for
+// none.
+func (w *world) watch(fail int64) *watchedEvidence {
+	e := &watchedEvidence{inner: w.policy.Facts(), fail: fail}
+	w.policy.RegisterEvidence(e)
+	return e
+}
+
+// numbers are the changes the source was asked about, in order.
+func (e *watchedEvidence) numbers() []int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.asked)
+}
+
+func TestPolicy_RemovingAnAssignmentEvaluatesTheWorkspacesChangesAgainAndKeepsThePolicy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, deployNeedsSec)
+
+	// One change lands on the agent's approval before the others exist.
+	landed := w.openIn(t, "api", "api", "done", map[string]string{"deploy/done": "done\n"})
+	w.checked(t, "api", landed)
+	w.give(t, landed, sec, approves)
+	if status, a := w.land(t, "api", landed, w.danaKey, nil); status != http.StatusOK || a["status"] != "landed" {
+		t.Fatalf("land of the approved change = %d %v, want 200 landed", status, a)
+	}
+
+	forked := w.openIn(t, "api", "api--f1", "forked", map[string]string{"deploy/forked": "forked\n"})
+	own := w.openIn(t, "api", "api", "own", map[string]string{"deploy/own": "own\n"})
+	draft := w.openIn(t, "api", "api", "draft", map[string]string{"deploy/draft": "draft\n"}, func(in *change.OpenInput) { in.Draft = true })
+	for _, n := range []int64{forked, own, draft} {
+		w.checked(t, "api", n)
+		w.give(t, n, sec, approves)
+	}
+	w.wantLanding(t, "before", "api", forked, change.LandingReady, "deploy", "sec", "approved")
+	w.wantLanding(t, "before", "api", own, change.LandingReady, "deploy", "sec", "approved")
+	w.wantLanding(t, "before", "api", draft, change.LandingBlocked, "deploy", "sec", "approved")
+	closed := w.landingIn(t, "api", landed)
+	_, policyBefore := w.Call(t, http.MethodGet, policyPath, w.danaKey, nil)
+	updates := len(w.eventsAfter(t, 0, eventUpdate))
+	seen := w.watch(0)
+
+	w.remove(t, agentsPath("api", "sec"), w.danaKey)
+
+	w.wantLanding(t, "after", "api", forked, change.LandingPending, "deploy", "sec", "pending")
+	w.wantLanding(t, "after", "api", own, change.LandingPending, "deploy", "sec", "pending")
+	w.wantLanding(t, "after", "api", draft, change.LandingBlocked, "deploy", "sec", "pending")
+	if got := seen.numbers(); !slices.Equal(got, []int64{forked, own, draft}) {
+		t.Errorf("the removal evaluated the changes %v, want %v in that order", got, []int64{forked, own, draft})
+	}
+	if got := w.landingIn(t, "api", landed); !reflect.DeepEqual(got, closed) {
+		t.Errorf("the landing of the landed change is %v, was %v", got, closed)
+	}
+	status, policyAfter := w.Call(t, http.MethodGet, policyPath, w.danaKey, nil)
+	if status != http.StatusOK || !bytes.Equal(policyAfter, policyBefore) || !bytes.Contains(policyAfter, []byte(`"agents":["sec"]`)) {
+		t.Errorf("GET the policy = %d %s, want it as before, naming sec: %s", status, policyAfter, policyBefore)
+	}
+	if got := len(w.eventsAfter(t, 0, eventUpdate)); got != updates {
+		t.Errorf("%d parley.policy.update events, want the %d of before", got, updates)
+	}
+}
+
+// An owner shuts a reviewer out of an archived workspace too, and the
+// changes that were open when it was archived wait for the agent again.
+func TestPolicy_RemovingAnAssignmentOnAnArchivedWorkspaceEvaluatesItsChangesAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, deployNeedsSec)
+	n := w.openIn(t, "api", "api", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "api", n)
+	w.give(t, n, sec, approves)
+	w.wantLanding(t, "before", "api", n, change.LandingReady, "deploy", "sec", "approved")
+	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/api/archive", w.danaKey, nil); status != http.StatusOK {
+		t.Fatalf("POST the archive of api = %d %s, want 200", status, body)
+	}
+
+	w.remove(t, agentsPath("api", "sec"), w.danaKey)
+
+	w.wantLanding(t, "after", "api", n, change.LandingPending, "deploy", "sec", "pending")
+}
+
+func TestPolicy_DeletingAnAgentEvaluatesTheChangesOfEveryWorkspaceItWasAssignedTo(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// request is the delete: its path and its credential.
+		request func(w *world, bossKey string) (path, credential string)
+	}{
+		{"by its manager", func(_ *world, bossKey string) (string, string) { return "/api/v1/user/agents/sec", bossKey }},
+		{"by an admin", func(w *world, _ string) (string, string) { return "/api/v1/users/sec", w.Token }},
+		{"with its manager", func(w *world, _ string) (string, string) { return "/api/v1/users/boss", w.Token }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			boss := w.CreateUser(t, "boss")
+			// sec is assigned to api and web, and not to other.
+			_, sec := w.agent(t, boss, "sec")
+			w.assigned(t, "web", "sec")
+			w.addRepository(t, "other", w.dana, w.org)
+			changes := map[string]int64{}
+			for _, slug := range []string{"api", "web", "other"} {
+				if slug != "other" {
+					w.putPolicyIn(t, slug, `{"default": {"agents": ["sec"]}}`)
+				}
+				n := w.openIn(t, slug, slug, "work", map[string]string{"work.txt": "work\n"})
+				w.checked(t, slug, n)
+				changes[slug] = n
+			}
+			for _, slug := range []string{"api", "web"} {
+				w.giveIn(t, slug, changes[slug], sec, approves)
+				w.wantLanding(t, "before", slug, changes[slug], change.LandingReady, "default", "sec", "approved")
+			}
+			untouched := w.updatedAt(t, "other", changes["other"])
+			policies := map[string][]byte{}
+			for _, slug := range []string{"api", "web"} {
+				_, policies[slug] = w.Call(t, http.MethodGet, "/api/v1/workspaces/"+slug+"/policy", w.danaKey, nil)
+			}
+			updates := len(w.eventsAfter(t, 0, eventUpdate))
+
+			path, credential := tc.request(w, w.IssueKey(t, boss))
+			w.remove(t, path, credential)
+
+			for _, slug := range []string{"api", "web"} {
+				w.wantLanding(t, "after", slug, changes[slug], change.LandingPending, "default", "sec", "pending")
+				status, after := w.Call(t, http.MethodGet, "/api/v1/workspaces/"+slug+"/policy", w.danaKey, nil)
+				if status != http.StatusOK || !bytes.Equal(after, policies[slug]) || !bytes.Contains(after, []byte(`"agents":["sec"]`)) {
+					t.Errorf("GET the policy of %s = %d %s, want it as before, naming sec: %s", slug, status, after, policies[slug])
+				}
+			}
+			if got := len(w.eventsAfter(t, 0, eventUpdate)); got != updates {
+				t.Errorf("%d parley.policy.update events, want the %d of before", got, updates)
+			}
+			if got := w.updatedAt(t, "other", changes["other"]); got != untouched {
+				t.Errorf("the change of a workspace sec was not assigned to was written: updated_at %d, was %d", got, untouched)
+			}
+		})
+	}
+}
+
+func TestPolicy_AssigningAnAgentEvaluatesTheWorkspacesChangesAgainAndAnnouncesWhatBecomesReady(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, deployNeedsSec)
+	n := w.openIn(t, "api", "api", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "api", n)
+	w.give(t, n, sec, approves)
+	w.remove(t, agentsPath("api", "sec"), w.danaKey)
+	w.wantLanding(t, "while sec is not assigned", "api", n, change.LandingPending, "deploy", "sec", "pending")
+	announced := len(w.readyEvents(t, 0, n))
+
+	if status, body := w.assign(t, "api", "sec"); status != http.StatusCreated {
+		t.Fatalf("PUT the assignment of sec = %d %s, want 201", status, body)
+	}
+	w.wantLanding(t, "once sec is assigned again", "api", n, change.LandingReady, "deploy", "sec", "approved")
+	if got := len(w.readyEvents(t, 0, n)); got != announced+1 {
+		t.Errorf("%d parley.change.ready events of the change, want one more than the %d of before", got, announced)
+	}
+
+	written := w.updatedAt(t, "api", n)
+	if status, body := w.assign(t, "api", "sec"); status != http.StatusOK {
+		t.Fatalf("PUT the assignment of sec again = %d %s, want 200", status, body)
+	}
+	if got := w.updatedAt(t, "api", n); got != written {
+		t.Errorf("a repeated assignment wrote the change: updated_at %d, was %d", got, written)
+	}
+	if got := len(w.readyEvents(t, 0, n)); got != announced+1 {
+		t.Errorf("%d parley.change.ready events of the change after a repeated assignment, want %d", got, announced+1)
+	}
+}
+
+func TestPolicy_AssigningAnAgentAsksItOnceForTheChangeThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	secID, _ := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, deployNeedsSec)
+	unassigned := func(t *testing.T) {
+		t.Helper()
+		w.remove(t, agentsPath("api", "sec"), w.danaKey)
+	}
+	// asked is how many review requests ask sec, by its id, for version 1
+	// of the change n.
+	asked := func(t *testing.T, n int64) int {
+		t.Helper()
+		got := 0
+		for _, q := range w.requests(t, 0) {
+			if q.Workspace != nil && *q.Workspace == "api" && q.meta["number"] == float64(n) && q.meta["version"] == 1.0 &&
+				q.meta["agent"] == "sec" && q.meta["agent_id"] == secID {
+				got++
+			}
+		}
+		return got
+	}
+
+	// The policy names sec, which is assigned to no workspace when the
+	// change is opened.
+	unassigned(t)
+	n := w.openIn(t, "api", "api", "work", map[string]string{"deploy/work": "work\n"})
+	w.checked(t, "api", n)
+	w.wantLanding(t, "while sec is not assigned", "api", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 0 {
+		t.Fatalf("%d review requests for sec while it is not assigned, want none", got)
+	}
+
+	w.assigned(t, "api", "sec")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec once it is assigned, want exactly 1", got)
+	}
+
+	unassigned(t)
+	w.assigned(t, "api", "sec")
+	w.wantLanding(t, "once sec is assigned a second time", "api", n, change.LandingPending, "deploy", "sec", "pending")
+	if got := asked(t, n); got != 1 {
+		t.Errorf("%d review requests for sec after it was unassigned and assigned again, want the 1 of before", got)
+	}
+}
+
+func TestPolicy_AnAssignmentChangeFailsAsAWholeWhenAChangeCannotBeEvaluatedAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, method, path string
+	}{
+		{"an assignment is removed", http.MethodDelete, agentsPath("api", "sec")},
+		{"an agent is assigned", http.MethodPut, agentsPath("api", "rev")},
+		{"an agent is deleted", http.MethodDelete, "/api/v1/user/agents/sec"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			secID, sec := w.agent(t, w.dana, "sec")
+			w.unassignedAgent(t, w.dana, "rev")
+			w.putPolicy(t, deployNeedsSec)
+			first := w.openIn(t, "api", "api", "first", map[string]string{"deploy/first": "first\n"})
+			second := w.openIn(t, "api", "api", "second", map[string]string{"deploy/second": "second\n"})
+			before := map[int64]map[string]any{}
+			for _, n := range []int64{first, second} {
+				w.checked(t, "api", n)
+				w.give(t, n, sec, approves)
+				before[n] = w.answered(t, "api", n)
+			}
+			// The first change is evaluated and stored before the second
+			// fails the pass.
+			w.watch(second)
+
+			r := w.send(t, tc.method, tc.path, w.danaKey, nil, nil)
+
+			if r.status != http.StatusInternalServerError || r.errorType() != "internal" {
+				t.Fatalf("%s %s = %d %s, want 500 internal", tc.method, tc.path, r.status, r.body)
+			}
+			if got := w.assignedUsernames(t, "api"); !slices.Equal(got, []string{"sec"}) {
+				t.Errorf("the agents assigned to api are %v, want sec alone", got)
+			}
+			if u, err := identity.UserByUsername(context.Background(), w.Store.Main(), "sec"); err != nil || u.ID != secID {
+				t.Errorf("the user sec is %+v, %v, want the agent %s", u, err, secID)
+			}
+			for n, ch := range before {
+				if got := w.answered(t, "api", n); !reflect.DeepEqual(got, ch) {
+					t.Errorf("%s is %v, was %v", change.Ref("api", n), got, ch)
+				}
+			}
+			if events := w.eventsAfter(t, 0, access.UnassignEventType); len(events) != 0 {
+				t.Errorf("%d events of a removed assignment were written: %v", len(events), events)
+			}
+		})
 	}
 }

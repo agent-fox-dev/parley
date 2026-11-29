@@ -27,20 +27,19 @@ import (
 )
 
 // addHub is a readHub whose clock is the test's: every add stamps the
-// patch with now.
+// patch with the clock's time.
 type addHub struct {
 	*readHub
-	mu  sync.Mutex
-	now time.Time
+	clock *hubtest.JobClock
 }
 
 // startAddHub starts a hub whose clock stands at a time with a fraction
 // of a second, so that an answer's whole-second time shows it was cut.
 func startAddHub(t *testing.T) *addHub {
 	t.Helper()
-	h := &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond)}
+	h := &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(700 * time.Millisecond))}
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now: h.clock,
+		Now: h.clock.Now,
 		Compose: func(c *hub.Composition) {
 			c.AdjustCarryPatch(func(d *carrypatch.Deps) { h.repoPath = d.RepoPath })
 		},
@@ -50,19 +49,6 @@ func startAddHub(t *testing.T) *addHub {
 	h.org = h.CreateOrg(t, "acme")
 	h.AddMember(t, h.org, h.owner)
 	return h
-}
-
-func (h *addHub) clock() time.Time {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.now
-}
-
-// advance moves the hub's clock on by d.
-func (h *addHub) advance(d time.Duration) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.now = h.now.Add(d)
 }
 
 // carry stores the ready carry-patch workspace slug of the owner, changed
@@ -194,7 +180,7 @@ func TestAdd_SingleCreatesActivePatch(t *testing.T) {
 	t.Parallel()
 	h := startAddHub(t)
 	h.carry(t, "carry", nil)
-	stamp := h.clock().Truncate(time.Second).Format(time.RFC3339)
+	stamp := h.clock.Now().Truncate(time.Second).Format(time.RFC3339)
 
 	key := http.Header{"Idempotency-Key": {"first-add"}}
 	first := map[string]any{"branch_name": "p1", "description": "first", "upstream_pr_url": ""}
@@ -382,7 +368,7 @@ func TestAdd_IfNotExistsReturnsExisting(t *testing.T) {
 	h := startAddHub(t)
 	dir := h.carry(t, "carry", nil)
 	first := h.mustAdd(t, "carry", map[string]any{"branch_name": "p1", "description": "first"})
-	h.advance(time.Hour)
+	h.clock.Advance(time.Hour)
 	refs := gitrepotest.Refs(t, dir, "refs/")
 	events, _ := h.events(t, "carry")
 

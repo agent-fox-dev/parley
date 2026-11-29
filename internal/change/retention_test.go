@@ -25,12 +25,12 @@ func TestSourceDeleted_AbandonsTheChangeOfTheBranchAndKeepsItsVersions(t *testin
 	w.changes.RegisterForkActivity(rec)
 	feat1 := w.branch(t, "feat", "Feat\n\nWhy.\n")
 	w.openBranch(t, "feat", nil)
-	feat2 := commit(t, w.demo, "feat", feat1, "More\n", map[string]string{"feat.txt": "feat 2\n"})
+	feat2 := gitrepotest.CommitOn(t, w.demo, "feat", feat1, "More\n", map[string]string{"feat.txt": "feat 2\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: feat2, Kind: change.KindPush, Caller: w.ownerCaller()})
 	sketch := w.branch(t, "sketch", "Sketch\n")
 	w.openBranch(t, "sketch", func(in *change.OpenInput) { in.Draft = true })
 	t1 := w.addFork(t, "demo--t1", "main", nil, nil)
-	work := commit(t, t1, "work", w.base, "Work\n\nWhy.\n", map[string]string{"w.txt": "w\n"})
+	work := gitrepotest.CommitOn(t, t1, "work", w.base, "Work\n\nWhy.\n", map[string]string{"w.txt": "w\n"})
 	w.openBranch(t, "work", func(in *change.OpenInput) { in.SourceWorkspace = "demo--t1" })
 	told := len(rec.told())
 
@@ -115,7 +115,7 @@ func TestSourceDeleted_AbandonsTheChangeOfTheBranchAndKeepsItsVersions(t *testin
 		}
 	})
 	t.Run("the branch exists again", func(t *testing.T) {
-		again := commit(t, w.demo, "feat", w.base, "Feat again\n\nWhy.\n", map[string]string{"feat.txt": "again\n"})
+		again := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Feat again\n\nWhy.\n", map[string]string{"feat.txt": "again\n"})
 		v, err := w.record(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: again, Kind: change.KindPush, Caller: w.ownerCaller()})
 		if err != nil || v != nil {
 			t.Errorf("RecordVersion on the abandoned change's branch = %+v, %v; want no version", v, err)
@@ -142,9 +142,9 @@ func TestForkDeleted_AbandonsTheForksDraftAndOpenChanges(t *testing.T) {
 		return func(in *change.OpenInput) { in.SourceWorkspace, in.Draft = fork, draft }
 	}
 	for _, b := range []string{"a", "b", "c", "d"} {
-		commit(t, f1, b, w.base, b+"\n\nWhy.\n", map[string]string{b + ".txt": b + "\n"})
+		gitrepotest.CommitOn(t, f1, b, w.base, b+"\n\nWhy.\n", map[string]string{b + ".txt": b + "\n"})
 	}
-	commit(t, f2, "e", w.base, "e\n\nWhy.\n", map[string]string{"e.txt": "e\n"})
+	gitrepotest.CommitOn(t, f2, "e", w.base, "e\n\nWhy.\n", map[string]string{"e.txt": "e\n"})
 	w.branch(t, "own", "Own\n\nWhy.\n")
 	w.openBranch(t, "a", from("demo--f1", false))
 	w.openBranch(t, "b", from("demo--f1", true))
@@ -208,7 +208,7 @@ func TestForkDeleted_AbandonsTheForksDraftAndOpenChanges(t *testing.T) {
 	}
 
 	t.Run("a move of the fork's branch afterwards", func(t *testing.T) {
-		head := commit(t, f1, "a", w.base, "a again\n\nWhy.\n", map[string]string{"a.txt": "again\n"})
+		head := gitrepotest.CommitOn(t, f1, "a", w.base, "a again\n\nWhy.\n", map[string]string{"a.txt": "again\n"})
 		v, err := w.record(t, change.VersionInput{Workspace: "demo--f1", Branch: "a", Head: head, Kind: change.KindPush, Caller: w.ownerCaller()})
 		if err != nil || v != nil {
 			t.Errorf("RecordVersion on the abandoned change's branch = %+v, %v; want no version", v, err)
@@ -243,7 +243,7 @@ func TestWorkspaceDeleted_DeletesTheWorkspacesChangesAndLeavesOthers(t *testing.
 	w.openBranch(t, "done", nil)
 	w.branch(t, "dropped", "Dropped\n\nWhy.\n")
 	w.openBranch(t, "dropped", nil)
-	commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
+	gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
 	w.openBranch(t, "task", func(in *change.OpenInput) { in.SourceWorkspace = "demo--m1" })
 	w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 		if err := w.changes.SetLanded(ctx, tx, "demo", 2, change.Landed{SHA: landed, At: time.Now(), By: change.Actor{ActorType: change.ActorSystem},
@@ -252,7 +252,7 @@ func TestWorkspaceDeleted_DeletesTheWorkspacesChangesAndLeavesOthers(t *testing.
 		}
 		return w.changes.SetAbandoned(ctx, tx, "demo", 3, "abandoned")
 	})
-	commit(t, other, "feat", "refs/heads/main", "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+	gitrepotest.CommitOn(t, other, "feat", "refs/heads/main", "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
 	theirs, err := w.open(t, change.OpenInput{Workspace: "other", SourceBranch: "feat", Intent: new("why"), Caller: w.ownerCaller(),
 		Kind: change.KindRef, SessionID: new(sessionOne)})
 	if err != nil {

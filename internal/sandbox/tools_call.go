@@ -3,8 +3,6 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/sandbox/runtime"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // Where a tool call keeps what it needs in the sandbox: outside the working
@@ -287,10 +286,7 @@ func (c *toolCaller) call(r *http.Request, tc toolCall) (res toolResult, ms int6
 		c.record(r.Context(), tc, res, err, e.timedOut.Load(), now.Sub(started))
 	}()
 
-	file, err := newToolRequestFile()
-	if err != nil {
-		return toolResult{}, 0, err
-	}
+	file := newToolRequestFile()
 	request, err := json.Marshal(struct {
 		Name  string          `json:"name"`
 		Input json.RawMessage `json:"input"`
@@ -381,7 +377,7 @@ func (c *toolCaller) record(ctx context.Context, tc toolCall, res toolResult, er
 	case err == nil:
 		// The tool server says what its code is; what it says is held to
 		// the length of one and cleared like every text about a sandbox.
-		code := s.ScrubSandbox(context.WithoutCancel(ctx), tc.rec.ID, cutRunes(res.Error, maxToolErrorCode))
+		code := s.ScrubSandbox(context.WithoutCancel(ctx), tc.rec.ID, textcut.Chars(res.Error, maxToolErrorCode))
 		meta["error"], outcome = s.scrub(code), toolOutcomeError
 	case errors.As(err, &answer) || errors.Is(err, errToolAbandoned):
 		// A call nobody waits for any more gave no result either.
@@ -429,12 +425,8 @@ func (c *toolCaller) remove(ctx context.Context, id, file string) {
 // newToolRequestFile returns the path of a new request file: a name of 32
 // lowercase hexadecimal characters from a cryptographic random source, so
 // that no process in the sandbox can know it before it is written.
-func newToolRequestFile() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return toolRequestDir + "/" + hex.EncodeToString(b[:]) + ".json", nil
+func newToolRequestFile() string {
+	return toolRequestDir + "/" + randomHex(16) + ".json"
 }
 
 // appendUpTo appends to dst as much of b as keeps it within limit bytes.

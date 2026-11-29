@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
@@ -114,8 +115,8 @@ WHERE workspace_slug = 'api' AND number = ? AND version = 1 AND name = ?`, ch.nu
 
 func TestPutCheck_ReplacesTheStoredResult(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.now })
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
 	n := w.openPushed(t, "work").number
 	ci := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"checks:write"}})
 	first := w.putCheck(t, n, "test", ci, map[string]any{"status": "pending", "summary": "queued",
@@ -124,7 +125,7 @@ func TestPutCheck_ReplacesTheStoredResult(t *testing.T) {
 		t.Fatalf("first report = %d %s, want 200", first.status, first.body)
 	}
 	for range 5 {
-		clock.tick()
+		clock.Advance(time.Second)
 	}
 	r := w.putCheck(t, n, "test", w.Token, map[string]any{"status": "passed"})
 	if r.status != http.StatusOK {
@@ -232,10 +233,10 @@ func TestPutCheck_RefusesAndStoresNothing(t *testing.T) {
 
 func TestPutCheck_WritesOneEventInTheResultsTransaction(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
 	probe := &txProbe{visible: map[string]bool{}}
 	w := newWorld(t, func(d *policy.Deps) {
-		d.Now = clock.now
+		d.Now = clock.Now
 		probe.EventWriter = d.Events
 		d.Events = probe
 	})
@@ -251,7 +252,7 @@ func TestPutCheck_WritesOneEventInTheResultsTransaction(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			clock.tick()
+			clock.Advance(time.Second)
 			seq := w.seq(t)
 			r := w.putCheck(t, n, "test", tc.credential, map[string]any{"status": tc.status})
 			if r.status != http.StatusOK {

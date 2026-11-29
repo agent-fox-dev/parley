@@ -48,14 +48,14 @@ func TestMergeability_RebasesTheCurrentHeadOntoWhatTheChangeSitsOn(t *testing.T)
 	// stack opens demo#1 from b1 (line one x) and demo#2 from b2 on top of
 	// it (line one y), depending on demo#1, and moves main's line one.
 	stack := func(t *testing.T, w *world) {
-		b1 := commit(t, w.demo, "b1", w.base, "B1", map[string]string{"a.txt": lineOneX})
+		b1 := gitrepotest.CommitOn(t, w.demo, "b1", w.base, "B1", map[string]string{"a.txt": lineOneX})
 		w.openBranch(t, "b1", nil)
-		commit(t, w.demo, "b2", b1, "B2", map[string]string{"a.txt": lineOneY})
+		gitrepotest.CommitOn(t, w.demo, "b2", b1, "B2", map[string]string{"a.txt": lineOneY})
 		w.openBranch(t, "b2", nil)
 		w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 			return w.changes.SetDependsOn(ctx, tx, "demo", 2, new(int64(1)))
 		})
-		commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+		gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
 	}
 	main := func(t *testing.T, w *world) string { return gitrepotest.Refs(t, w.demo, "refs/heads/")["main"] }
 	cases := []struct {
@@ -66,27 +66,27 @@ func TestMergeability_RebasesTheCurrentHeadOntoWhatTheChangeSitsOn(t *testing.T)
 		want  string
 	}{
 		{"own lines, target moved elsewhere", func(t *testing.T, w *world) (int64, string) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": "l1\nl2\nl3 b\n"})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": "l1\nl2\nl3 b\n"})
 			w.openBranch(t, "b", nil)
-			commit(t, w.demo, "main", "main", "M", map[string]string{"b.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"b.txt": "m\n"})
 			return 1, main(t, w)
 		}, change.MergeableClean},
 		{"the target's line", func(t *testing.T, w *world) (int64, string) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", nil)
-			commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
 			return 1, main(t, w)
 		}, change.MergeableConflict},
 		{"a draft, own lines", func(t *testing.T, w *world) (int64, string) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": "l1\nl2\nl3 b\n"})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": "l1\nl2\nl3 b\n"})
 			w.openBranch(t, "b", func(in *change.OpenInput) { in.Draft = true })
-			commit(t, w.demo, "main", "main", "M", map[string]string{"b.txt": "m\n"})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"b.txt": "m\n"})
 			return 1, main(t, w)
 		}, change.MergeableClean},
 		{"a draft, the target's line", func(t *testing.T, w *world) (int64, string) {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "b", func(in *change.OpenInput) { in.Draft = true })
-			commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
 			return 1, main(t, w)
 		}, change.MergeableConflict},
 		{"stacked on the head it applies to", func(t *testing.T, w *world) (int64, string) {
@@ -95,7 +95,7 @@ func TestMergeability_RebasesTheCurrentHeadOntoWhatTheChangeSitsOn(t *testing.T)
 		}, change.MergeableClean},
 		{"stacked, after the lower change rewrote the line", func(t *testing.T, w *world) (int64, string) {
 			stack(t, w)
-			z := commit(t, w.demo, "b1", w.base, "B1 again", map[string]string{"a.txt": lineOneZ})
+			z := gitrepotest.CommitOn(t, w.demo, "b1", w.base, "B1 again", map[string]string{"a.txt": lineOneZ})
 			w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b1", Head: z, Kind: change.KindPush, Caller: w.ownerCaller()})
 			return 2, z
 		}, change.MergeableConflict},
@@ -234,9 +234,9 @@ func TestMergeability_MarksEveryAffectedChangeUnknownUntilItsCheck(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			b1 := commit(t, w.demo, "b1", w.base, "B1", map[string]string{"one.txt": "1\n"})
+			b1 := gitrepotest.CommitOn(t, w.demo, "b1", w.base, "B1", map[string]string{"one.txt": "1\n"})
 			w.openBranch(t, "b1", nil)
-			commit(t, w.demo, "b2", b1, "B2", map[string]string{"two.txt": "2\n"})
+			gitrepotest.CommitOn(t, w.demo, "b2", b1, "B2", map[string]string{"two.txt": "2\n"})
 			w.openBranch(t, "b2", nil)
 			w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 				return w.changes.SetDependsOn(ctx, tx, "demo", 2, new(int64(1)))
@@ -280,7 +280,7 @@ func TestMergeability_MarksEveryAffectedChangeUnknownUntilItsCheck(t *testing.T)
 func TestMergeability_ComputesOnlyTheLatestPairOfABurst(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+	gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 	w.openBranch(t, "b", nil)
 	w.settled(t, 1)
 
@@ -302,7 +302,7 @@ func TestMergeability_ComputesOnlyTheLatestPairOfABurst(t *testing.T) {
 		if i == 9 {
 			files = map[string]string{"a.txt": lineOneM}
 		}
-		last = commit(t, w.demo, "main", "main", fmt.Sprint("M", i), files)
+		last = gitrepotest.CommitOn(t, w.demo, "main", "main", fmt.Sprint("M", i), files)
 		w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 			return w.changes.ScheduleTargetMergeable(ctx, tx, "demo", "main")
 		})
@@ -569,10 +569,10 @@ func TestMergeability_LeavesEveryRefAsItWas(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			fork := w.addFork(t, "demo--t1", "main", nil, nil)
-			commit(t, fork, "task", w.base, "T", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, fork, "task", w.base, "T", map[string]string{"a.txt": lineOneX})
 			w.openBranch(t, "task", func(in *change.OpenInput) { in.SourceWorkspace = "demo--t1" })
 			w.settled(t, 1)
-			commit(t, w.demo, "main", "main", "M", tc.main)
+			gitrepotest.CommitOn(t, w.demo, "main", "main", "M", tc.main)
 			if tc.trial != nil {
 				change.SetMergeableSeams(w.changes, change.MergeableSeams{Trial: tc.trial, Deadline: 50 * time.Millisecond})
 			}
@@ -623,9 +623,9 @@ func TestMergeability_ReportsOnlyTheOwnCommitsOfAChangeInAStack(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			p := fmt.Sprintf("o%d", i)
 			w.set(t, "demo", "settings", fmt.Sprintf(`{"changes.auto_restack":%v}`, c.autoRestack))
-			a := commit(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "f.txt": "a\n"})
+			a := gitrepotest.CommitOn(t, w.demo, p+"a", w.base, "A\n", map[string]string{p + "f.txt": "a\n"})
 			lower := w.openBranch(t, p+"a", nil)
-			commit(t, w.demo, p+"b", a, "B\n", map[string]string{p + "f.txt": "b\n"})
+			gitrepotest.CommitOn(t, w.demo, p+"b", a, "B\n", map[string]string{p + "f.txt": "b\n"})
 			b := w.openBranch(t, p+"b", nil)
 			c.move(t, p, lower)
 			w.trigger(t, b.Number)
@@ -653,17 +653,17 @@ func TestMergeability_KeepsAConflictALandStoredSinceTheCheckWasScheduled(t *test
 		kept  bool
 	}{
 		{"a change into its target", func(t *testing.T, w *world) change.Change {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			return w.openBranch(t, "b", nil)
 		}, false, true},
 		{"a change on an open change below, which it rebases onto cleanly", func(t *testing.T, w *world) change.Change {
-			a := commit(t, w.demo, "a", w.base, "A", map[string]string{"f.txt": "a\n"})
+			a := gitrepotest.CommitOn(t, w.demo, "a", w.base, "A", map[string]string{"f.txt": "a\n"})
 			w.openBranch(t, "a", nil)
-			commit(t, w.demo, "b", a, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", a, "B", map[string]string{"a.txt": lineOneX})
 			return w.openBranch(t, "b", nil)
 		}, false, true},
 		{"a change whose target moved after the land replayed onto it", func(t *testing.T, w *world) change.Change {
-			commit(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
+			gitrepotest.CommitOn(t, w.demo, "b", w.base, "B", map[string]string{"a.txt": lineOneX})
 			return w.openBranch(t, "b", nil)
 		}, true, false},
 	} {
@@ -675,14 +675,14 @@ func TestMergeability_KeepsAConflictALandStoredSinceTheCheckWasScheduled(t *test
 			held := newGate()
 			change.SetMergeableSeams(w.changes, change.MergeableSeams{Gate: held.pass})
 			t.Cleanup(held.release)
-			replayedOnto := commit(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
+			replayedOnto := gitrepotest.CommitOn(t, w.demo, "main", "main", "M", map[string]string{"a.txt": lineOneM})
 			w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 				return w.changes.ScheduleTargetMergeable(ctx, tx, "demo", "main")
 			})
 			held.waitPassed(t, 1)
 			target := replayedOnto
 			if c.moved {
-				target = commit(t, w.demo, "main", "main", "M2", map[string]string{"m.txt": "m\n"})
+				target = gitrepotest.CommitOn(t, w.demo, "main", "main", "M2", map[string]string{"m.txt": "m\n"})
 				w.write(t, func(ctx context.Context, tx *sql.Tx) error {
 					return w.changes.ScheduleTargetMergeable(ctx, tx, "demo", "main")
 				})

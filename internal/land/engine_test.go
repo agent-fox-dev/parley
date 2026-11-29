@@ -51,9 +51,9 @@ func TestRun_RecordsTheLandWithTheMoveOfTheTarget(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c1 := commit(t, w.api, "feature", w.base, "c1", map[string]string{"c1.txt": "c1\n"})
-			c2 := commit(t, w.api, "feature", c1, "c2", map[string]string{"c2.txt": "c2\n"})
-			onto := commit(t, w.api, "main", w.base, "moved", map[string]string{"b.txt": "b\n"})
+			c1 := gitrepotest.CommitOn(t, w.api, "feature", w.base, "c1", map[string]string{"c1.txt": "c1\n"})
+			c2 := gitrepotest.CommitOn(t, w.api, "feature", c1, "c2", map[string]string{"c2.txt": "c2\n"})
+			onto := gitrepotest.CommitOn(t, w.api, "main", w.base, "moved", map[string]string{"b.txt": "b\n"})
 			ch := w.openBranch(t, "feature", w.caller())
 			session := uuid.New().String()
 
@@ -135,7 +135,7 @@ func TestRun_BuildsAgainOnATargetThatMovedBeforeTheSwap(t *testing.T) {
 					first = w.landNow(t, other, w.caller(), nil)
 					moved = *first.LandedSHA
 				} else {
-					moved = commit(t, w.api, "main", w.base, "direct", map[string]string{"d.txt": "d\n"})
+					moved = gitrepotest.CommitOn(t, w.api, "main", w.base, "direct", map[string]string{"d.txt": "d\n"})
 				}
 			}})
 
@@ -165,7 +165,7 @@ func TestRun_WaitsForTheWriterHoldingTheTargetsLockToMoveIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	ch := w.open(t, "feature")
-	moved := commit(t, w.api, "direct", w.base, "direct", map[string]string{"d.txt": "d\n"})
+	moved := gitrepotest.CommitOn(t, w.api, "direct", w.base, "direct", map[string]string{"d.txt": "d\n"})
 	lock := filepath.Join(w.api, "refs", "heads", "main.lock")
 	writerDone := make(chan error, 1)
 	land.SetSeams(w.land, land.Seams{BeforeSwap: func(_ context.Context, _ string, try int) {
@@ -220,7 +220,7 @@ func TestRun_EndsAsContentionWhenEveryTryLostTheSwap(t *testing.T) {
 			land.SetSeams(w.land, land.Seams{BeforeSwap: func(context.Context, string, int) {
 				n := strconv.Itoa(len(moves))
 				msg := "moved " + n
-				commit(t, w.api, "main", head(t, w.api, "main"), msg, map[string]string{"moved" + n + ".txt": n})
+				gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), msg, map[string]string{"moved" + n + ".txt": n})
 				moves = append([]string{msg}, moves...)
 			}})
 
@@ -442,7 +442,7 @@ func TestRun_WritesOneLandFailEventOnTheChangeThatStoppedIt(t *testing.T) {
 	}{
 		{name: "a conflict on a.txt", status: land.StatusConflict, reason: "conflict", files: []any{"a.txt"},
 			stop: func(t *testing.T, w *world, _ change.Change) {
-				commit(t, w.api, "main", w.base, "main", map[string]string{"a.txt": "l1\nl2\nmain\n"})
+				gitrepotest.CommitOn(t, w.api, "main", w.base, "main", map[string]string{"a.txt": "l1\nl2\nmain\n"})
 			}},
 		{name: "blocked by the gate without a reason", status: land.StatusBlocked, reason: "policy",
 			stop: func(_ *testing.T, w *world, ch change.Change) {
@@ -454,7 +454,7 @@ func TestRun_WritesOneLandFailEventOnTheChangeThatStoppedIt(t *testing.T) {
 			adjust: func(d *land.Deps) { d.MaxAttempts = 1 },
 			stop: func(t *testing.T, w *world, _ change.Change) {
 				land.SetSeams(w.land, land.Seams{BeforeSwap: func(context.Context, string, int) {
-					commit(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
+					gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
 				}})
 			}},
 		{name: "failed by timeout", status: land.StatusFailed, reason: land.ErrorTimeout, created: 10 * time.Minute},
@@ -469,7 +469,7 @@ func TestRun_WritesOneLandFailEventOnTheChangeThatStoppedIt(t *testing.T) {
 				adjust = append(adjust, c.adjust)
 			}
 			w := newWorld(t, adjust...)
-			commit(t, w.api, "feature", w.base, "change", map[string]string{"a.txt": "l1\nl2\nchange\n"})
+			gitrepotest.CommitOn(t, w.api, "feature", w.base, "change", map[string]string{"a.txt": "l1\nl2\nchange\n"})
 			ch := w.openBranch(t, "feature", w.caller())
 			if c.stop != nil {
 				c.stop(t, w, ch)

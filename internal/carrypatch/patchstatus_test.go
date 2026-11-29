@@ -174,7 +174,7 @@ func patchStatusPatches(t *testing.T, h *rebuildHub) {
 	p3.Status = carrypatch.StatusDisabled
 	h.put(t, p1, p2, p3, deletedPatch("listed", "gone", at(10, 0)))
 	h.settledRebuild(t, "listed", patchResults(map[string]string{p1.ID: "success", p2.ID: "success", p3.ID: "skipped"}), nil)
-	h.advance(time.Minute)
+	h.clock.Advance(time.Minute)
 	h.settledRebuild(t, "listed", patchResults(map[string]string{p1.ID: "success", p2.ID: "conflict"}), jobs.Permanent(errors.New("conflict")))
 	h.put(t, livePatch("listed", "p4", 4))
 
@@ -233,7 +233,7 @@ func patchStatusRebuilds(t *testing.T, h *rebuildHub) {
 		h.carryWith(t, tc.slug, nil)
 		var ids []string
 		for _, status := range tc.history {
-			h.advance(time.Minute)
+			h.clock.Advance(time.Minute)
 			id := h.queueRebuild(t, tc.slug)
 			if status != jobs.StatusQueued {
 				h.drive(t, id, status)

@@ -112,7 +112,7 @@ func TestPush_HandsTheCheckedPushToTheProcessorWithTheCallerAndTheWholeBody(t *t
 	}})
 	pat, patID := w.pat(t, w.owner, "", "git:write")
 	bound, boundID := w.pat(t, w.owner, "demo", "git:write")
-	paths, pathsID := w.IssuePATID(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:write"}, Paths: []string{"docs/**"}, CreatedAt: w.clock()})
+	paths, pathsID := w.IssuePATID(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:write"}, Paths: []string{"docs/**"}, CreatedAt: w.clock.Now()})
 	cases := []struct {
 		name       string
 		credential string

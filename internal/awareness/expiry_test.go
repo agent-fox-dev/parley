@@ -8,12 +8,13 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestExpireClaims_ExpiresEachClaimWhoseTimeHasComeOnce(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	clk := &clock{now: start}
+	clk := hubtest.NewClock(start)
 	f := newFixtureAt(t, clk.Now)
 	f.seedClaims(
 		newClaim(claimA, start, func(cl *awareness.Claim) {
@@ -22,7 +23,7 @@ func TestExpireClaims_ExpiresEachClaimWhoseTimeHasComeOnce(t *testing.T) {
 		newClaim(claimB, start, func(cl *awareness.Claim) { cl.ExpiresAt = start.Add(2 * time.Hour) }),
 		newClaim(claimC, start, ended(awareness.ClaimReleased, start.Add(time.Minute))),
 	)
-	clk.advance(6 * time.Minute)
+	clk.Advance(6 * time.Minute)
 
 	if err := f.comp.ExpireClaims(context.Background()); err != nil {
 		t.Fatalf("ExpireClaims: %v", err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 // renamed is content long enough for git to find a rename of it.
@@ -18,7 +19,7 @@ func TestIndex_RecordsEveryFileOfTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	base := commit(t, f.repo, "main", "", map[string]string{"a.go": renamed, "c.go": "c\n", "d.go": "d\n"})
-	v1 := commit(t, f.repo, "v1", base, map[string]string{"a.go": gone, "b.go": renamed, "c.go": "c2\n"})
+	v1 := commit(t, f.repo, "v1", base, map[string]string{"a.go": gitrepotest.Deleted, "b.go": renamed, "c.go": "c2\n"})
 	v2 := commit(t, f.repo, "v2", base, map[string]string{"d.go": "d2\n"})
 
 	f.version(awareness.Change{Number: 1, Version: 1, BaseSHA: &base, HeadSHA: v1})

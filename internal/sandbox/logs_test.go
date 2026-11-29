@@ -37,7 +37,7 @@ func members(t *testing.T, v any) []string {
 
 func TestLogCollector_StoresWhatASandboxLogs(t *testing.T) {
 	t.Parallel()
-	h := startLogHub(t, 0)
+	h := startLogHub(t)
 	ctx := context.Background()
 
 	t.Run("the main process's lines, in order, with the runtime's time", func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestLogCollector_StoresWhatASandboxLogs(t *testing.T) {
 
 func TestLogCollector_ReopensABrokenStreamAndResumesAfterARestart(t *testing.T) {
 	t.Parallel()
-	h := startLogHub(t, 0)
+	h := startLogHub(t)
 	s, s2 := h.sandbox(t, nil), h.sandbox(t, nil)
 	h.follow(t, s)
 	hubtest.Eventually(t, "the collector to read both logs of "+s2, func() bool { return h.logStreams(s2) == 2 })
@@ -214,7 +214,7 @@ func TestLogCollector_ReopensABrokenStreamAndResumesAfterARestart(t *testing.T) 
 
 func TestLogCollector_StopsReadingASandboxThatLeavesReady(t *testing.T) {
 	t.Parallel()
-	h := startLogHub(t, 0)
+	h := startLogHub(t)
 	ctx := context.Background()
 	var left []string
 	for _, state := range []string{sandbox.StateStopped, sandbox.StateCompleted, sandbox.StateFailed, sandbox.StateDeleted} {
@@ -244,7 +244,7 @@ func TestLogCollector_StopsReadingASandboxThatLeavesReady(t *testing.T) {
 func TestLogCollector_LogsARuntimeWithoutLogsOncePerSandbox(t *testing.T) {
 	t.Parallel()
 	const text = "this runtime keeps no logs"
-	h := startLogHub(t, 0)
+	h := startLogHub(t)
 	h.rt.FailOperation(runtime.OpLogs, runtime.ErrUnsupported, text)
 	id := h.sandbox(t, nil)
 	asked := func() int {
@@ -276,7 +276,7 @@ func TestLogCollector_LogsARuntimeWithoutLogsOncePerSandbox(t *testing.T) {
 
 func TestLogRetention_DeletesOldLinesAndLinesWithoutARecord(t *testing.T) {
 	t.Parallel()
-	h := startLogHub(t, 20*time.Millisecond)
+	h := startLogHub(t)
 	ctx := context.Background()
 	id := h.sandbox(t, nil)
 	gone := sandbox.NewID()
@@ -304,7 +304,7 @@ func TestLogRetention_DeletesOldLinesAndLinesWithoutARecord(t *testing.T) {
 	}
 	kept := []time.Time{now.Add(-7*day + time.Second), now}
 
-	h.pass(t)
+	h.MaintenancePass(t)
 	if got := times(); !slices.EqualFunc(got, kept, time.Time.Equal) {
 		t.Errorf("after a pass the lines have the times %v, want %v", got, kept)
 	}
@@ -315,7 +315,7 @@ func TestLogRetention_DeletesOldLinesAndLinesWithoutARecord(t *testing.T) {
 	if applied, err := h.svc.Transition(ctx, nil, id, sandbox.StateReady, sandbox.StateDeleted, "", nil); err != nil || !applied {
 		t.Fatalf("Transition to deleted = %t, %v", applied, err)
 	}
-	h.pass(t)
+	h.MaintenancePass(t)
 	if got := times(); !slices.EqualFunc(got, kept, time.Time.Equal) {
 		t.Errorf("the lines of a deleted sandbox have the times %v after a pass, want %v", got, kept)
 	}

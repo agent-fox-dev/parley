@@ -442,9 +442,7 @@ func (c *Component) reevaluateLanding(ctx context.Context, tx *sql.Tx, workspace
 	return c.rederiveLanding(ctx, tx, c.collaborators(), workspace, number)
 }
 
-// rederiveLanding is reevaluateLanding with the collaborators co, whose
-// landing observer a caller removes when a later step of its transaction
-// stores the landing again and tells it then.
+// rederiveLanding is reevaluateLanding with the collaborators co.
 func (c *Component) rederiveLanding(ctx context.Context, tx *sql.Tx, co collaborators, workspace string, number int64) error {
 	ch, err := readChange(ctx, tx, workspace, number)
 	if err != nil {

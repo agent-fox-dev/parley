@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -194,25 +193,10 @@ func TestBoundTokens_AnAgentLeavesItsBindingRepeatedlyAndTheOwnerGetsOneEventAMi
 
 func TestBoundTokens_AMaintenancePassRevokesATokenWhoseWorkspaceIsGone(t *testing.T) {
 	parallel(t)
-	// passed hears of each maintenance pass once the tasks of known names,
-	// token_binding_sweep among them, have run. The first pass runs in the
-	// background right after the start; the token bound to gone is issued
-	// only after it, so that no pass sweeps it before the test expects one.
-	passed := make(chan struct{}, 1)
-	h := startBoundTokensHub(t, hubtest.Config{Compose: func(c *hub.Composition) {
-		c.AddMaintenanceTask("bound_tokens_test_pass", func(context.Context, *hub.Runtime) error {
-			select {
-			case passed <- struct{}{}:
-			default:
-			}
-			return nil
-		})
-	}})
-	select {
-	case <-passed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no maintenance pass within 10 s of the start")
-	}
+	// The first pass of each run has ended when the start or the restart
+	// returns, and no other runs: the token bound to gone is issued after
+	// the first, so that no pass sweeps it before the test expects one.
+	h := startBoundTokensHub(t, hubtest.Config{ManualMaintenance: true})
 	alice := h.CreateUser(t, "alice")
 	h.AddWorkspace(t, access.Record{Slug: "w1", OwnerID: alice, OrgID: h.CreateOrg(t, "acme"), Kind: access.KindRepository, Status: access.StatusReady})
 	live := h.IssuePAT(t, identity.PATSpec{UserID: alice, Permissions: []string{"git:read"}, Workspace: "w1"})
@@ -238,7 +222,6 @@ BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
 	}
 	h.Restart(t)
 	failed := map[string]any{"level": "ERROR", "task": "token_binding_sweep"}
-	waitUntil(10*time.Second, func() bool { return logRecord(h, "maintenance task failed", failed) != nil })
 	if logRecord(h, "maintenance task failed", failed) == nil || revoked() {
 		t.Fatalf("a pass with a failing store: log %q, want a failure of token_binding_sweep and the token left live", h.Log.String())
 	}
@@ -247,16 +230,10 @@ BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
 		t.Fatalf("drop the failing trigger: %v", err)
 	}
 	h.Restart(t)
-	// The sweep logs its count after its transaction commits, so the line
-	// is waited for as well as the revocation.
-	swept := func() bool {
-		return logRecord(h, "revoked the tokens bound to workspaces that no longer exist", map[string]any{"level": "INFO", "count": 1.0}) != nil
-	}
-	waitUntil(10*time.Second, func() bool { return revoked() && swept() })
 	if !revoked() {
 		t.Fatalf("after a pass the token bound to gone is not revoked; log %q", h.Log.String())
 	}
-	if !swept() {
+	if logRecord(h, "revoked the tokens bound to workspaces that no longer exist", map[string]any{"level": "INFO", "count": 1.0}) == nil {
 		t.Errorf("log %q, want one INFO line with count 1", h.Log.String())
 	}
 	if status, body := h.Call(t, http.MethodGet, "/api/v1/workspaces/gone/probe", orphan, nil); status != http.StatusUnauthorized || errorType(body) != "unauthenticated" {

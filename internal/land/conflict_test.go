@@ -23,11 +23,11 @@ func TestAttribute_ReadsALandedChangeFromTheChangeComponentsLandedCommits(t *tes
 	w.changes.RegisterSessionLinker(versionSessions{})
 	ctx := context.Background()
 	session := "11111111-1111-4111-8111-111111111111"
-	commit(t, w.api, "one", w.base, "one", map[string]string{"a.txt": "l1\nl2\none\n"})
+	gitrepotest.CommitOn(t, w.api, "one", w.base, "one", map[string]string{"a.txt": "l1\nl2\none\n"})
 	opened := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: "one", Intent: new("why"),
 		Kind: change.KindRef, Caller: w.caller(), SessionID: new(session)})
 	landed := w.landNow(t, opened, w.caller(), nil)
-	work := commit(t, w.api, "change", w.base, "change", map[string]string{"a.txt": "l1\nl2\nchange\n"})
+	work := gitrepotest.CommitOn(t, w.api, "change", w.base, "change", map[string]string{"a.txt": "l1\nl2\nchange\n"})
 	report := conflictOf(t, w.api, w.base, work, head(t, w.api, "main"))
 
 	if err := w.land.Attribute(ctx, "api", report); err != nil {
@@ -80,12 +80,12 @@ func TestAttribute_ListsTheLandedChangesByNumberAndEachFilesOnesAscending(t *tes
 			t.Parallel()
 			ctx := context.Background()
 			dir := bareRepo(t)
-			base := commit(t, dir, "main", "", "base", map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
+			base := gitrepotest.CommitOn(t, dir, "main", "", "base", map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
 			// A change's landed_sha is the head its landing left: its last
 			// commit.
 			onto, of, landedSHA := base, map[string]int64{}, map[int64]string{}
 			for i, tc := range c.target {
-				onto = commit(t, dir, "main", onto, fmt.Sprintf("target %d", i), tc.files)
+				onto = gitrepotest.CommitOn(t, dir, "main", onto, fmt.Sprintf("target %d", i), tc.files)
 				if tc.change != 0 {
 					of[onto], landedSHA[tc.change] = tc.change, onto
 				}
@@ -94,7 +94,7 @@ func TestAttribute_ListsTheLandedChangesByNumberAndEachFilesOnesAscending(t *tes
 			for sha, n := range of {
 				lookup.changes[sha] = land.CollidedChange{Number: n, Title: titles[n], LandedSHA: landedSHA[n], SessionID: &session}
 			}
-			work := commit(t, dir, "work", base, "work", map[string]string{"a.txt": "work\n", "b.txt": "work\n"})
+			work := gitrepotest.CommitOn(t, dir, "work", base, "work", map[string]string{"a.txt": "work\n", "b.txt": "work\n"})
 			report := conflictOf(t, dir, base, work, onto)
 
 			if err := attributor(dir, lookup).Attribute(ctx, "api", report); err != nil {
@@ -145,13 +145,13 @@ func TestConflict_KeepsTheReportWithEmptyLandedListsWhenNoLandedChangeCanBeNamed
 			ctx := context.Background()
 			dir := bareRepo(t)
 			files := map[string]string{"a.txt": "a\n", "b.txt": "b\n"}
-			base := commit(t, dir, "main", "", "base", files)
-			onto := commit(t, dir, "main", base, "seven", map[string]string{"a.txt": "seven\n", "b.txt": "seven\n"})
+			base := gitrepotest.CommitOn(t, dir, "main", "", "base", files)
+			onto := gitrepotest.CommitOn(t, dir, "main", base, "seven", map[string]string{"a.txt": "seven\n", "b.txt": "seven\n"})
 			lookup := landedTable{changes: map[string]land.CollidedChange{onto: {Number: 7, Title: "seven", LandedSHA: onto}}, err: c.lookupErr}
 			if c.unrelatedBase {
-				base = commit(t, dir, "elsewhere", "", "unrelated base", files)
+				base = gitrepotest.CommitOn(t, dir, "elsewhere", "", "unrelated base", files)
 			}
-			work := commit(t, dir, "work", base, "work", map[string]string{"a.txt": "work\n", "b.txt": "work\n"})
+			work := gitrepotest.CommitOn(t, dir, "work", base, "work", map[string]string{"a.txt": "work\n", "b.txt": "work\n"})
 
 			report := land.CompleteConflict(ctx, attributor(dir, lookup), "api", onto, work, base, conflictOf(t, dir, base, work, onto))
 
@@ -233,10 +233,10 @@ func conflictOf(t *testing.T, dir, base, head, onto string) *gitrepo.ConflictRep
 func TestConflictReports_NameTheLandedChangesWhicheverOperationFoundThem(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	base := commit(t, w.api, "main", w.base, "f", map[string]string{"f.txt": "l1\nl2\nl3\n"})
-	commit(t, w.api, "one", base, "one", map[string]string{"f.txt": "l1\nl2\none\n"})
-	commit(t, w.api, "two", base, "two", map[string]string{"f.txt": "l1\nl2\ntwo\n"})
-	commit(t, w.api, "three", base, "three", map[string]string{"f.txt": "l1\nl2\nthree\n"})
+	base := gitrepotest.CommitOn(t, w.api, "main", w.base, "f", map[string]string{"f.txt": "l1\nl2\nl3\n"})
+	gitrepotest.CommitOn(t, w.api, "one", base, "one", map[string]string{"f.txt": "l1\nl2\none\n"})
+	gitrepotest.CommitOn(t, w.api, "two", base, "two", map[string]string{"f.txt": "l1\nl2\ntwo\n"})
+	gitrepotest.CommitOn(t, w.api, "three", base, "three", map[string]string{"f.txt": "l1\nl2\nthree\n"})
 	one, two := w.openBranch(t, "one", w.caller()), w.openBranch(t, "two", w.caller())
 	landed := w.landNow(t, one, w.caller(), nil)
 	w.mergeable(t, two.Number, change.MergeableConflict)

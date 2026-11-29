@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // maxEntryPaths is the most files in common an overlap entry lists.
@@ -69,7 +70,7 @@ func EntryOf(other Change, common []string) Entry {
 // SummaryOf is the summary of the change ch.
 func SummaryOf(ch Change) Summary {
 	return Summary{
-		Number: ch.Number, Ref: refOf(ch), Title: ch.Title, Intent: cutRunes(ch.Intent, maxSummaryIntent), State: ch.State,
+		Number: ch.Number, Ref: refOf(ch), Title: ch.Title, Intent: textcut.Chars(ch.Intent, maxSummaryIntent), State: ch.State,
 		Author:    SummaryAuthor{ActorType: ch.Author.ActorType, ActorID: ch.Author.ActorID, Username: ch.Author.Username},
 		SessionID: ch.SessionID, Version: ch.Version, UpdatedAt: timefmt.Time(ch.UpdatedAt), Mergeable: ch.Mergeable,
 		Landing: SummaryLanding{Status: ch.LandingStatus},
@@ -83,16 +84,4 @@ func refOf(ch Change) string {
 		return ch.Ref
 	}
 	return ch.Workspace + "#" + strconv.FormatInt(ch.Number, 10)
-}
-
-// cutRunes is s cut to its first n characters.
-func cutRunes(s string, n int) string {
-	i := 0
-	for at := range s {
-		if i == n {
-			return s[:at]
-		}
-		i++
-	}
-	return s
 }

@@ -159,6 +159,10 @@ type options struct {
 	// maintenance is the time between two maintenance passes; zero for the
 	// hub's hour.
 	maintenance time.Duration
+	// manualMaintenance runs a maintenance pass only when the test runs one,
+	// besides the first pass of each run, which has ended when the world's
+	// hub has started.
+	manualMaintenance bool
 }
 
 // newWorld starts a world's hub with opts.
@@ -174,6 +178,7 @@ func newWorld(t *testing.T, opts options) *world {
 		Now:                 w.clock.Now,
 		Env:                 env,
 		MaintenanceInterval: opts.maintenance,
+		ManualMaintenance:   opts.manualMaintenance,
 		Compose: func(c *hub.Composition) {
 			w.log, w.hooks = c.Events(), c.Webhooks()
 			c.AddStartHook("webhook-test-logger", func(_ context.Context, rt *hub.Runtime) error {

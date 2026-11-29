@@ -7,8 +7,9 @@
 // their hashes. Scrub also removes the user information from URLs and cuts
 // the result to MaxLen bytes.
 //
-// The package imports nothing of the project, so that every package can use
-// it without an import cycle.
+// The package imports nothing of the project but textcut, which imports
+// nothing of it either, so that every package can use it without an import
+// cycle.
 package scrub
 
 import (
@@ -16,7 +17,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
+
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 const (
@@ -85,7 +87,7 @@ func (s *Scrubber) Scrub(text string, perCall ...string) string {
 	if holdsSecret(text, values) {
 		return Marker
 	}
-	return cut(text)
+	return textcut.Bytes(text, MaxLen)
 }
 
 // valuesFor returns the registered values and those of one call, without the
@@ -193,24 +195,4 @@ func removeUserinfo(text string) string {
 	}
 	b.WriteString(text[kept:])
 	return b.String()
-}
-
-// cut returns the longest prefix of text of at most MaxLen bytes that does
-// not end inside a UTF-8 encoded character.
-func cut(text string) string {
-	if len(text) <= MaxLen {
-		return text
-	}
-	if utf8.RuneStart(text[MaxLen]) {
-		return text[:MaxLen]
-	}
-	for p := MaxLen - 1; p >= 0 && p > MaxLen-utf8.UTFMax; p-- {
-		if utf8.RuneStart(text[p]) {
-			if _, size := utf8.DecodeRuneInString(text[p:]); p+size > MaxLen {
-				return text[:p]
-			}
-			break
-		}
-	}
-	return text[:MaxLen]
 }

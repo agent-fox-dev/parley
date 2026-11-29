@@ -21,8 +21,9 @@ type Deps struct {
 	Changes Changes
 	// Repos opens the repositories the files of a change are read in.
 	Repos Repos
-	// Covered answers the workspaces the binding of a bound token covers.
-	Covered Covered
+	// Readable answers the workspaces a caller can read, cut down to its
+	// binding's for a bound token.
+	Readable Readable
 	// Now is the hub's clock; nil is time.Now.
 	Now func() time.Time
 	// Logger is where the component logs; nil discards.

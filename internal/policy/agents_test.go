@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
@@ -274,4 +275,82 @@ func TestAgents_AgentsAndPeopleCountApart(t *testing.T) {
 		expect(t, n, "after the owner rejected and approved again beside sec's rejection", map[string]state{
 			"a": {2.0, true, nil}, "b": {2.0, true, nil}, "c": {1.0, false, "rejected"}}, change.LandingPending)
 	})
+}
+
+func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"rules": [
+		{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec"]}},
+		{"name": "vault", "paths": ["vault/**"], "require": {"agents": ["sec"], "block": true}}]}`)
+	override := map[string]any{"override": map[string]any{"reason": "hotfix"}}
+	// refused reports an error unless the answer of a land is the attempt
+	// the policy blocked, with no override recorded, and the change is
+	// still open.
+	refused := func(t *testing.T, when string, n int64, status int, a map[string]any) {
+		t.Helper()
+		errObj, _ := a["error"].(map[string]any)
+		details, _ := errObj["details"].(map[string]any)
+		recorded, present := details["override"]
+		if status != http.StatusConflict || errObj["error_type"] != "policy_blocked" || details["status"] != "blocked" || !present || recorded != nil {
+			t.Errorf("land %s = %d %v, want 409 policy_blocked with a blocked attempt and no override", when, status, a)
+		}
+		if got := w.answered(t, "api", n)["state"]; got != change.StateOpen {
+			t.Errorf("after the land %s, %s is %v, want open", when, change.Ref("api", n), got)
+		}
+	}
+	for _, tc := range []struct {
+		name, path string
+		// verdict is the verdict of sec on the change, "" for none; status
+		// the landing's and entry that of sec in the requirement of rule.
+		verdict, rule, status, entry string
+		// lands says whether the override lands the change.
+		lands bool
+	}{
+		{"an agent that gave no verdict", "deploy/quiet", "", "deploy", change.LandingPending, "pending", true},
+		{"an agent that rejected", "deploy/refused", "reject", "deploy", change.LandingPending, "rejected", true},
+		{"a block that names an agent", "vault/key", "", "vault", change.LandingBlocked, "pending", false},
+		{"a block whose agent approved", "vault/seal", "approve", "vault", change.LandingBlocked, "approved", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			branch := strings.ReplaceAll(tc.path, "/", "-")
+			n := w.openIn(t, "api", "api", branch, map[string]string{tc.path: branch + "\n"})
+			w.checked(t, "api", n)
+			if tc.verdict != "" {
+				w.give(t, n, sec, map[string]any{"verdict": tc.verdict})
+			}
+			w.wantLanding(t, "before the land", "api", n, tc.status, tc.rule, "sec", tc.entry)
+
+			status, a := w.land(t, "api", n, w.danaKey, nil)
+			refused(t, "without an override", n, status, a)
+
+			status, a = w.land(t, "api", n, w.danaKey, override)
+			if !tc.lands {
+				refused(t, "with an override", n, status, a)
+				return
+			}
+			if status != http.StatusOK || a["status"] != "landed" || !reflect.DeepEqual(a["override"], override["override"]) {
+				t.Fatalf("land with an override = %d %v, want 200 landed with the override %v", status, a, override["override"])
+			}
+			if got := w.answered(t, "api", n)["state"]; got != change.StateLanded {
+				t.Errorf("%s is %v, want landed", change.Ref("api", n), got)
+			}
+			// The attempt the change is listed with carries the override.
+			lands := w.get(t, changePath("api", n)+"/lands", w.danaKey)
+			items, _ := lands.json["items"].([]any)
+			if len(items) == 0 {
+				t.Fatalf("GET the lands of %s = %s, want its attempts", change.Ref("api", n), lands.body)
+			}
+			var recorded []any
+			for _, it := range items {
+				if it := it.(map[string]any); it["status"] == "landed" {
+					recorded = append(recorded, it["override"])
+				}
+			}
+			if !reflect.DeepEqual(recorded, []any{override["override"]}) {
+				t.Errorf("the landed attempts of %s record the overrides %v, want %v alone: %s", change.Ref("api", n), recorded, override["override"], lands.body)
+			}
+		})
+	}
 }

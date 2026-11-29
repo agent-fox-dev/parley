@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -161,17 +159,13 @@ func CountAssignments(ctx context.Context, q Querier, slug string) (int, error) 
 }
 
 // DeleteAssignment removes, in tx, the assignment of the user userID to the
-// workspace slug, and reports whether there was one.
-func DeleteAssignment(ctx context.Context, tx *sql.Tx, slug, userID string) (bool, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE workspace_slug = ? AND user_id = ?`, slug, userID)
-	if err != nil {
-		return false, fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
+// workspace slug. One that is not stored is no error: the caller has read
+// the assignment it removes.
+func DeleteAssignment(ctx context.Context, tx *sql.Tx, slug, userID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_agent_assignments WHERE workspace_slug = ? AND user_id = ?`, slug, userID); err != nil {
+		return fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("delete the assignment of %q to %q: %w", userID, slug, err)
-	}
-	return n > 0, nil
+	return nil
 }
 
 // Assignments is what the rule asks about the assignments of agents to
@@ -248,19 +242,14 @@ type AssignmentObserver func(ctx context.Context, tx *sql.Tx, slug string) error
 // that two services, such as two hubs in one test binary, do not share them,
 // and not in its Deps, which Bind replaces after they were registered
 // (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
-type assignmentObservers struct {
-	mu  sync.Mutex
-	fns []AssignmentObserver
-}
+type assignmentObservers = store.Callbacks[AssignmentObserver]
 
 // AddAssignmentObserver adds fn to the observers told of a changed
 // assignment, after those added before it. A package whose data depends on
 // who is assigned to a workspace adds its observer while the hub is
 // composed, before any request; with none added, nothing is told.
 func (s *Service) AddAssignmentObserver(fn AssignmentObserver) {
-	s.observers.mu.Lock()
-	defer s.observers.mu.Unlock()
-	s.observers.fns = append(s.observers.fns, fn)
+	s.observers.Add(fn)
 }
 
 // assignmentsChanged tells every observer, in registration order, that the
@@ -271,13 +260,8 @@ func (s *Service) AddAssignmentObserver(fn AssignmentObserver) {
 // not-found or an API error included, it is the hub's failure and the
 // request answers 500 internal.
 func (s *Service) assignmentsChanged(ctx context.Context, tx *sql.Tx, slug string) error {
-	s.observers.mu.Lock()
-	fns := slices.Clone(s.observers.fns)
-	s.observers.mu.Unlock()
-	for _, fn := range fns {
-		if err := fn(ctx, tx, slug); err != nil {
-			return fmt.Errorf("tell the observers of the assignments to %q: %s", slug, err)
-		}
+	if err := s.observers.Run(ctx, tx, slug); err != nil {
+		return fmt.Errorf("tell the observers of the assignments to %q: %s", slug, err)
 	}
 	return nil
 }
@@ -488,7 +472,7 @@ WHERE a.workspace_slug = ? AND u.username = ?`, rec.Slug, username).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("read the assignment of %q to %q: %w", username, rec.Slug, err)
 		}
-		if _, err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
+		if err := DeleteAssignment(ctx, tx, rec.Slug, id); err != nil {
 			return err
 		}
 		if err := s.emitAssignment(ctx, tx, UnassignEventType, rec.Slug, by, username, id); err != nil {

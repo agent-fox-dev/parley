@@ -519,20 +519,18 @@ func TestAgentRoutes_RefuseAPAT(t *testing.T) {
 	}
 }
 
-func TestAgentRoutes_RefuseAnAPIKeyOfAnAgent(t *testing.T) {
+func TestIssueAPIKey_RefusesAnAgent(t *testing.T) {
 	t.Parallel()
 	h := newTeamHub(t)
 	rev := h.seedAgent(h.alice, "rev")
-	_, token := h.seedPAT(identity.PATSpec{UserID: rev.ID, Permissions: []string{"git:read"}})
-	// No route issues an agent an API key. Should one ever exist, it must
-	// not make the agent a manager.
-	key, _ := h.seedKey(rev.ID, 30)
-	for _, route := range agentFamily {
-		path := agentTokenPath(route.path, "rev", token.TokenID)
-		t.Run(route.method+" "+path, func(t *testing.T) {
-			r := h.callUnchanged(t, route.method, path, "Bearer "+key, route.body)
-			checkRefusal(t, "answer", r, http.StatusForbidden, "forbidden", "this route needs an API key or the admin token")
-		})
+	h.tx(func(tx *sql.Tx) error {
+		if _, _, err := identity.IssueAPIKey(context.Background(), tx, rev.ID, 30, h.now()); !errors.Is(err, identity.ErrAgentAPIKey) {
+			t.Errorf("issue an API key for an agent = %v, want ErrAgentAPIKey", err)
+		}
+		return nil
+	})
+	if n := h.count(`SELECT count(*) FROM api_keys WHERE user_id = ?`, rev.ID); n != 0 {
+		t.Errorf("the agent has %d API keys, want none", n)
 	}
 }
 

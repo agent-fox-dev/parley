@@ -99,7 +99,7 @@ func TestConflict_AnswersTheStoredReportOfThePresentPairWithoutAReplay(t *testin
 		setup func(t *testing.T, w *world) (change.Change, string)
 	}{
 		{"an open change that conflicts with the target", func(t *testing.T, w *world) (change.Change, string) {
-			target := commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+			target := gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.mergeable(t, ch.Number, change.MergeableConflict)
 			return ch, target
@@ -143,13 +143,13 @@ func TestConflict_ReplaysTheChangeOntoThePresentPairWhenNothingStoredIsOfIt(t *t
 		{"stored clean, then the target gets a commit that conflicts", func(t *testing.T, w *world) (change.Change, string) {
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.mergeable(t, ch.Number, change.MergeableClean)
-			return ch, commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+			return ch, gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 		}},
 		{"stored conflict, then the target gets a commit that removes it", func(t *testing.T, w *world) (change.Change, string) {
-			target := commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+			target := gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.mergeable(t, ch.Number, change.MergeableConflict)
-			commit(t, w.api, "main", target, "agree", map[string]string{"a.txt": lines("change")})
+			gitrepotest.CommitOn(t, w.api, "main", target, "agree", map[string]string{"a.txt": lines("change")})
 			return ch, ""
 		}},
 		{"a draft stored unknown, without a conflict", func(t *testing.T, w *world) (change.Change, string) {
@@ -159,11 +159,11 @@ func TestConflict_ReplaysTheChangeOntoThePresentPairWhenNothingStoredIsOfIt(t *t
 			return ch, ""
 		}},
 		{"stored conflict of an earlier version, then a version without it", func(t *testing.T, w *world) (change.Change, string) {
-			commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+			gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.mergeable(t, ch.Number, change.MergeableConflict)
 			earlier := w.readChange(t, ch.Number).Conflict
-			head := commit(t, w.api, "f", w.base, "again", map[string]string{"b.txt": "b\n"})
+			head := gitrepotest.CommitOn(t, w.api, "f", w.base, "again", map[string]string{"b.txt": "b\n"})
 			w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 				_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: "f", Head: head, Kind: change.KindRef})
 				return err
@@ -227,17 +227,17 @@ func TestConflict_AnswersALandedOrAbandonedChangeFromWhatIsStored(t *testing.T) 
 		{"a landed change with no report", func(t *testing.T, w *world) change.Change {
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.landNow(t, ch, w.caller(), nil)
-			commit(t, w.api, "main", head(t, w.api, "main"), "target", map[string]string{"a.txt": lines("target")})
+			gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "target", map[string]string{"a.txt": lines("target")})
 			return ch
 		}, change.StateLanded, false},
 		{"an abandoned change with a stored report", func(t *testing.T, w *world) change.Change {
-			target := commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+			target := gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 			ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 			w.mergeable(t, ch.Number, change.MergeableConflict)
 			w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 				return w.changes.Abandon(ctx, tx, "api", ch.Number, "", w.caller())
 			})
-			commit(t, w.api, "main", target, "agree", map[string]string{"a.txt": lines("change")})
+			gitrepotest.CommitOn(t, w.api, "main", target, "agree", map[string]string{"a.txt": lines("change")})
 			return ch
 		}, change.StateAbandoned, true},
 	} {
@@ -270,7 +270,7 @@ func TestConflict_RefusesACallerWithoutTheScopeTheAccessOrTheChange(t *testing.T
 	t.Parallel()
 	w := newWorld(t)
 	replays := land.CountReplays(w.land)
-	commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+	gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 	ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 	w.mergeable(t, ch.Number, change.MergeableConflict)
 	listing := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"workspaces:read"}})
@@ -307,11 +307,11 @@ func TestConflict_ConfinesATokenBoundToAForkToTheForksChanges(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	replays := land.CountReplays(w.land)
-	commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+	gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 	var changes []change.Change
 	for _, slug := range []string{"api--f", "api--g"} {
 		dir := w.fork(t, slug, w.owner)
-		commit(t, dir, "work", w.base, "work", map[string]string{"a.txt": lines(slug)})
+		gitrepotest.CommitOn(t, dir, "work", w.base, "work", map[string]string{"a.txt": lines(slug)})
 		ch := w.opened(t, change.OpenInput{Workspace: "api", SourceWorkspace: slug, SourceBranch: "work", Intent: new("why"),
 			Kind: change.KindRef, Caller: w.caller()})
 		w.mergeable(t, ch.Number, change.MergeableConflict)
@@ -346,7 +346,7 @@ func TestConflict_RefusesADraftOrOpenChangeWhoseTargetBranchIsGone(t *testing.T)
 	gitrepotest.Git(t, w.api, "update-ref", "refs/heads/release", w.base)
 	for _, draft := range []bool{false, true} {
 		branch := fmt.Sprintf("draft-%t", draft)
-		commit(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
+		gitrepotest.CommitOn(t, w.api, branch, w.base, branch, map[string]string{branch + ".txt": branch + "\n"})
 		ch := w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: branch, Intent: new("why"), Kind: change.KindRef,
 			Caller: w.caller(), TargetBranch: new("release"), Draft: draft})
 		w.mergeable(t, ch.Number, change.MergeableClean)
@@ -371,9 +371,9 @@ func TestConflictFile_AnswersAContentConflictAsTextBetweenTargetAndChangeMarkers
 	files := func(text string) map[string]string {
 		return map[string]string{paths[0]: text, paths[1]: text}
 	}
-	start := commit(t, w.api, "main", w.base, "add", files("one\ntwo\nthree\n"))
-	commit(t, w.api, "main", start, "target", files("one\nTARGET\nthree\n"))
-	commit(t, w.api, "f", start, "change", files("one\nCHANGE\nthree\nfour\n"))
+	start := gitrepotest.CommitOn(t, w.api, "main", w.base, "add", files("one\ntwo\nthree\n"))
+	gitrepotest.CommitOn(t, w.api, "main", start, "target", files("one\nTARGET\nthree\n"))
+	gitrepotest.CommitOn(t, w.api, "f", start, "change", files("one\nCHANGE\nthree\nfour\n"))
 	ch := w.openBranch(t, "f", w.caller())
 	for _, path := range paths {
 		status, contentType, text := w.fileOf(t, ch.Number, path)
@@ -387,13 +387,13 @@ func TestConflictFile_AnswersAContentConflictAsTextBetweenTargetAndChangeMarkers
 func TestConflictFile_AnswersTheFileOntoThePresentTargetHead(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	target := commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("TARGET")})
+	target := gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("TARGET")})
 	ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("CHANGE")})
 	w.mergeable(t, ch.Number, change.MergeableConflict)
 	if stored := string(w.readChange(t, ch.Number).Conflict); !strings.Contains(stored, target) {
 		t.Fatalf("the stored report %s is not of the target %s", stored, target)
 	}
-	commit(t, w.api, "main", target, "again", map[string]string{"a.txt": lines("TARGET2")})
+	gitrepotest.CommitOn(t, w.api, "main", target, "again", map[string]string{"a.txt": lines("TARGET2")})
 
 	status, _, text := w.fileOf(t, ch.Number, "a.txt")
 
@@ -405,7 +405,7 @@ func TestConflictFile_AnswersTheFileOntoThePresentTargetHead(t *testing.T) {
 func TestConflictFile_RefusesARequestWithoutAPath(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+	gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 	ch := w.openSetting(t, "f", map[string]string{"a.txt": lines("change")})
 	for _, query := range []string{"", "?path="} {
 		status, answer := w.conflictRead(t, w.ownerKey, "api", ch.Number, "/conflict/file"+query)
@@ -418,7 +418,7 @@ func TestConflictFile_RefusesARequestWithoutAPath(t *testing.T) {
 func TestConflictFile_RefusesAPathThatIsNoEntryOfTheCurrentReport(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	commit(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
+	gitrepotest.CommitOn(t, w.api, "main", w.base, "target", map[string]string{"a.txt": lines("target")})
 	conflicting := w.openSetting(t, "f", map[string]string{"a.txt": lines("change"), "b.txt": "b\n"})
 	clean := w.openSetting(t, "g", map[string]string{"c.txt": "c\n"})
 	for _, c := range []struct {

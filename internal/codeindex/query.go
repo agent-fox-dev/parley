@@ -21,6 +21,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/metrics"
 	"github.com/agent-fox-dev/parley/internal/scm"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // The ops the two query routes are counted under.
@@ -367,7 +368,7 @@ func (c *Component) getSearch(w http.ResponseWriter, r *http.Request) error {
 	for _, f := range res.Files {
 		file := searchFile{Path: f.Path, Language: outline.LangFor(f.Path, nil), Matches: []searchMatch{}}
 		for _, l := range f.Lines[:min(len(f.Lines), maxFileMatches)] {
-			file.Matches = append(file.Matches, searchMatch{Line: l.Line, Text: cutChars(l.Text, maxMatchChars)})
+			file.Matches = append(file.Matches, searchMatch{Line: l.Line, Text: textcut.Chars(l.Text, maxMatchChars)})
 		}
 		answer.Files = append(answer.Files, file)
 	}
@@ -498,12 +499,4 @@ func limitParam(v url.Values, def, highest int) (int, error) {
 		return 0, server.InvalidRequest(fmt.Sprintf("limit must be an integer from 1 to %d", highest))
 	}
 	return n, nil
-}
-
-// cutChars is text cut to at most n characters.
-func cutChars(text string, n int) string {
-	if utf8.RuneCountInString(text) <= n {
-		return text
-	}
-	return string([]rune(text)[:n])
 }

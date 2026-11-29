@@ -25,7 +25,7 @@ func TestLand_LandsAWholeStackBottomFirstWithOneMoveOfTheTarget(t *testing.T) {
 			w := newWorld(t)
 			w.configure(t, `{"changes.auto_restack":false,"land.strategy":"`+strategy+`"}`)
 			s := w.stack(t, "s", false, nil, nil, nil)
-			moved := commit(t, w.api, "main", w.base, "M", map[string]string{"m.txt": "m\n"})
+			moved := gitrepotest.CommitOn(t, w.api, "main", w.base, "M", map[string]string{"m.txt": "m\n"})
 
 			status, a := w.landCall(t, w.ownerKey, s[2].Number, "", stacked)
 
@@ -185,7 +185,7 @@ func TestLand_LandsNothingOfAStackOneOfWhoseChangesStopsIt(t *testing.T) {
 			errorType: "land_conflict", stopped: "conflict",
 			arrange: func(t *testing.T, middle change.Change) {
 				w.mergeable(t, middle.Number, change.MergeableClean)
-				commit(t, w.api, "main", head(t, w.api, "main"), "clash", map[string]string{"a.txt": "l1\nl2\nmain\n"})
+				gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "clash", map[string]string{"a.txt": "l1\nl2\nmain\n"})
 			}},
 		{name: "a gate that is not ready", errorType: "policy_blocked", stopped: "blocked",
 			arrange: func(_ *testing.T, middle change.Change) {

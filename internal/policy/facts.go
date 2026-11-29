@@ -3,7 +3,7 @@ package policy
 import (
 	"context"
 
-	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/change"
 )
 
 // Facts is the evidence source of the verdicts and check results the
@@ -17,6 +17,36 @@ func (c *Component) Facts() Evidence { return facts{c} }
 // apply to that version.
 type facts struct{ c *Component }
 
+// Evidence is the answer of a session of its own (factsSession.Evidence).
+func (f facts) Evidence(ctx context.Context, q Querier, in EvidenceQuery) (EvidenceAnswer, error) {
+	return f.session().Evidence(ctx, q, in)
+}
+
+// session is a session for the requirements of one evaluation.
+func (f facts) session() Evidence { return &factsSession{c: f.c} }
+
+// sessionSource is an evidence source that answers the requirements of one
+// evaluation from one session, which reads what they share once: Evaluate
+// asks for a session when its source is one.
+type sessionSource interface {
+	session() Evidence
+}
+
+// factsSession answers the requirements of one evaluation, all asked
+// about the same version of the same change through the same querier: it
+// reads the verdicts on the version, the versions of the change and the
+// counter the first time one requirement needs them, and keeps them for
+// the next, so that the counter's lookups of users are kept too.
+type factsSession struct {
+	c        *Component
+	verdicts []storedVerdict
+	versions []change.Version
+	k        *counter
+	// verdictsRead and versionsRead say that verdicts and versions were
+	// read, either of which may be empty.
+	verdictsRead, versionsRead bool
+}
+
 // Evidence counts the verdicts on in.Version, read through q, the caller's
 // transaction: the approve verdicts that count toward a requirement whose
 // approvers are in.Approvers, and whether a reject verdict counts toward
@@ -26,17 +56,17 @@ type facts struct{ c *Component }
 // never the change's current one, since a land of an older version is
 // judged with that version's evidence; a verdict on any other version
 // contributes nothing.
-func (f facts) Evidence(ctx context.Context, q Querier, in EvidenceQuery) (EvidenceAnswer, error) {
-	checks, err := f.checkStatuses(ctx, q, in)
+func (s *factsSession) Evidence(ctx context.Context, q Querier, in EvidenceQuery) (EvidenceAnswer, error) {
+	checks, err := s.checkStatuses(ctx, q, in)
 	if err != nil {
 		return EvidenceAnswer{}, err
 	}
 	a := EvidenceAnswer{Checks: checks}
-	verdicts, err := readVerdicts(ctx, q, in.Workspace, in.Number, verdictFilter{Version: in.Version})
+	verdicts, err := s.readVerdicts(ctx, q, in)
 	if err != nil || len(verdicts) == 0 {
 		return a, err
 	}
-	k, err := f.c.newCounter(ctx, q, in.Workspace, in.Number, in.Version, nil)
+	k, err := s.counter(ctx, q, in)
 	if err != nil {
 		return EvidenceAnswer{}, err
 	}
@@ -52,10 +82,48 @@ func (f facts) Evidence(ctx context.Context, q Querier, in EvidenceQuery) (Evide
 			a.RejectionOutstanding = true
 		}
 	}
-	if a.Agents, err = agentStatuses(ctx, q, in, verdicts); err != nil {
+	if a.Agents, err = agentStatuses(ctx, k, in, verdicts); err != nil {
 		return EvidenceAnswer{}, err
 	}
 	return a, nil
+}
+
+// readVerdicts is the verdicts on in.Version, read through q once.
+func (s *factsSession) readVerdicts(ctx context.Context, q Querier, in EvidenceQuery) ([]storedVerdict, error) {
+	if !s.verdictsRead {
+		v, err := readVerdicts(ctx, q, in.Workspace, in.Number, verdictFilter{Version: in.Version})
+		if err != nil {
+			return nil, err
+		}
+		s.verdicts, s.verdictsRead = v, true
+	}
+	return s.verdicts, nil
+}
+
+// readVersions is the versions of the change, read through q once.
+func (s *factsSession) readVersions(ctx context.Context, q Querier, in EvidenceQuery) ([]change.Version, error) {
+	if !s.versionsRead {
+		v, err := s.c.deps.Changes.ReadVersions(ctx, q, in.Workspace, in.Number)
+		if err != nil {
+			return nil, err
+		}
+		s.versions, s.versionsRead = v, true
+	}
+	return s.versions, nil
+}
+
+// counter is the counter of the verdicts on in.Version, made once.
+func (s *factsSession) counter(ctx context.Context, q Querier, in EvidenceQuery) (*counter, error) {
+	if s.k == nil {
+		versions, err := s.readVersions(ctx, q, in)
+		if err != nil {
+			return nil, err
+		}
+		if s.k, err = counterOf(ctx, q, in.Workspace, in.Version, versions, nil); err != nil {
+			return nil, err
+		}
+	}
+	return s.k, nil
 }
 
 // agentStatuses is the status of each agent in.Agents names that has a
@@ -65,18 +133,19 @@ func (f facts) Evidence(ctx context.Context, q Querier, in EvidenceQuery) (Evide
 // there, and, with in.FreshAgents, when its verdict is a copy carried from
 // another version. The verdict is matched by the agent's user id, never by
 // the username stored on it, so that an agent created later under the
-// username of a deleted one does not take over its verdicts.
-func agentStatuses(ctx context.Context, q Querier, in EvidenceQuery, verdicts []storedVerdict) (map[string]string, error) {
+// username of a deleted one does not take over its verdicts. The agents
+// are looked up through k, the counter of in.Version.
+func agentStatuses(ctx context.Context, k *counter, in EvidenceQuery, verdicts []storedVerdict) (map[string]string, error) {
 	if len(in.Agents) == 0 {
 		return nil, nil
 	}
 	out := map[string]string{}
 	for _, name := range in.Agents {
-		id, found, err := access.AssignedAgent(ctx, q, in.Workspace, name)
+		id, err := k.assignedAgent(ctx, name)
 		if err != nil {
 			return nil, err
 		}
-		if !found {
+		if id == "" {
 			continue
 		}
 		for _, v := range verdicts {
@@ -98,13 +167,13 @@ func agentStatuses(ctx context.Context, q Querier, in EvidenceQuery, verdicts []
 // on the versions of in.Version's equivalence chain are read; with
 // in.FreshChecks only a result reported on in.Version itself applies, so
 // the chain is that version alone and the versions are not read.
-func (f facts) checkStatuses(ctx context.Context, q Querier, in EvidenceQuery) (map[string]string, error) {
+func (s *factsSession) checkStatuses(ctx context.Context, q Querier, in EvidenceQuery) (map[string]string, error) {
 	if len(in.Checks) == 0 {
 		return nil, nil
 	}
 	chain := []int64{in.Version}
 	if !in.FreshChecks {
-		versions, err := f.c.deps.Changes.ReadVersions(ctx, q, in.Workspace, in.Number)
+		versions, err := s.readVersions(ctx, q, in)
 		if err != nil {
 			return nil, err
 		}

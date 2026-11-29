@@ -73,7 +73,7 @@ func ObjectOf(rec Record, runtimeReachable bool) Object {
 		LastActivityAt: timefmt.Time(rec.LastActivityAt), Checkpoint: rec.Checkpoint,
 		RestoredFrom: rec.RestoredFrom, RuntimeReachable: runtimeReachable, Labels: cloneMap(rec.Labels),
 		CreatedBy: rec.CreatedBy, CreatedAt: timefmt.Time(rec.CreatedAt), UpdatedAt: timefmt.Time(rec.UpdatedAt),
-		Tools: rec.Snapshot.ToolServer != "",
+		EndedAt: timefmt.Optional(rec.EndedAt), Tools: rec.Snapshot.ToolServer != "",
 	}
 	if rec.StateReason != "" {
 		reason := rec.StateReason
@@ -84,10 +84,6 @@ func ObjectOf(rec Record, runtimeReachable bool) Object {
 	}
 	if ha := rec.HubAccess; ha != nil {
 		o.HubAccess = &HubAccessObject{Scopes: orEmpty(slices.Clone(ha.Scopes)), Paths: slices.Clone(ha.Paths), ExpiresAt: timefmt.Time(ha.ExpiresAt)}
-	}
-	if rec.EndedAt != nil {
-		ended := timefmt.Time(*rec.EndedAt)
-		o.EndedAt = &ended
 	}
 	return o
 }

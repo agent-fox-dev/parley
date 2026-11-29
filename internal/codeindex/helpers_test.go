@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,18 +32,14 @@ func TestMain(m *testing.M) {
 // enabled is the configuration of a hub that keeps code indexes.
 const enabled = "[code_index]\n"
 
-// passInterval is the time between two maintenance passes of a world.
-const passInterval = 50 * time.Millisecond
-
 // world is a hub with the user owner, who has an API key, and the org acme
-// the owner is a member of. Its maintenance loop runs every passInterval and
-// counts its passes in passes.
+// the owner is a member of. Its maintenance passes run when the test runs
+// one, with MaintenancePass.
 type world struct {
 	*hubtest.Hub
 	workspaces *workspace.Service
 	index      *codeindex.Component
 	dataDir    string
-	passes     atomic.Int64
 
 	owner, key, org string
 }
@@ -57,16 +52,14 @@ func newWorld(t *testing.T, toml string, adjust ...func(*codeindex.Deps)) *world
 }
 
 // newComposedWorld is newWorld on cfg, whose Compose runs after the world's
-// own and whose MaintenanceInterval, when set, replaces passInterval: a
-// test of a notice sets a long one, so that no pass can do the notice's
-// work.
+// own.
 func newComposedWorld(t *testing.T, cfg hubtest.Config, adjust ...func(*codeindex.Deps)) *world {
 	t.Helper()
 	w := &world{}
 	compose := cfg.Compose
-	if cfg.MaintenanceInterval == 0 {
-		cfg.MaintenanceInterval = passInterval
-	}
+	// No pass runs behind a test's back: one that does a notice's work, or
+	// sweeps while the test makes a stray, would decide what the test checks.
+	cfg.ManualMaintenance = true
 	// The workspaces are made by hand, so nothing is cloned; the rate limit
 	// would count the polls of a status.
 	cfg.TOML = "[limits]\nrequests_per_minute = 0\n" + cfg.TOML
@@ -79,11 +72,6 @@ func newComposedWorld(t *testing.T, cfg hubtest.Config, adjust ...func(*codeinde
 			w.dataDir = rt.Config.DataDir()
 			return nil
 		})
-		// Registered last, so a pass it counts has run the code index's task.
-		c.AddMaintenanceTask("code-index-test-pass", func(context.Context, *hub.Runtime) error {
-			w.passes.Add(1)
-			return nil
-		})
 		if compose != nil {
 			compose(c)
 		}
@@ -94,15 +82,6 @@ func newComposedWorld(t *testing.T, cfg hubtest.Config, adjust ...func(*codeinde
 	w.org = w.CreateOrg(t, "acme")
 	w.AddMember(t, w.org, w.owner)
 	return w
-}
-
-// pass waits until a maintenance pass that began after the call has ended.
-func (w *world) pass(t *testing.T) {
-	t.Helper()
-	// The pass under way may have run the task before the call; the one
-	// after it has not.
-	want := w.passes.Load() + 2
-	hubtest.Eventually(t, "two more maintenance passes", func() bool { return w.passes.Load() >= want })
 }
 
 // addWorkspace adds the ready repository workspace slug of the owner in

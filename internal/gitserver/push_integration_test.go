@@ -174,7 +174,7 @@ func TestPushEndToEnd_PathScopedTokenIsHeldToItsPaths(t *testing.T) {
 	if _, err := gitrepotest.Run(w.repo, stream, "fast-import", "--quiet", "--date-format=now"); err != nil {
 		t.Fatal(err)
 	}
-	token := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read", "git:write"}, Paths: []string{"docs/**"}, CreatedAt: w.clock()})
+	token := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read", "git:write"}, Paths: []string{"docs/**"}, CreatedAt: w.clock.Now()})
 	dir := w.cloneDemo(t, token)
 	seq := w.lastSeq(t)
 

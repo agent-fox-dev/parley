@@ -82,12 +82,12 @@ func TestRoutes_AnswersEachRequestByTheFirstCheckItFails(t *testing.T) {
 		{http.MethodPost, "/api/v1/users/" + blocked + "/block"},
 		{http.MethodDelete, "/api/v1/users/" + w.owner + "/keys/" + strings.Split(revoked, "_")[1]},
 	} {
-		w.advance(time.Minute)
+		w.clock.Advance(time.Minute)
 		if status, body := w.Call(t, c.method, c.path, w.Token, nil); status != http.StatusOK {
 			t.Fatalf("%s %s = %d %s, want 200", c.method, c.path, status, body)
 		}
 	}
-	expired := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, ExpiresAt: new(w.clock().Add(-1)), CreatedAt: w.clock().Add(-2)})
+	expired := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, ExpiresAt: new(w.clock.Now().Add(-1)), CreatedAt: w.clock.Now().Add(-2)})
 	noGit, _ := w.pat(t, w.owner, "", "changes:read")
 	boundReader, _ := w.pat(t, w.owner, "demo", "git:read")
 	boundNoGit, _ := w.pat(t, w.owner, "demo", "changes:read")
@@ -186,7 +186,7 @@ func TestRoutes_AnswersEachRequestByTheFirstCheckItFails(t *testing.T) {
 	first := map[int]string{}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			w.advance(time.Minute)
+			w.clock.Advance(time.Minute)
 			w.set(t, "demo", "status", cmp.Or(r.demo, ready))
 			w.set(t, "demo", "maintenance", string(r.marker))
 			w.set(t, "demo--t1", "status", cmp.Or(r.fork, ready))

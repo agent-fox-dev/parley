@@ -19,14 +19,14 @@ var timestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
 func TestResponse_HasEveryMemberWithNullForNoValue(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	sha, branch, synced := "0123456789abcdef0123456789abcdef01234567", "main", w.clock().Add(-time.Hour)
+	sha, branch, synced := "0123456789abcdef0123456789abcdef01234567", "main", w.clock.Now().Add(-time.Hour)
 	auto, purpose := true, "fix the build"
 	w.put(t, workspace.Workspace{Slug: "plain"})
 	w.put(t, workspace.Workspace{Slug: "synced", Status: workspace.StatusReady, DefaultBranch: &branch,
 		HeadSHA: &sha, LastSyncAt: &synced})
 	w.put(t, workspace.Workspace{Slug: "task", Kind: access.KindFork, ParentSlug: new("synced"),
 		Status: workspace.StatusReady, ForkPoint: &workspace.ForkPoint{Ref: "refs/heads/main", SHA: sha},
-		ExpiresAt: new(w.clock().Add(time.Hour)), AutoChange: &auto, Purpose: &purpose})
+		ExpiresAt: new(w.clock.Now().Add(time.Hour)), AutoChange: &auto, Purpose: &purpose})
 
 	nullable := []string{"default_branch", "head_sha", "origin_head_sha", "clone_error", "last_sync_at",
 		"sync_error", "upstream_url", "integration_branch", "upstream_head_sha", "parent_slug", "fork_point",

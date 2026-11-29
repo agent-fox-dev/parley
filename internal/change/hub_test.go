@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -39,7 +40,7 @@ func TestHubPart_ConnectsTheChangeComponentToTheOtherFeatures(t *testing.T) {
 	t.Run("a branch a sync moved gets a version of the hub", func(t *testing.T) {
 		before := w.branch(t, "synced", "Synced\n\nWhy.\n")
 		w.openBranch(t, "synced", nil)
-		after := commit(t, w.demo, "synced", before, "Fetched\n", map[string]string{"f.txt": "f\n"})
+		after := gitrepotest.CommitOn(t, w.demo, "synced", before, "Fetched\n", map[string]string{"f.txt": "f\n"})
 		w.workspaces.NotifyBranchMove(ctx, workspace.BranchMove{Workspace: "demo", Branch: "synced", Before: before, After: after,
 			Cause: workspace.MoveCauseSync})
 		v := w.latest(t, 1, 2, after, change.KindSync)
@@ -49,7 +50,7 @@ func TestHubPart_ConnectsTheChangeComponentToTheOtherFeatures(t *testing.T) {
 	})
 
 	m1 := w.addFork(t, "demo--m1", "main", nil, nil)
-	commit(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
+	gitrepotest.CommitOn(t, m1, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t.txt": "t\n"})
 	t.Run("a change from a fork", func(t *testing.T) {
 		if out := w.mustPost(t, map[string]any{"source": map[string]any{"workspace_slug": "demo--m1", "branch": "task"}}); out["number"] != 2.0 {
 			t.Fatalf("the fork's change = %v, want number 2", out["number"])
@@ -78,7 +79,7 @@ func TestHubPart_ConnectsTheChangeComponentToTheOtherFeatures(t *testing.T) {
 
 	t.Run("deleting a fork abandons its changes", func(t *testing.T) {
 		m2 := w.addFork(t, "demo--m2", "main", nil, nil)
-		commit(t, m2, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t2.txt": "t\n"})
+		gitrepotest.CommitOn(t, m2, "task", w.base, "Task\n\nWhy.\n", map[string]string{"t2.txt": "t\n"})
 		w.mustPost(t, map[string]any{"source": map[string]any{"workspace_slug": "demo--m2", "branch": "task"}})
 		seq := w.seq(t)
 		if status, out := w.send(t, http.MethodDelete, "/workspaces/demo--m2", w.Token, nil); status != http.StatusNoContent {
@@ -94,7 +95,7 @@ func TestHubPart_ConnectsTheChangeComponentToTheOtherFeatures(t *testing.T) {
 
 	t.Run("deleting a workspace deletes its changes", func(t *testing.T) {
 		other := w.addWorkspace(t, "other")
-		commit(t, other, "o", "main", "O\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+		gitrepotest.CommitOn(t, other, "o", "main", "O\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
 		w.openBranch(t, "o", func(in *change.OpenInput) { in.Workspace = "other" })
 		w.set(t, "other", "status", workspace.StatusArchived)
 		if status, out := w.send(t, http.MethodDelete, "/workspaces/other", w.Token, nil); status != http.StatusNoContent {
@@ -119,14 +120,14 @@ func TestHubPart_ConnectsTheChangeComponentToTheOtherFeatures(t *testing.T) {
 	})
 
 	t.Run("a target branch a sync moved has its changes checked again", func(t *testing.T) {
-		before := commit(t, w.demo, "upstream", w.base, "Upstream\n", map[string]string{"u.txt": "u\n"})
+		before := gitrepotest.CommitOn(t, w.demo, "upstream", w.base, "Upstream\n", map[string]string{"u.txt": "u\n"})
 		w.branch(t, "onto-upstream", "Onto upstream\n\nWhy.\n")
 		n := w.openBranch(t, "onto-upstream", func(in *change.OpenInput) { in.TargetBranch = new("upstream") }).Number
 		w.settled(t, n)
 		g := newGate()
 		change.SetMergeableSeams(w.changes, change.MergeableSeams{Gate: g.pass})
 		t.Cleanup(g.release)
-		after := commit(t, w.demo, "upstream", before, "Fetched\n", map[string]string{"f.txt": "f\n"})
+		after := gitrepotest.CommitOn(t, w.demo, "upstream", before, "Fetched\n", map[string]string{"f.txt": "f\n"})
 		w.workspaces.NotifyBranchMove(ctx, workspace.BranchMove{Workspace: "demo", Branch: "upstream", Before: before, After: after,
 			Cause: workspace.MoveCauseSync})
 		if ch := w.read(t, n); ch.Mergeable != change.MergeableUnknown {

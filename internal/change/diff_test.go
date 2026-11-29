@@ -24,13 +24,13 @@ func TestDiff_ServesAVersionsDiffAndTheInterdiffOfTwoVersions(t *testing.T) {
 	w := newWorld(t)
 	a := "a1\na2\na3\na4\na5\na6\na7\na8\n"
 	featA := strings.Replace(a, "a7", "A7", 1)
-	main1 := commit(t, w.demo, "main", w.base, "Main 1\n", map[string]string{"a.txt": a, "b.txt": "b1\nb2\nb3\n"})
-	head1 := commit(t, w.demo, "feat", main1, "Feat\n\nWhy.\n", map[string]string{"a.txt": featA, "b.txt": "b1\nb2\nb3\nb4\n"})
+	main1 := gitrepotest.CommitOn(t, w.demo, "main", w.base, "Main 1\n", map[string]string{"a.txt": a, "b.txt": "b1\nb2\nb3\n"})
+	head1 := gitrepotest.CommitOn(t, w.demo, "feat", main1, "Feat\n\nWhy.\n", map[string]string{"a.txt": featA, "b.txt": "b1\nb2\nb3\nb4\n"})
 	w.openBranch(t, "feat", nil)
-	main2 := commit(t, w.demo, "main", main1, "Main 2\n", map[string]string{"a.txt": "main gained\n" + a})
-	head2 := commit(t, w.demo, "feat", main2, "Feat\n\nWhy.\n", map[string]string{"a.txt": "main gained\n" + featA, "b.txt": "b1\nb2\nb3\nb4\n"})
+	main2 := gitrepotest.CommitOn(t, w.demo, "main", main1, "Main 2\n", map[string]string{"a.txt": "main gained\n" + a})
+	head2 := gitrepotest.CommitOn(t, w.demo, "feat", main2, "Feat\n\nWhy.\n", map[string]string{"a.txt": "main gained\n" + featA, "b.txt": "b1\nb2\nb3\nb4\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head2, Kind: change.KindRebase, Caller: w.ownerCaller()})
-	head3 := commit(t, w.demo, "feat", head2, "More\n", map[string]string{"b.txt": "b1\nb2\nb3\nb4\nb5 of version 3\n", "c.txt": "c\n"})
+	head3 := gitrepotest.CommitOn(t, w.demo, "feat", head2, "More\n", map[string]string{"b.txt": "b1\nb2\nb3\nb4\nb5 of version 3\n", "c.txt": "c\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head3, Kind: change.KindPush, Caller: w.ownerCaller()})
 	versions := w.versions(t, "demo", 1)
 	if len(versions) != 3 || versions[1]["patch_equivalent_to"] != 1.0 || versions[2]["base_sha"] != main2 {
@@ -192,10 +192,10 @@ func TestDiff_ServesAVersionsDiffAndTheInterdiffOfTwoVersions(t *testing.T) {
 	// Change 2 adds d.txt and e.txt; main then gains the same d.txt, so
 	// version 2, rebased, touches only e.txt.
 	t.Run("a changed file the same at both heads", func(t *testing.T) {
-		commit(t, w.demo, "dup", main2, "Dup\n\nWhy.\n", map[string]string{"d.txt": "d\n", "e.txt": "e\n"})
+		gitrepotest.CommitOn(t, w.demo, "dup", main2, "Dup\n\nWhy.\n", map[string]string{"d.txt": "d\n", "e.txt": "e\n"})
 		w.openBranch(t, "dup", nil)
-		main3 := commit(t, w.demo, "main", main2, "Main 3\n", map[string]string{"d.txt": "d\n"})
-		dup2 := commit(t, w.demo, "dup", main3, "Dup\n\nWhy.\n", map[string]string{"e.txt": "e\n"})
+		main3 := gitrepotest.CommitOn(t, w.demo, "main", main2, "Main 3\n", map[string]string{"d.txt": "d\n"})
+		dup2 := gitrepotest.CommitOn(t, w.demo, "dup", main3, "Dup\n\nWhy.\n", map[string]string{"e.txt": "e\n"})
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "dup", Head: dup2, Kind: change.KindRebase, Caller: w.ownerCaller()})
 		status, got, _ := w.get(t, "/workspaces/demo/changes/2/diff?against=1", w.ownerKey)
 		byPath := filesByPath(got)
@@ -214,10 +214,10 @@ func TestDiff_ServesAVersionsDiffAndTheInterdiffOfTwoVersions(t *testing.T) {
 	// to y.txt with the same edit.
 	t.Run("a file renamed between versions", func(t *testing.T) {
 		x := "x1\nx2\nx3\nx4\nx5\n"
-		withX := commit(t, w.demo, "main", "main", "Main x\n", map[string]string{"x.txt": x})
-		commit(t, w.demo, "ren", withX, "Ren\n\nWhy.\n", map[string]string{"x.txt": x + "x6\n"})
+		withX := gitrepotest.CommitOn(t, w.demo, "main", "main", "Main x\n", map[string]string{"x.txt": x})
+		gitrepotest.CommitOn(t, w.demo, "ren", withX, "Ren\n\nWhy.\n", map[string]string{"x.txt": x + "x6\n"})
 		w.openBranch(t, "ren", nil)
-		ren2 := commit(t, w.demo, "ren", withX, "Ren\n\nWhy.\n", map[string]string{"x.txt": gone, "y.txt": x + "x6\n"})
+		ren2 := gitrepotest.CommitOn(t, w.demo, "ren", withX, "Ren\n\nWhy.\n", map[string]string{"x.txt": gitrepotest.Deleted, "y.txt": x + "x6\n"})
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "ren", Head: ren2, Kind: change.KindPush, Caller: w.ownerCaller()})
 		for _, c := range []struct{ query, path, oldPath string }{
 			{"?version=2&against=1", "y.txt", "x.txt"},
@@ -346,10 +346,10 @@ func applies(t *testing.T, dir, commit string, patch []byte) {
 func TestDiff_ServesAVersionWithNoBaseFromTheEmptyTree(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	head1 := commit(t, w.demo, "feat", w.base, "Feat\n", map[string]string{"x.txt": "x\n"})
+	head1 := gitrepotest.CommitOn(t, w.demo, "feat", w.base, "Feat\n", map[string]string{"x.txt": "x\n"})
 	w.openBranch(t, "feat", nil)
 	seq := w.seq(t)
-	root := commit(t, w.demo, "feat", "", "Root\n", map[string]string{"r.txt": "r\n"})
+	root := gitrepotest.CommitOn(t, w.demo, "feat", "", "Root\n", map[string]string{"r.txt": "r\n"})
 	w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: root, Kind: change.KindPush, Caller: w.ownerCaller()})
 
 	_, ch, _ := w.get(t, "/workspaces/demo/changes/1", w.ownerKey)

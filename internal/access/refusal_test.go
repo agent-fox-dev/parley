@@ -28,7 +28,7 @@ func refusalOf(tokenID, method, route string, status int, surface, requested str
 
 func TestRefusalLimiter_ReportsATokensFirstRefusalAsOneEventNow(t *testing.T) {
 	events := &recordingEmitter{}
-	l := access.NewRefusalLimiter(events, newTestClock().now, nil)
+	l := access.NewRefusalLimiter(events, newTestClock().Now, nil)
 	for _, c := range []struct {
 		f    access.Refusal
 		meta map[string]any // beyond the refusal's own
@@ -48,7 +48,7 @@ func TestRefusalLimiter_ReportsATokensFirstRefusalAsOneEventNow(t *testing.T) {
 		}
 	}
 	// A limiter built anew, as at the hub's start, knows no token.
-	access.NewRefusalLimiter(events, newTestClock().now, nil).Refused(context.Background(), refusalOf("t2", http.MethodGet, "/api/v1/user", 403, access.SurfaceAPI, ""))
+	access.NewRefusalLimiter(events, newTestClock().Now, nil).Refused(context.Background(), refusalOf("t2", http.MethodGet, "/api/v1/user", 403, access.SurfaceAPI, ""))
 	if got := events.all(); len(got) != 4 || got[3].event.Metadata["suppressed"] != 0 {
 		t.Errorf("events = %+v, want a fourth with suppressed 0", got)
 	}
@@ -56,14 +56,14 @@ func TestRefusalLimiter_ReportsATokensFirstRefusalAsOneEventNow(t *testing.T) {
 
 func TestRefusalLimiter_ReportsATokenAtMostOnceAMinuteAndCarriesTheSuppressedCount(t *testing.T) {
 	events, clock := &recordingEmitter{}, newTestClock()
-	l := access.NewRefusalLimiter(events, clock.now, nil)
-	start := clock.now()
+	l := access.NewRefusalLimiter(events, clock.Now, nil)
+	start := clock.Now()
 	// Each step refuses a token at a second after the start.
 	for _, step := range []struct {
 		at    int
 		token string
 	}{{0, "A"}, {1, "A"}, {1, "B"}, {2, "B"}, {30, "A"}, {59, "A"}, {60, "A"}, {61, "A"}, {62, "B"}, {180, "A"}, {240, "A"}} {
-		clock.advance(start.Add(time.Duration(step.at) * time.Second).Sub(clock.now()))
+		clock.Set(start.Add(time.Duration(step.at) * time.Second))
 		l.Refused(context.Background(), refusalOf(step.token, http.MethodGet, "/api/v1/user", 403, access.SurfaceAPI, ""))
 	}
 	var got []string
@@ -79,14 +79,14 @@ func TestRefusalLimiter_ReportsATokenAtMostOnceAMinuteAndCarriesTheSuppressedCou
 
 func TestRefusalLimiter_CountsConcurrentRefusalsOfATokenOnce(t *testing.T) {
 	events, clock := &recordingEmitter{}, newTestClock()
-	l := access.NewRefusalLimiter(events, clock.now, nil)
+	l := access.NewRefusalLimiter(events, clock.Now, nil)
 	f := refusalOf("t1", http.MethodGet, "/api/v1/user", 403, access.SurfaceAPI, "")
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() { l.Refused(context.Background(), f) })
 	}
 	wg.Wait()
-	clock.advance(time.Minute)
+	clock.Advance(time.Minute)
 	l.Refused(context.Background(), f)
 	if got := events.all(); len(got) != 2 || got[1].event.Metadata["suppressed"] != 49 {
 		t.Errorf("events = %+v, want two, the second with suppressed 49", got)
@@ -116,7 +116,7 @@ func TestRefusalLimiter_LeavesTheAnswerAsItIsWhenTheEmitFails(t *testing.T) {
 				if got := w.do(http.MethodGet, path, tok); got.status != want[i].status || !bytes.Equal(got.body, want[i].body) {
 					t.Errorf("GET %s = %d %s, want %d %s as without the limiter", path, got.status, got.body, want[i].status, want[i].body)
 				}
-				clock.advance(time.Second)
+				clock.Advance(time.Second)
 			}
 			if n := len(c.events.all()); n != 1 {
 				t.Errorf("the emitter was called %d times, want once", n)

@@ -69,8 +69,8 @@ func recordOf(d record) recordJSON {
 	return recordJSON{
 		ID: d.ID, Seq: d.Seq, Type: d.Type, Status: d.Status, Attempts: d.Attempts,
 		ResponseCode: d.ResponseCode, Error: d.Error, DurationMS: d.DurationMS,
-		CreatedAt: timefmt.Time(d.CreatedAt), LastAttemptAt: timeOrNil(d.LastAttemptAt),
-		NextAttemptAt: timeOrNil(d.NextAttemptAt),
+		CreatedAt: timefmt.Time(d.CreatedAt), LastAttemptAt: timefmt.Optional(d.LastAttemptAt),
+		NextAttemptAt: timefmt.Optional(d.NextAttemptAt),
 	}
 }
 

@@ -188,10 +188,7 @@ type clockedWorld struct {
 func newClockedWorld(t *testing.T, s *seam, compose ...func(*hub.Composition)) *clockedWorld {
 	t.Helper()
 	c := &clockedWorld{clock: hubtest.NewJobClock(time.Now)}
-	// An hour between maintenance passes: every build is queued by the test
-	// or by the notice of a commit, which the test waits for (noticed), so
-	// that no late notice makes a failed build due again behind its back.
-	c.world = newComposedWorld(t, hubtest.Config{TOML: enabled, MaintenanceInterval: time.Hour, Compose: func(h *hub.Composition) {
+	c.world = newComposedWorld(t, hubtest.Config{TOML: enabled, Compose: func(h *hub.Composition) {
 		c.jobq = h.Jobs()
 		h.AdjustJobs(func(d *jobs.Deps) { d.Clock, d.NoWake = c.clock, true })
 		for _, more := range compose {
@@ -306,8 +303,8 @@ func TestBuild_RunsAtMostTheConfiguredWorkersAtOnce(t *testing.T) {
 		release[slug] = s.hold(string(filepath.Separator) + slug + string(filepath.Separator))
 		t.Cleanup(release[slug])
 	}
-	// The maintenance pass queues the build of each: queueing one here too
-	// could add a second beside a build that pass had already started.
+	// A maintenance pass queues the build of each.
+	w.MaintenancePass(t)
 	count := func() (running []string, queued int) {
 		for _, slug := range slugs {
 			for _, status := range w.jobs(t, slug) {

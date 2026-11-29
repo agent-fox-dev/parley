@@ -70,7 +70,7 @@ func TestClone_MarksTheWorkspaceCloningWithoutTheOldErrorBeforeAskingOrigin(t *t
 	w.createFrom(t, "demo", o.URL(), nil)
 	old := "old"
 	if err := workspace.UpdateClone(context.Background(), w.Store.Main(), "demo",
-		workspace.CloneFields{Status: workspace.StatusPending, CloneError: &old, UpdatedAt: w.clock()}); err != nil {
+		workspace.CloneFields{Status: workspace.StatusPending, CloneError: &old, UpdatedAt: w.clock.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	o.Block()

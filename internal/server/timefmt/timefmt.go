@@ -24,14 +24,36 @@ func Format(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(layout)
 }
 
+// CeilSecond is t in UTC rounded up to the whole second, and t in UTC when
+// it is on one. A timestamp stored in whole seconds is before t, or at or
+// after it, exactly when it is so of CeilSecond(t), so the comparison can be
+// made on the text Format writes.
+func CeilSecond(t time.Time) time.Time {
+	t = t.UTC()
+	if whole := t.Truncate(time.Second); !whole.Equal(t) {
+		return whole.Add(time.Second)
+	}
+	return t
+}
+
 // Time is a timestamp member of a response body. It marshals to JSON as the
 // string Format writes, so every response writes its timestamps the same
-// way. Convert with Time(t) and time.Time(ts).
+// way. Convert with Time(t) and time.Time(ts), and an optional timestamp
+// with Optional.
 type Time time.Time
 
 // MarshalJSON writes the timestamp as a JSON string in the form of Format.
 func (t Time) MarshalJSON() ([]byte, error) {
 	return strconv.AppendQuote(nil, Format(time.Time(t))), nil
+}
+
+// Optional is *t as a response member, nil when t is nil, so that a
+// timestamp a record does not have is written as null.
+func Optional(t *time.Time) *Time {
+	if t == nil {
+		return nil
+	}
+	return new(Time(*t))
 }
 
 // units maps each accepted suffix to its length; a day is 24 hours.

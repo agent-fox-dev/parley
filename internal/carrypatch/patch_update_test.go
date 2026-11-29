@@ -18,7 +18,7 @@ var patchMembers = []string{"added_at", "branch_name", "conflict_files", "delete
 	"origin_sync_state", "origin_synced_at", "position", "status", "updated_at", "upstream_pr_url", "workspace_slug"}
 
 // stamp is the hub's clock as an answer shows it, cut to the second.
-func (h *patchHub) stamp() string { return h.clock().Truncate(time.Second).Format(time.RFC3339) }
+func (h *patchHub) stamp() string { return h.clock.Now().Truncate(time.Second).Format(time.RFC3339) }
 
 func TestUpdatePatch_TextFields(t *testing.T) {
 	t.Parallel()
@@ -39,7 +39,7 @@ func TestUpdatePatch_TextFields(t *testing.T) {
 	}
 	updated := h.get(t, "/workspaces/carry/patches/"+ps["A"].ID).patch["updated_at"]
 	for _, c := range cases {
-		h.advance(time.Minute)
+		h.clock.Advance(time.Minute)
 		a := h.update(t, "carry", ps["A"].ID, c.body)
 		if a.status != http.StatusOK {
 			t.Fatalf("PATCH %v = %d %s, want 200", c.body, a.status, a.raw)
@@ -78,7 +78,7 @@ func TestUpdatePatch_NoChange(t *testing.T) {
 		map[string]any{"branch_name": "other"},
 	} {
 		before := h.get(t, path)
-		h.advance(time.Minute)
+		h.clock.Advance(time.Minute)
 		a := h.update(t, "carry", ps["B"].ID, body)
 		if a.status != http.StatusOK || !reflect.DeepEqual(a.patch, before.patch) {
 			t.Errorf("PATCH %v = %d %s, want 200 with the patch as it was: %s", body, a.status, a.raw, before.raw)
@@ -151,7 +151,7 @@ func TestUpdatePatch_Position(t *testing.T) {
 			t.Parallel()
 			slug := fmt.Sprintf("move-%d", i)
 			ps := list(t, slug)
-			h.advance(time.Minute)
+			h.clock.Advance(time.Minute)
 			a := h.update(t, slug, ps[c.move].ID, map[string]any{"position": c.to})
 			if a.status != http.StatusOK || a.patch["position"] != float64(c.to) {
 				t.Fatalf("PATCH position %d = %d %s, want 200 at position %d", c.to, a.status, a.raw, c.to)

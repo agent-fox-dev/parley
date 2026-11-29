@@ -24,7 +24,7 @@ AND seq < (SELECT max(seq) FROM hub_events)`
 // oldest_seq do not move: deleting events never lowers the counter, and the
 // retention run moves the log's start with Expire before it deletes.
 func (c *Component) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	at := timefmt.Format(ceilSecond(cutoff))
+	at := timefmt.Format(timefmt.CeilSecond(cutoff))
 	n, err := c.deleteEvents(ctx, `DELETE FROM hub_events WHERE time < ? AND `+outOfLog, at)
 	if err != nil {
 		return 0, fmt.Errorf("delete the hub events before %s: %w", at, err)
@@ -67,7 +67,7 @@ func (c *Component) DeleteWorkspaceRecordsBefore(ctx context.Context, slugs []st
 	if err != nil {
 		return 0, err
 	}
-	at := timefmt.Format(ceilSecond(cutoff))
+	at := timefmt.Format(timefmt.CeilSecond(cutoff))
 	n, err := c.deleteEvents(ctx, `DELETE FROM hub_events
 WHERE workspace IN (SELECT value FROM json_each(?)) AND time < ? AND `+outOfLog, string(list), at)
 	if err != nil {

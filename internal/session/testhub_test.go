@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,25 +31,9 @@ func TestMain(m *testing.M) {
 }
 
 // clock is a settable clock for the hub, starting on a whole second.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
+type clock struct{ *hubtest.JobClock }
 
-func newClock() *clock { return &clock{now: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)} }
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// Advance moves the clock d forward.
-func (c *clock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
+func newClock() *clock { return &clock{hubtest.NewClock(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))} }
 
 // stamp is the clock's time as the hub writes a timestamp.
 func (c *clock) stamp() string { return c.Now().UTC().Truncate(time.Second).Format(time.RFC3339) }

@@ -6,7 +6,6 @@ package forge
 
 import (
 	"context"
-	"time"
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
@@ -308,15 +307,6 @@ type Review struct {
 // Author is the forge user who wrote something.
 type Author struct {
 	Login string `json:"login"`
-}
-
-// stamp is a forge timestamp as the hub writes it, nil when the forge gave
-// none.
-func stamp(t *time.Time) *timefmt.Time {
-	if t == nil {
-		return nil
-	}
-	return new(timefmt.Time(*t))
 }
 
 // api is one forge's REST API: the reads the forge routes make, each

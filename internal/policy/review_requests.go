@@ -131,13 +131,13 @@ func waitsForVerdicts(ch change.Change) bool {
 }
 
 // LandingObserver returns the observer of the landings the change
-// component stores itself, from the landing evaluator: for a new version,
-// the first of an open included, for a move between draft and open, a
-// retarget and a restore, and when a mergeability check finds the target
-// branch gone or there again. It is told once for an operation, of the
-// change as the operation leaves it. It asks the agents such a landing
-// waits for (requestReviews), as a re-evaluation of the policy's own does
-// after it stores one.
+// component stores: those it derives from the landing evaluator, for a new
+// version, the first of an open included, for a move between draft and
+// open, a retarget and a restore, and when a mergeability check finds the
+// target branch gone or there again, and those a re-evaluation of the
+// policy's own stores with SetLanding. It is told once for an operation,
+// of the change as the operation leaves it. It asks the agents such a
+// landing waits for (requestReviews).
 func (c *Component) LandingObserver() change.LandingObserver { return reviewRequester{c} }
 
 // reviewRequester asks the agents a landing the change component stored
@@ -219,31 +219,32 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
 
 // waitingFor are the entries of the changes that wait for the agent, the
 // caller of r, in no order: the open changes with a pending landing, in
-// the workspaces the agent is assigned to and the caller's binding covers,
-// in which an entry of the agent's username is pending. A workspace that
-// is archived is left out, since no verdict is taken there while it is,
-// and so is one whose record is gone.
+// the workspaces the agent is assigned to and the caller can read, which
+// for a token bound to a workspace are those its binding covers, in which
+// an entry of the agent's username is pending. A workspace that is
+// archived is left out, since no verdict is taken there while it is, and
+// so is one whose record is gone.
 //
 // It reads one snapshot of the store, so that a change or a workspace
 // deleted while it reads is listed whole or not at all.
 func (c *Component) waitingFor(r *http.Request, agent identity.User) ([]reviewRequestItem, error) {
 	ctx := r.Context()
-	var covered []string
-	b, bound := access.BindingOf(r)
-	if bound {
-		var err error
-		if covered, err = c.deps.Covered(ctx, b.TokenID, b.Workspace); err != nil {
-			return nil, err
-		}
+	caller, ok := server.CallerOf(ctx)
+	if !ok {
+		return nil, server.Internal("the review-requests list found no caller")
+	}
+	readable, err := c.deps.Readable(ctx, access.CallerFrom(caller))
+	if err != nil {
+		return nil, err
 	}
 	var items []reviewRequestItem
-	err := store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
+	err = store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
 		slugs, err := access.StoreAssignments(q).AssignedSlugs(ctx, agent.ID)
 		if err != nil {
 			return err
 		}
 		for _, slug := range slugs {
-			if bound && !slices.Contains(covered, slug) {
+			if !readable.Contains(slug) {
 				continue
 			}
 			ws, found, err := c.deps.Workspaces.Workspace(ctx, q, slug)
@@ -287,16 +288,15 @@ func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, num
 	if i < 0 {
 		return reviewRequestItem{}, false, nil
 	}
-	versions, err := c.deps.Changes.ReadVersions(ctx, q, slug, number)
+	v, found, err := c.deps.Changes.ReadVersion(ctx, q, slug, number, ch.Version)
 	if err != nil {
 		return reviewRequestItem{}, false, err
 	}
-	v := slices.IndexFunc(versions, func(v change.Version) bool { return v.Number == ch.Version })
-	if v < 0 {
+	if !found {
 		return reviewRequestItem{}, false, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
 	}
 	return reviewRequestItem{
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
-		Rules: waiting[i].Rules, recorded: versions[v].CreatedAt.UnixNano(),
+		Rules: waiting[i].Rules, recorded: v.CreatedAt.UnixNano(),
 	}, true, nil
 }

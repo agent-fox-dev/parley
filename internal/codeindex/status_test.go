@@ -150,7 +150,7 @@ func TestStatus_AnswersOffWhereNoIndexIsKept(t *testing.T) {
 		if got := w.statusOf(t, "demo"); got.Enabled || got.State != "off" {
 			t.Errorf("right after the setting was turned off the status = %+v, want not enabled and off", got)
 		}
-		w.pass(t)
+		w.MaintenancePass(t)
 		if got := w.statusOf(t, "demo"); got.Enabled || got.State != "off" || got.IndexedSHA != nil || got.FilesIndexed != 0 || got.BuiltAt != nil {
 			t.Errorf("after a maintenance pass the status = %+v, want off with nothing left of the index", got)
 		}
@@ -183,10 +183,9 @@ func TestStatus_ShowsAFailureScrubbedAndCut(t *testing.T) {
 	s.failWith(func(string) error {
 		return errors.New("cannot reach https://example.invalid with the token " + secret + ": " + strings.Repeat("é", 2500))
 	})
-	// The queue passes only when the test runs it: a maintenance pass that
-	// queued the build first would have it fail before the test's own
-	// queueing, which then makes it due again, and the status would be read
-	// while that second attempt runs.
+	// The queue passes only when the test runs it: a build queued before
+	// the test's own queueing would fail first, which then makes it due
+	// again, and the status would be read while that second attempt runs.
 	w := newClockedWorld(t, s, func(c *hub.Composition) {
 		c.AddStartHook("code-index-test-secret", func(_ context.Context, rt *hub.Runtime) error {
 			rt.Scrubber.Add(secret)
@@ -289,7 +288,7 @@ func TestMetrics_CountsTheBuildsAndMeasuresTheDisk(t *testing.T) {
 			t.Fatalf("delete %s = %d %s, want it deleted", slug, code, body)
 		}
 	}
-	w.pass(t)
+	w.MaintenancePass(t)
 	if text := w.metricsText(t); !strings.Contains(text, "parley_code_index_bytes 0\n") {
 		t.Errorf("after the workspaces are deleted and a pass ran, parley_code_index_bytes is not 0:\n%s", grep(text, "parley_code_index_bytes"))
 	}

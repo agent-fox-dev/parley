@@ -8,7 +8,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
 // Outcome is what the hub made of one webhook delivery.
@@ -106,7 +107,7 @@ func Reduce(kind ForgeKind, event string, body []byte, repos Repos) Reduction {
 	}
 	action, _ := member(payload, actionPath...).(string)
 	path, _ := member(payload, repoPath...).(string)
-	red := Reduction{Action: cutUTF8(action, maxActionBytes), Target: repos.match(path)}
+	red := Reduction{Action: textcut.Bytes(action, maxActionBytes), Target: repos.match(path)}
 
 	events, err := mappingOf(kind)(event, action, payload)
 	switch {
@@ -196,22 +197,4 @@ func requiredString(payload map[string]any, path ...string) (string, error) {
 
 func missing(path []string) error {
 	return fmt.Errorf("%w: %s", errMissingField, strings.Join(path, "."))
-}
-
-// cutUTF8 is the longest prefix of s of at most n bytes that ends at a
-// character boundary. A byte that does not start a valid character counts
-// as one character of its own.
-func cutUTF8(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	end := 0
-	for end < n {
-		_, size := utf8.DecodeRuneInString(s[end:])
-		if end+size > n {
-			break
-		}
-		end += size
-	}
-	return s[:end]
 }

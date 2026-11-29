@@ -245,11 +245,11 @@ func TestRebuild_NonConflictFailuresAreRetryable(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := startRebuildFixtureWith(t, func(d *carrypatch.Deps) {
+			f := startFixture(t, fixtureOptions{deps: func(d *carrypatch.Deps) {
 				if tc.deps != nil {
 					tc.deps(t, d)
 				}
-			})
+			}})
 			f.addPatch(t, "p1")
 			var pid string
 			var p2 carrypatch.Patch

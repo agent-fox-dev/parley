@@ -17,6 +17,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -110,15 +111,15 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 
 func TestPostApproval_ReplacesTheUsersVerdictOnTheVersion(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.now })
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
 	n := w.openPushed(t, "work").number
 	melPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:approve"}})
 	first := w.postVerdict(t, n, w.melKey, map[string]any{"verdict": "approve"})
 	if first.status != http.StatusCreated {
 		t.Fatalf("first verdict = %d %s, want 201", first.status, first.body)
 	}
-	clock.tick()
+	clock.Advance(time.Second)
 	second := w.postVerdict(t, n, melPAT, map[string]any{"verdict": "reject", "comment": "broke the build"})
 	if second.status != http.StatusOK {
 		t.Fatalf("second verdict = %d %s, want 200", second.status, second.body)
@@ -323,14 +324,14 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 
 func TestListApprovals_ListsTheVerdictsNewestFirst(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.now })
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
 	n := w.openPushed(t, "work").number
 	quiet := w.openPushed(t, "quiet").number
 	melRead := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:read"}})
 	give := func(credential, verdict string) any {
 		t.Helper()
-		clock.tick()
+		clock.Advance(time.Second)
 		r := w.postVerdict(t, n, credential, map[string]any{"verdict": verdict})
 		if r.status != http.StatusCreated {
 			t.Fatalf("%s = %d %s, want 201", verdict, r.status, r.body)

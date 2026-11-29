@@ -99,7 +99,7 @@ func (c *Component) patchStatusRoute(w http.ResponseWriter, r *http.Request) err
 	doc := patchStatus{
 		WorkspaceSlug: ws.Slug, WorkspaceMode: ws.Mode, Status: string(ws.Status),
 		GitURL: ws.GitURL, UpstreamURL: ws.UpstreamURL, IntegrationBranch: branch,
-		CloneError: ws.CloneError, SyncError: ws.SyncError, UpstreamHeadSHA: ws.UpstreamHeadSHA, LastSyncAt: timeOf(ws.LastSyncAt),
+		CloneError: ws.CloneError, SyncError: ws.SyncError, UpstreamHeadSHA: ws.UpstreamHeadSHA, LastSyncAt: timefmt.Optional(ws.LastSyncAt),
 		IntegrationHeadSHA: c.integrationHead(ctx, ws.Slug, branch),
 	}
 	if doc.LastRebuild, err = c.latestRebuild(ctx, ws.Slug, ""); err != nil {
@@ -123,7 +123,7 @@ func (c *Component) patchStatusRoute(w http.ResponseWriter, r *http.Request) err
 	for _, p := range patches {
 		e := patchStatusEntry{
 			ID: p.ID, BranchName: p.BranchName, Position: p.Position, Status: p.Status, ConflictFiles: p.ConflictFiles,
-			OriginSyncState: p.OriginSyncState, OriginSHA: p.OriginSHA, OriginSyncedAt: timeOf(p.OriginSyncedAt),
+			OriginSyncState: p.OriginSyncState, OriginSHA: p.OriginSHA, OriginSyncedAt: timefmt.Optional(p.OriginSyncedAt),
 		}
 		if e.ConflictFiles == nil {
 			e.ConflictFiles = []string{}
@@ -192,7 +192,7 @@ func (c *Component) latestRebuild(ctx context.Context, slug, status string) (*re
 		return nil, err
 	}
 	j := js[0]
-	return &rebuildSummary{ID: j.ID, Status: j.Status, CreatedAt: timefmt.Time(j.CreatedAt), CompletedAt: timeOf(j.CompletedAt)}, nil
+	return &rebuildSummary{ID: j.ID, Status: j.Status, CreatedAt: timefmt.Time(j.CreatedAt), CompletedAt: timefmt.Optional(j.CompletedAt)}, nil
 }
 
 // lastRebuildResults maps the id of each of the patches to its status in

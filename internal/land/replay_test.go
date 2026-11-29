@@ -63,13 +63,13 @@ func TestRun_LandsTheChangesOwnCommitsOntoTheTargetHead(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, func(d *land.Deps) { d.Committer = c.identity })
-			target := commit(t, w.api, "main", w.base, "target", c.target)
+			target := gitrepotest.CommitOn(t, w.api, "main", w.base, "target", c.target)
 			from, versionSHAs := w.base, []string{}
 			if c.onTarget {
 				from = target
 			}
 			for _, cm := range ownCommits {
-				from = commitAs(t, w.api, "feature", from, cm.author, cm.message, cm.files)
+				from = gitrepotest.CommitAs(t, w.api, "feature", from, cm.author, cm.message, cm.files)
 				versionSHAs = append(versionSHAs, from)
 			}
 			ch := w.openBranch(t, "feature", w.caller())

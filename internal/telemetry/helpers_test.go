@@ -34,26 +34,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// clock is a settable clock for the hub, starting on a whole second,
-// 2026-01-02T03:04:05Z.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newClock() *clock { return &clock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)} }
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// advance moves the clock d forward.
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+// newClock returns a settable clock for the hub, starting on a whole
+// second, 2026-01-02T03:04:05Z.
+func newClock() *hubtest.JobClock {
+	return hubtest.NewClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 }
 
 // The workspaces of the seed. alice owns them all, in the org acme: demo
@@ -128,7 +112,7 @@ var recordTables = []string{"run_events", "session_outcomes", "tool_calls", "too
 // component.
 type world struct {
 	*hubtest.Hub
-	clock           *clock
+	clock           *hubtest.JobClock
 	telemetry       *telemetry.Component
 	failWrites      atomic.Bool
 	failThirdInsert atomic.Bool

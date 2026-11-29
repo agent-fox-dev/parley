@@ -20,7 +20,7 @@ func TestUpdate_ForkFields(t *testing.T) {
 	session := "5b3c1f9e-8d2a-4c6b-9e7f-0a1b2c3d4e5f"
 	w.seedFork(t, "demo--f", func(f *fork.Fork) { f.OwnerID, f.SessionID, f.AutoChange = w.mia, &session, new(true) })
 	before := w.get(t, w.miaKey, forkPath).object(t, http.StatusOK)
-	w.advance(time.Second)
+	w.clock.Advance(time.Second)
 
 	got := w.patch(t, w.miaKey, forkPath, map[string]any{"auto_change": false, "purpose": "new aim"}).object(t, http.StatusOK)
 	wantMembers(t, got, map[string]any{"auto_change": false, "purpose": "new aim", "expires_at": before["expires_at"],

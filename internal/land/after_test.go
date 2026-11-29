@@ -81,7 +81,7 @@ func TestLand_DeletesTheSourceBranchOnlyWhenNothingElseNeedsIt(t *testing.T) {
 			slug := "api--d" + string(rune('a'+i))
 			dir := w.fork(t, slug, w.owner)
 			w.configure(t, `{"changes.auto_restack":false`+c.settings+`}`)
-			from := commit(t, dir, "feat", w.base, "feat", map[string]string{slug + ".txt": "x\n"})
+			from := gitrepotest.CommitOn(t, dir, "feat", w.base, "feat", map[string]string{slug + ".txt": "x\n"})
 			ch := w.opened(t, change.OpenInput{Workspace: "api", SourceWorkspace: slug, SourceBranch: "feat", Intent: new("why"),
 				Kind: change.KindRef, Caller: w.caller()})
 			want := from
@@ -92,7 +92,7 @@ func TestLand_DeletesTheSourceBranchOnlyWhenNothingElseNeedsIt(t *testing.T) {
 			case c.moved:
 				run = func(point string) error {
 					if point == "before-swap" {
-						want = commit(t, dir, "feat", from, "later", map[string]string{"later.txt": "later\n"})
+						want = gitrepotest.CommitOn(t, dir, "feat", from, "later", map[string]string{"later.txt": "later\n"})
 					}
 					return nil
 				}
@@ -129,7 +129,7 @@ func TestLand_KeepsTheSourceBranchOfAChangeOpenedWhileItIsDeleted(t *testing.T) 
 	slug := "api--race"
 	dir := w.fork(t, slug, w.owner)
 	w.configure(t, `{"changes.auto_restack":false}`)
-	from := commit(t, dir, "feat", w.base, "feat", map[string]string{"race.txt": "x\n"})
+	from := gitrepotest.CommitOn(t, dir, "feat", w.base, "feat", map[string]string{"race.txt": "x\n"})
 	ch := w.opened(t, change.OpenInput{Workspace: "api", SourceWorkspace: slug, SourceBranch: "feat", Intent: new("why"),
 		Kind: change.KindRef, Caller: w.caller()})
 	opened := make(chan struct{})
@@ -236,11 +236,11 @@ func TestLand_SchedulesTheOtherChangesOfTheTargetAndCallsEachHookOnce(t *testing
 	session := uuid.New().String()
 	w.sessions.add(session, w.owner, "api")
 
-	commit(t, w.api, "c1", w.base, "c1", map[string]string{"a.txt": "l1\nc1\nl3\n", "one.txt": "1\n"})
+	gitrepotest.CommitOn(t, w.api, "c1", w.base, "c1", map[string]string{"a.txt": "l1\nc1\nl3\n", "one.txt": "1\n"})
 	one := w.openBranch(t, "c1", w.caller())
 	two, three := w.open(t, "c2"), w.openDraft(t, "c3")
 	gitrepotest.Git(t, w.api, "branch", "release", w.base)
-	commit(t, w.api, "c4", w.base, "c4", map[string]string{"c4.txt": "4\n"})
+	gitrepotest.CommitOn(t, w.api, "c4", w.base, "c4", map[string]string{"c4.txt": "4\n"})
 	w.opened(t, change.OpenInput{Workspace: "api", SourceBranch: "c4", TargetBranch: new("release"), Intent: new("why"),
 		Kind: change.KindRef, Caller: w.caller()})
 	scheduler.take()
@@ -284,12 +284,12 @@ func TestLand_SchedulesTheOtherChangesOfTheTargetAndCallsEachHookOnce(t *testing
 	}
 
 	// A land that moves nothing calls the hooks all the same.
-	commit(t, w.api, "c5", w.base, "c5", map[string]string{"one.txt": "1\n"})
+	gitrepotest.CommitOn(t, w.api, "c5", w.base, "c5", map[string]string{"one.txt": "1\n"})
 	main := head(t, w.api, "main")
 	landed(t, w.openBranch(t, "c5", w.caller()), map[string]any{}, 2, main)
 
 	// A land that conflicts calls none.
-	commit(t, w.api, "c6", w.base, "c6", map[string]string{"a.txt": "l1\nc6\nl3\n"})
+	gitrepotest.CommitOn(t, w.api, "c6", w.base, "c6", map[string]string{"a.txt": "l1\nc6\nl3\n"})
 	if status, a := w.landCall(t, w.ownerKey, w.openBranch(t, "c6", w.caller()).Number, "", nil); status != 409 {
 		t.Fatalf("land of c6 = %d %v, want 409 land_conflict", status, a)
 	}
@@ -305,7 +305,7 @@ func TestLand_ContactsNoOrigin(t *testing.T) {
 	w := newWorld(t)
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gitrepotest.InitBare(t, origin, "main")
-	commit(t, origin, "main", "", "A", map[string]string{"a.txt": "A\n"})
+	gitrepotest.CommitOn(t, origin, "main", "", "A", map[string]string{"a.txt": "A\n"})
 	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE workspaces SET git_url = ? WHERE slug = 'api'`, "file://"+origin)
 		return err

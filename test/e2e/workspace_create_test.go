@@ -61,11 +61,12 @@ func startWorkspaceHubAt(t *testing.T, origin *gitrepotest.Origin, slug string, 
 }
 
 // hubExtra is what a test adds to the hub a starter starts: text for its
-// config.toml, such as a section that turns a feature on, and the time
-// between two maintenance passes, the hub's own when zero.
+// config.toml, such as a section that turns a feature on, and whether its
+// maintenance passes run only when the test runs one (see
+// hubtest.Config.ManualMaintenance).
 type hubExtra struct {
-	TOML                string
-	MaintenanceInterval time.Duration
+	TOML              string
+	ManualMaintenance bool
 }
 
 // startWorkspaceHubExtra is startWorkspaceHubAt with extra.
@@ -83,8 +84,8 @@ func startWorkspaceHubExtra(t *testing.T, origin *gitrepotest.Origin, slug strin
 			"GIT_SSL_CAINFO":     origin.CAFile(),
 			secret.EnvCurrentKey: base64.StdEncoding.EncodeToString(raw),
 		},
-		Now:                 now,
-		MaintenanceInterval: extra.MaintenanceInterval,
+		Now:               now,
+		ManualMaintenance: extra.ManualMaintenance,
 		Compose: func(c *hub.Composition) {
 			c.AdjustWorkspace(func(d *workspace.Deps) {
 				w, _, err := workspace.BySlug(context.Background(), d.Store.Main(), slug)

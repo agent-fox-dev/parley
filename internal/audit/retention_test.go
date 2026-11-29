@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/audit"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/metrics"
 )
 
@@ -29,7 +30,7 @@ var runAt = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 type retentionRig struct {
 	run   *audit.Retention
 	reg   *metrics.Registry
-	clock *clock
+	clock *hubtest.JobClock
 	logs  bytes.Buffer
 
 	mu    sync.Mutex
@@ -40,7 +41,7 @@ type retentionRig struct {
 // that step does once it has written its name.
 func newRetentionRig(t *testing.T, behave map[string]audit.Step) *retentionRig {
 	t.Helper()
-	rig := &retentionRig{reg: metrics.New(nil), clock: &clock{now: runAt}}
+	rig := &retentionRig{reg: metrics.New(nil), clock: hubtest.NewClock(runAt)}
 	steps := map[string]audit.Step{}
 	for _, name := range stepOrder {
 		steps[name] = func(ctx context.Context) error {
@@ -120,7 +121,7 @@ func TestRetention_SetsTheLastRunTimeWhenEveryStepSucceeded(t *testing.T) {
 		t.Fatalf("last run before any run = %v, want 0", got)
 	}
 	for _, at := range []time.Time{runAt, runAt.Add(time.Hour)} {
-		rig.clock.set(at)
+		rig.clock.Set(at)
 		if err := rig.run.Run(t.Context()); err != nil {
 			t.Fatalf("Run at %s: %v", at, err)
 		}
@@ -162,7 +163,7 @@ func TestRetention_CountsAndLogsAFailedStepAndRunsTheOthers(t *testing.T) {
 			}
 			rig := newRetentionRig(t, behave)
 			failing = false
-			rig.clock.set(runAt.Add(-time.Hour))
+			rig.clock.Set(runAt.Add(-time.Hour))
 			if err := rig.run.Run(t.Context()); err != nil {
 				t.Fatalf("the first run failed: %v", err)
 			}
@@ -171,7 +172,7 @@ func TestRetention_CountsAndLogsAFailedStepAndRunsTheOthers(t *testing.T) {
 			before := rig.lastRun(t)
 
 			failing = true
-			rig.clock.set(runAt)
+			rig.clock.Set(runAt)
 			err := rig.run.Run(t.Context())
 			if err == nil {
 				t.Fatalf("Run succeeded with failing steps")

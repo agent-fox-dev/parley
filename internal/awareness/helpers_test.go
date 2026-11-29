@@ -707,31 +707,10 @@ const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
 // data is a fast-import data command for s.
 func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 
-// gone is the content commit gives a file to delete it.
-const gone = "\x00gone"
-
-// commit writes to the repository at dir a commit on top of from (a
-// commit id or a branch), or a root commit for from "", setting each file
-// of files to its content, or deleting it for gone, and points branch at
-// it; it returns the commit's id.
+// commit is gitrepotest.CommitOn with the branch's name as the message.
 func commit(t testing.TB, dir, branch, from string, files map[string]string) string {
 	t.Helper()
-	var s strings.Builder
-	s.WriteString("commit refs/heads/" + branch + "\n" + committer + data(branch))
-	if from != "" {
-		s.WriteString("from " + from + "\n")
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		if files[path] == gone {
-			s.WriteString("D " + path + "\n")
-			continue
-		}
-		s.WriteString("M 100644 inline " + path + "\n" + data(files[path]))
-	}
-	if _, err := gitrepotest.Run(dir, s.String()+"\n", "fast-import", "--quiet", "--force"); err != nil {
-		t.Fatal(err)
-	}
-	return gitrepotest.Refs(t, dir, "refs/heads/")[branch]
+	return gitrepotest.CommitOn(t, dir, branch, from, branch, files)
 }
 
 // The other event types the index follows.
@@ -759,25 +738,6 @@ func jsonHasKeys(t testing.TB, raw []byte, keys ...string) bool {
 	}
 	got := slices.Sorted(maps.Keys(obj))
 	return slices.Equal(got, slices.Sorted(slices.Values(keys)))
-}
-
-// clock is a clock that moves only when the test moves it.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// advance moves the clock d forward.
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
 }
 
 // postClaim sends POST /api/v1/workspaces/<slug>/claims with the owner's

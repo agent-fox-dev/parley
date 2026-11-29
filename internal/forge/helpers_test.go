@@ -95,11 +95,11 @@ func newWorldWith(t *testing.T, cfg hubtest.Config, adjust func(w *world, d *for
 	env := map[string]string{secret.EnvCurrentKey: base64.StdEncoding.EncodeToString(key)}
 	maps.Copy(env, cfg.Env)
 	w.Hub = hubtest.StartWith(t, hubtest.Config{
-		Server:              cfg.Server,
-		TOML:                cfg.TOML,
-		Env:                 env,
-		Now:                 cfg.Now,
-		MaintenanceInterval: cfg.MaintenanceInterval,
+		Server:            cfg.Server,
+		TOML:              cfg.TOML,
+		Env:               env,
+		Now:               cfg.Now,
+		ManualMaintenance: cfg.ManualMaintenance,
 		Compose: func(c *hub.Composition) {
 			w.secrets, w.forge, w.events = c.Secrets(), c.Forge(), c.Events()
 			for _, pattern := range []string{probeList, probeNumber} {

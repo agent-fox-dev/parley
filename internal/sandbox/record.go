@@ -36,10 +36,14 @@ const idPrefix = "sbx_"
 
 // NewID returns a new sandbox id: sbx_ and 32 lowercase hexadecimal
 // characters from a cryptographic random source.
-func NewID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error
-	return idPrefix + hex.EncodeToString(b[:])
+func NewID() string { return idPrefix + randomHex(16) }
+
+// randomHex is n bytes from a cryptographic random source as 2n lowercase
+// hexadecimal characters. crypto/rand.Read never returns an error.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // Record is a stored sandbox: every field of the sandbox object but

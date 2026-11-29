@@ -142,6 +142,46 @@ func TestClient_HoldsTheMainProcessUntilRunMainAndReadsItsOutput(t *testing.T) {
 	}
 }
 
+// Readers that run at once append to the index in no set order, so a line
+// has the time of the first mark in the index that reaches its end, even
+// when a later mark with a smaller size reaches it as well.
+func TestClient_GivesALineTheTimeOfTheFirstMarkThatReachesItsEnd(t *testing.T) {
+	t.Parallel()
+	c, _, dir := hostClient(t)
+	_, err := c.CreateSandbox(t.Context(), runtime.SandboxSpec{Name: "sb-1", Main: []string{"true"}})
+	require(t, err, "CreateSandbox")
+	files := map[string]string{
+		"stdout": "a\nb\nc\n",
+		"index":  "10 2 0\n30 6 0\n20 4 0\n",
+	}
+	// The gate may not have made the sandbox directory yet.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(at int64, text string) runtime.LogEntry {
+		return runtime.LogEntry{Time: time.Unix(at, 0).UTC(), Source: runtime.SourceProcess, Stream: runtime.Stdout, Text: text}
+	}
+	rows := []struct {
+		name  string
+		query runtime.LogQuery
+		want  []runtime.LogEntry
+	}{
+		{"the whole log", runtime.LogQuery{}, []runtime.LogEntry{line(10, "a"), line(30, "b"), line(30, "c")}},
+		{"its last two lines", runtime.LogQuery{Tail: 2}, []runtime.LogEntry{line(30, "b"), line(30, "c")}},
+	}
+	for _, row := range rows {
+		row.query.Source = runtime.SourceProcess
+		if got := logEntries(t, c, "sb-1", row.query); !reflect.DeepEqual(got, row.want) {
+			t.Errorf("%s = %+v, want %+v", row.name, got, row.want)
+		}
+	}
+}
+
 func texts(entries []runtime.LogEntry) []string {
 	out := make([]string, len(entries))
 	for i, e := range entries {

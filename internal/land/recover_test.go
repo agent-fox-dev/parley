@@ -26,10 +26,10 @@ func TestRecover_RunsTheAttemptsAStopLeftRunningToTheirEnd(t *testing.T) {
 	w := newWorld(t, func(d *land.Deps) { d.Paused = paused })
 	ctx := context.Background()
 	one := w.open(t, "one")
-	commit(t, w.api, "two", w.base, "two", map[string]string{"a.txt": "l1\ntwo\nl3\n"})
+	gitrepotest.CommitOn(t, w.api, "two", w.base, "two", map[string]string{"a.txt": "l1\ntwo\nl3\n"})
 	two := w.openBranch(t, "two", w.caller())
 	three := w.open(t, "three")
-	moved := commit(t, w.api, "main", w.base, "main", map[string]string{"a.txt": "l1\nmain\nl3\n"})
+	moved := gitrepotest.CommitOn(t, w.api, "main", w.base, "main", map[string]string{"a.txt": "l1\nmain\nl3\n"})
 
 	// Change 1's attempt was created an hour ago, past its deadline: the
 	// run after the start has a deadline of its own.

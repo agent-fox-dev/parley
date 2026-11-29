@@ -17,6 +17,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
 
@@ -30,9 +31,15 @@ var (
 // and fails the test unless it is recorded; it returns the approval.
 func (w *world) give(t *testing.T, number int64, credential string, body any) map[string]any {
 	t.Helper()
-	r := w.postVerdict(t, number, credential, body)
+	return w.giveIn(t, "api", number, credential, body)
+}
+
+// giveIn is give for a change of the workspace slug.
+func (w *world) giveIn(t *testing.T, slug string, number int64, credential string, body any) map[string]any {
+	t.Helper()
+	r := w.send(t, http.MethodPost, changePath(slug, number)+"/approvals", credential, body, nil)
 	if r.status != http.StatusCreated && r.status != http.StatusOK {
-		t.Fatalf("verdict %v on %d = %d %s, want 201 or 200", body, number, r.status, r.body)
+		t.Fatalf("verdict %v on %s = %d %s, want 201 or 200", body, change.Ref(slug, number), r.status, r.body)
 	}
 	return r.json
 }
@@ -690,13 +697,13 @@ func TestEvidenceWrites_ConcurrentWritesOfOneVerdictOrOneCheckBothSucceed(t *tes
 
 func TestFacts_IncludeAddsTheVerdictsAndResultsOfTheCurrentVersion(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.now })
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
 	files := map[string]string{"work.txt": "work\n"}
 	n := w.openPushedFiles(t, "work", files).number
 	w.give(t, n, w.melKey, approves)
 	w.report(t, n, "test", map[string]any{"status": "passed"})
-	clock.tick()
+	clock.Advance(time.Second)
 	w.record(t, "work", w.rebased(t, "work", files), change.KindRebase, w.danaCaller())
 	w.give(t, n, w.danaKey, rejects)
 	path := "/api/v1/workspaces/api/changes/" + strconv.FormatInt(n, 10)

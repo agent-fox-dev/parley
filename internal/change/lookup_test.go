@@ -12,6 +12,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
@@ -171,9 +172,9 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
 	t.Run("ReadVersions", func(t *testing.T) {
 		b6 := w.branch(t, "b6", "B6\n\nWhy.\n")
 		n := w.openBranch(t, "b6", nil).Number
-		restacked := commit(t, w.demo, "b6", b6, "B6 again\n", map[string]string{"b6.txt": "b6 again\n"})
+		restacked := gitrepotest.CommitOn(t, w.demo, "b6", b6, "B6 again\n", map[string]string{"b6.txt": "b6 again\n"})
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b6", Head: restacked, Kind: change.KindRestack})
-		pushed := commit(t, w.demo, "b6", restacked, "B6 more\n", map[string]string{"b6.txt": "b6 more\n"})
+		pushed := gitrepotest.CommitOn(t, w.demo, "b6", restacked, "B6 more\n", map[string]string{"b6.txt": "b6 more\n"})
 		pat := change.Caller{UserID: w.owner, Credential: change.Credential{Type: change.CredentialPAT, ID: "t1"}}
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "b6", Head: pushed, Kind: change.KindPush, Caller: pat})
 		vs, err := w.changes.ReadVersions(ctx, nil, "demo", n)
@@ -200,6 +201,22 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
 		if vs, err := w.changes.ReadVersions(ctx, nil, "demo", 99); err != nil || len(vs) != 0 {
 			t.Errorf("ReadVersions(demo, 99) = %v, %v; want none", vs, err)
 		}
+		for _, c := range []struct {
+			number, version int64
+			want            *change.Version
+		}{
+			{n, 1, &vs[0]}, {n, 2, &vs[1]}, {n, 3, &vs[2]}, {n, 4, nil}, {99, 1, nil},
+		} {
+			v, found, err := w.changes.ReadVersion(ctx, nil, "demo", c.number, c.version)
+			switch {
+			case err != nil:
+				t.Errorf("ReadVersion(demo, %d, %d): %v", c.number, c.version, err)
+			case c.want == nil && found:
+				t.Errorf("ReadVersion(demo, %d, %d) = %+v, want none", c.number, c.version, v)
+			case c.want != nil && (!found || !reflect.DeepEqual(v, *c.want)):
+				t.Errorf("ReadVersion(demo, %d, %d) = %+v, %v; want %+v", c.number, c.version, v, found, *c.want)
+			}
+		}
 	})
 }
 
@@ -220,14 +237,14 @@ func TestChangesOfSession_ListsEveryChangeWithAVersionOfTheSession(t *testing.T)
 		{nil, nil, []any{sessionOne, sessionTwo}},
 		{new(sessionOne), sessionOne, []any{sessionOne, sessionTwo}},
 	} {
-		head = commit(t, w.demo, "feat", head, "More\n", map[string]string{"feat.txt": strings.Repeat("x\n", i+1)})
+		head = gitrepotest.CommitOn(t, w.demo, "feat", head, "More\n", map[string]string{"feat.txt": strings.Repeat("x\n", i+1)})
 		w.mustRecord(t, change.VersionInput{Workspace: "demo", Branch: "feat", Head: head, Kind: change.KindPush, Caller: w.ownerCaller(), SessionID: c.session})
 		got := asJSON(t, w.read(t, 1))
 		if got["session_id"] != c.current || !reflect.DeepEqual(got["sessions"], c.sessions) {
 			t.Errorf("after version %d: session_id = %v and sessions = %v, want %v and %v", i+2, got["session_id"], got["sessions"], c.current, c.sessions)
 		}
 	}
-	commit(t, other, "o", "refs/heads/main", "O\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+	gitrepotest.CommitOn(t, other, "o", "refs/heads/main", "O\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
 	w.openBranch(t, "o", func(in *change.OpenInput) { in.Workspace, in.SessionID = "other", new(sessionTwo) })
 
 	for _, c := range []struct {
@@ -249,7 +266,7 @@ func TestSetters_StoreWhatOtherComponentsCompute(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	b1 := w.branch(t, "b1", "B1\n\nWhy.\n")
-	b2 := commit(t, w.demo, "b2", b1, "B2\n\nWhy.\n", map[string]string{"b2.txt": "b2\n"})
+	b2 := gitrepotest.CommitOn(t, w.demo, "b2", b1, "B2\n\nWhy.\n", map[string]string{"b2.txt": "b2\n"})
 	w.branch(t, "b3", "B3\n\nWhy.\n")
 	for _, b := range []string{"b1", "b2", "b3"} {
 		w.openBranch(t, b, nil)
@@ -359,7 +376,7 @@ func TestSetters_StoreWhatOtherComponentsCompute(t *testing.T) {
 		}
 	})
 	t.Run("landed", func(t *testing.T) {
-		landed := commit(t, w.demo, "main", w.base, "B1 (landed)\n\nWhy.\n", map[string]string{"b1.txt": "b1\n"})
+		landed := gitrepotest.CommitOn(t, w.demo, "main", w.base, "B1 (landed)\n\nWhy.\n", map[string]string{"b1.txt": "b1\n"})
 		l := change.Landed{SHA: landed, At: time.Now().UTC().Truncate(time.Second), LandID: "l1",
 			By: change.Actor{ActorType: change.ActorSystem}, Commits: []change.LandedCommit{{VersionSHA: b1, LandedSHA: landed}}}
 		ch := set(t, 1, func(ctx context.Context, tx *sql.Tx) error { return w.changes.SetLanded(ctx, tx, "demo", 1, l) })
@@ -432,8 +449,8 @@ func TestForkSources_AreListedAndToldOfOpensAndAbandons(t *testing.T) {
 	rec := &activity{}
 	w.changes.RegisterForkActivity(rec)
 	t1 := w.addFork(t, "demo--t1", "main", nil, nil)
-	commit(t, t1, "work", w.base, "Work\n\nWhy.\n", map[string]string{"w.txt": "w\n"})
-	commit(t, t1, "other", w.base, "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
+	gitrepotest.CommitOn(t, t1, "work", w.base, "Work\n\nWhy.\n", map[string]string{"w.txt": "w\n"})
+	gitrepotest.CommitOn(t, t1, "other", w.base, "Other\n\nWhy.\n", map[string]string{"o.txt": "o\n"})
 	w.branch(t, "feat", "Feat\n\nWhy.\n")
 	fromFork := func(in *change.OpenInput) { in.SourceWorkspace = "demo--t1" }
 	abandon := func(t *testing.T, number int64) {

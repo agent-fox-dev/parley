@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/gitserver"
 	"github.com/agent-fox-dev/parley/internal/gitserver/pushrule"
@@ -30,7 +32,7 @@ func pushChangesHub(t *testing.T) (*hubtest.Hub, gitserver.ChangeService, string
 	ctx, dir := context.Background(), c.Workspaces().RepoPath("demo")
 	owner, org := h.CreateUser(t, "owner"), h.CreateOrg(t, "acme")
 	commit := func(branch, from, file string) string {
-		return commitFiles(t, dir, branch, from, map[string]string{file: file})
+		return gitrepotest.CommitOn(t, dir, branch, from, branch, map[string]string{file: file})
 	}
 	gitrepotest.InitBare(t, dir, "main")
 	base := commit("main", "", "a.txt")
@@ -40,6 +42,18 @@ func pushChangesHub(t *testing.T) (*hubtest.Hub, gitserver.ChangeService, string
 		t.Fatal(err)
 	}
 	return h, hub.PushChanges(c), dir, commit, base
+}
+
+// readyRepository is the record of the ready repository workspace slug of
+// the owner and the org, whose main is at head, created now.
+func readyRepository(slug, owner, org, head string) workspace.Workspace {
+	now := time.Now().UTC()
+	return workspace.Workspace{
+		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard,
+		GitURL: new("https://origin.test/" + slug + ".git"), DefaultBranch: new("main"), OwnerID: owner, OrgID: org,
+		Status: workspace.StatusReady, DisplayName: slug, HeadSHA: &head,
+		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
+	}
 }
 
 // A push that lost the race to open the change of its branch is answered

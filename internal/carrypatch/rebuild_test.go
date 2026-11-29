@@ -133,31 +133,7 @@ func (h *rebuildHooks) swap(string) {
 // record changed by edit before it is stored.
 func startRebuildFixture(t *testing.T, edit ...func(w *workspace.Workspace)) *rebuildFixture {
 	t.Helper()
-	return startRebuildFixtureWith(t, nil, edit...)
-}
-
-// startRebuildFixtureWith starts the rebuild fixture with the carry-patch
-// component's dependencies changed by deps, when it is not nil, after the
-// fixture's own changes, and the workspace's record changed by edit before
-// it is stored.
-func startRebuildFixtureWith(t *testing.T, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startRebuildFixtureOn(t, "", deps, edit...)
-}
-
-// startRebuildFixtureOn is startRebuildFixtureWith with the hub's
-// configuration given toml, after its [server] section.
-func startRebuildFixtureOn(t *testing.T, toml string, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startRebuildFixtureFrom(t, nil, toml, deps, edit...)
-}
-
-// startRebuildFixtureFrom is startRebuildFixtureOn with the upstream's
-// first commit holding files, when it is not nil, rather than the test
-// origin's own file.
-func startRebuildFixtureFrom(t *testing.T, files map[string]string, toml string, deps func(d *carrypatch.Deps), edit ...func(w *workspace.Workspace)) *rebuildFixture {
-	t.Helper()
-	return startFixture(t, fixtureOptions{files: files, toml: toml, deps: deps}, edit...)
+	return startFixture(t, fixtureOptions{}, edit...)
 }
 
 // fixtureOptions are what a test changes of the rebuild fixture: the files
@@ -200,7 +176,7 @@ func startFixture(t *testing.T, o fixtureOptions, edit ...func(w *workspace.Work
 		t.Fatal(err)
 	}
 	f := &rebuildFixture{
-		addHub:   &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second)},
+		addHub:   &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second))},
 		slug:     "acme",
 		upstream: up,
 		origin:   origin,
@@ -208,9 +184,9 @@ func startFixture(t *testing.T, o fixtureOptions, edit ...func(w *workspace.Work
 		runner:   &attemptRunner{runs: map[string]*attemptRun{}},
 	}
 	// The queue's timers never fire: the test does not advance its clock.
-	clock := hubtest.NewJobClock(f.clock)
+	clock := hubtest.NewJobClock(f.clock.Now)
 	f.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now:  f.clock,
+		Now:  f.clock.Now,
 		TOML: toml,
 		Env:  map[string]string{"GIT_SSL_CAINFO": bundle},
 		Compose: func(c *hub.Composition) {
@@ -732,12 +708,12 @@ type conflictFixture struct {
 func startConflictFixture(t *testing.T, deps func(d *carrypatch.Deps)) *conflictFixture {
 	t.Helper()
 	desc := &recordingDescriber{}
-	f := startRebuildFixtureFrom(t, map[string]string{"a.txt": "1\n2\n3\n", "b.txt": "1\n2\n3\n"}, "", func(d *carrypatch.Deps) {
+	f := startFixture(t, fixtureOptions{files: map[string]string{"a.txt": "1\n2\n3\n", "b.txt": "1\n2\n3\n"}, deps: func(d *carrypatch.Deps) {
 		d.ConflictFiles = desc
 		if deps != nil {
 			deps(d)
 		}
-	})
+	}})
 	return &conflictFixture{rebuildFixture: f, describer: desc, cut: f.base}
 }
 
@@ -1095,7 +1071,7 @@ func (f *rebuildFixture) softDeleteNow(t *testing.T, id string) {
 		if err != nil || !found {
 			return fmt.Errorf("read the patch: found %v, %w", found, err)
 		}
-		return carrypatch.MarkDeleted(ctx, tx, p, f.clock())
+		return carrypatch.MarkDeleted(ctx, tx, p, f.clock.Now())
 	})
 	if err != nil {
 		t.Errorf("delete the patch %s: %v", id, err)
