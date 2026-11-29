@@ -129,7 +129,8 @@ func (s *Service) agentRoutes() []server.Route {
 // agentCaller is the credential rule of every route under /user/agents. It
 // returns the user an API key acts for, the manager whose agents the
 // request may touch, and nil for the admin token, which acts for the
-// manager of any agent. A PAT is 403 forbidden, whoever's it is and
+// manager of any agent. An API key's user is a person: IssueAPIKey, the one
+// writer of API keys, refuses an agent. A PAT is 403 forbidden, whoever's it is and
 // whatever it holds, so that a token can never produce a reviewer, widen
 // one or learn of its user's agents. AdminCheck runs it on the marked
 // routes, before a create is replayed, and every handler of the family
@@ -139,9 +140,7 @@ func agentCaller(r *http.Request) (manager *User, err error) {
 	switch {
 	case ok && p.Type == TypeAdmin:
 		return nil, nil
-	case ok && p.Type == TypeAPIKey && p.User != nil && p.User.Kind != KindAgent:
-		// No route issues an agent an API key; one that existed all the same
-		// would not make the agent a manager.
+	case ok && p.Type == TypeAPIKey && p.User != nil:
 		return p.User, nil
 	}
 	return nil, server.Forbidden("this route needs an API key or the admin token")

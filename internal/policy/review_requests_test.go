@@ -382,8 +382,7 @@ func TestReviewRequests_SkipANameThatIsNoAssignedAgent(t *testing.T) {
 	revID, _ := w.agent(t, w.dana, "rev")
 	w.putPolicy(t, `{"rules": [{"name": "deploy", "paths": ["deploy/**"], "require": {"agents": ["sec", "rev"]}}]}`)
 	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := access.DeleteAssignment(ctx, tx, "api", revID)
-		return err
+		return access.DeleteAssignment(ctx, tx, "api", revID)
 	})
 
 	n := w.openPushedFiles(t, "work", map[string]string{"deploy/a.yaml": "a: 1\n"}).number
