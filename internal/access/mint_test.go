@@ -30,7 +30,7 @@ func TestMintBound_WritesABoundTokenAndItsEventInTheCallersTransaction(t *testin
 	for _, commit := range []bool{true, false} {
 		b := newBindings(t)
 		alice := b.tok["unbound"].user
-		at := b.clock.now().Add(2 * time.Hour).Truncate(time.Second)
+		at := b.clock.Now().Add(2 * time.Hour).Truncate(time.Second)
 		var pat identity.PAT
 		var value string
 		var mintTx *sql.Tx

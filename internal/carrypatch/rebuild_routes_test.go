@@ -32,7 +32,7 @@ var mergeAndContinue = map[string]string{"rebuild_strategy": "merge", "rebuild_f
 // the owner with strategy and failMode, stamped with the hub's clock: every
 // member present, those of an attempt at their defaults.
 func (h *rebuildHub) queuedRecord(id, slug, strategy, failMode string) map[string]any {
-	stamp := h.clock().Truncate(time.Second).Format(time.RFC3339)
+	stamp := h.clock.Now().Truncate(time.Second).Format(time.RFC3339)
 	return map[string]any{
 		"id": id, "workspace_slug": slug, "status": "queued", "strategy": strategy, "fail_mode": failMode,
 		"integration_branch": "deploy", "submitted_by": h.owner, "retry_count": 0.0, "next_attempt_at": nil,
@@ -409,7 +409,7 @@ func TestListRebuilds_NewestFirstFilteredAndPaged(t *testing.T) {
 		{0, jobs.StatusCompleted}, {time.Second, jobs.StatusDeadLetter}, {0, jobs.StatusCancelled},
 		{time.Second, jobs.StatusCompleted}, {time.Second, jobs.StatusQueued},
 	} {
-		h.advance(step.advance)
+		h.clock.Advance(step.advance)
 		id := h.mustSubmit(t, "w")
 		if step.status != jobs.StatusQueued {
 			h.drive(t, id, step.status)

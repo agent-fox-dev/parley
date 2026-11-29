@@ -83,10 +83,10 @@ func TestRunPass_CountsTheDayFromTheLastActivity(t *testing.T) {
 			}
 			w.pass(t, context.Background())
 			w.wantExpired(t, slug)
-			w.advance(day - time.Minute)
+			w.clock.Advance(day - time.Minute)
 			w.pass(t, context.Background())
 			w.wantExpired(t, slug)
-			w.advance(time.Minute)
+			w.clock.Advance(time.Minute)
 			w.pass(t, context.Background())
 			w.wantExpired(t, slug, "landed")
 		})
@@ -120,7 +120,7 @@ func TestRunPass_KeepsEveryForkUntilItsLifetimeEndsWhenExpireOnLandIsOff(t *test
 	if r.set(func(r *remover) { asked = r.asked }); len(asked) != 0 {
 		t.Errorf("change reader asked about %v, want never", asked)
 	}
-	w.advance(8 * day)
+	w.clock.Advance(8 * day)
 	w.pass(t, context.Background())
 	w.wantExpired(t, "demo--t1", "ttl")
 }
@@ -133,7 +133,7 @@ func TestRunPass_ExpiresByTTLAForkThatAlsoLanded(t *testing.T) {
 			slug := fmt.Sprintf("demo--%v", live)
 			w.seedLanded(t, r, slug, 48*time.Hour, []string{"task"}, fork.SourceChange{Branch: "task", State: "landed"})
 			r.set(func(r *remover) { r.live[slug] = live })
-			w.advance(8 * day)
+			w.clock.Advance(8 * day)
 			w.pass(t, context.Background())
 			w.wantExpired(t, slug, "ttl")
 		})
@@ -160,7 +160,7 @@ func TestRunPass_GoesOnPastAForkItCannotJudge(t *testing.T) {
 			if !strings.Contains(w.Log.String(), `"slug":"`+a+`"`) {
 				t.Errorf("no log record names %s; log = %s", a, w.Log.String())
 			}
-			w.advance(8 * day)
+			w.clock.Advance(8 * day)
 			w.pass(t, context.Background())
 			w.wantExpired(t, a, "ttl")
 		})
@@ -172,7 +172,7 @@ func TestRunPass_GoesOnPastAForkItCannotJudge(t *testing.T) {
 // point, and has r report changes as the changes whose source it is.
 func (w *world) seedLanded(t *testing.T, r *remover, slug string, idle time.Duration, own []string, changes ...fork.SourceChange) {
 	t.Helper()
-	f := w.seedFork(t, slug, func(f *fork.Fork) { f.CreatedAt = w.clock().Add(-idle) })
+	f := w.seedFork(t, slug, func(f *fork.Fork) { f.CreatedAt = w.clock.Now().Add(-idle) })
 	for _, b := range own {
 		w.commit(t, slug, b, f.ForkPoint.SHA)
 	}

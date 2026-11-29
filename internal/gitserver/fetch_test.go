@@ -85,7 +85,7 @@ func TestFetch_ClonesAndFetchesWithStockGit(t *testing.T) {
 	w.extendHistory(t)
 	want := gitrepotest.Refs(t, w.repo, "")
 	want["HEAD"], want["symref HEAD"] = want["refs/heads/main"], "refs/heads/main"
-	docsOnly := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, Paths: []string{"docs/**"}, CreatedAt: w.clock()})
+	docsOnly := w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, Paths: []string{"docs/**"}, CreatedAt: w.clock.Now()})
 	dir, clones := t.TempDir(), map[string]string{}
 	for i, c := range []struct{ name, protocol, password string }{
 		{"protocol 0", "0", w.ownerKey},

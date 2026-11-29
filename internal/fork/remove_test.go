@@ -144,7 +144,7 @@ func TestDeleteFork_DeletesTheSandboxesFirst(t *testing.T) {
 			}
 		},
 		"sweep pass": func(t *testing.T, slug string) {
-			w.exec(t, `UPDATE workspaces SET expires_at = ? WHERE slug = ?`, w.clock().Add(-time.Second).UnixNano(), slug)
+			w.exec(t, `UPDATE workspaces SET expires_at = ? WHERE slug = ?`, w.clock.Now().Add(-time.Second).UnixNano(), slug)
 			if res := w.pass(t, context.Background()); !slices.Contains(res.Removed, slug) {
 				t.Fatalf("pass = %+v, want %s removed", res, slug)
 			}

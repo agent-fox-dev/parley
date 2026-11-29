@@ -64,10 +64,10 @@ type world struct {
 	uKey, vKey string
 	uOrg, vOrg identity.Org
 
-	// mu guards now, the hub's time, which a test may advance while the hub
-	// reads it, notified, slugs, fault and availableCalls.
+	// clock is the hub's time.
+	clock *hubtest.JobClock
+	// mu guards notified, slugs, fault and availableCalls.
 	mu       sync.Mutex
-	now      time.Time
 	notified []string
 	// slugs are the workspace slugs a create named or a secret was stored
 	// for: the scopes a test can find secrets in.
@@ -142,10 +142,10 @@ func withCompose(fn func(*hub.Composition)) option {
 // through a second, and builds the world in it.
 func newWorld(t *testing.T, opts ...option) *world {
 	t.Helper()
-	w := &world{origin: &fakeOrigin{}, git: &recordingGit{}, now: time.Now().UTC().Truncate(time.Second).Add(time.Second / 2)}
+	w := &world{origin: &fakeOrigin{}, git: &recordingGit{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(time.Second / 2))}
 	cfg := hubtest.Config{
 		Env: map[string]string{secret.EnvCurrentKey: testKey},
-		Now: w.clock,
+		Now: w.clock.Now,
 		Compose: func(c *hub.Composition) {
 			w.svc, w.secrets, w.events = c.Workspaces(), c.Secrets(), c.Events()
 			c.AdjustWorkspace(func(d *workspace.Deps) {
@@ -196,20 +196,6 @@ func (w *world) personalOrg(t *testing.T, userID string) identity.Org {
 		t.Fatal(err)
 	}
 	return org
-}
-
-// clock is the hub's time.
-func (w *world) clock() time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.now
-}
-
-// advance moves the hub's time on by d.
-func (w *world) advance(d time.Duration) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = w.now.Add(d)
 }
 
 // pat stores a PAT of the user with the permissions given and returns it.
@@ -821,7 +807,7 @@ func (w *world) put(t *testing.T, rec workspace.Workspace) {
 		rec.GitURL = new("https://origin.test/r.git")
 	}
 	if rec.CreatedAt.IsZero() {
-		rec.CreatedAt = w.clock()
+		rec.CreatedAt = w.clock.Now()
 	}
 	if rec.UpdatedAt.IsZero() {
 		rec.UpdatedAt = rec.CreatedAt
@@ -854,7 +840,7 @@ func (w *world) setPending(t *testing.T, slug string, forget bool) {
 	}
 	if err := workspace.UpdateClone(context.Background(), w.Store.Main(), slug, workspace.CloneFields{
 		Status: workspace.StatusPending, DefaultBranch: rec.DefaultBranch, HeadSHA: rec.HeadSHA,
-		OriginHeadSHA: rec.OriginHeadSHA, CloneError: rec.CloneError, UpdatedAt: w.clock(),
+		OriginHeadSHA: rec.OriginHeadSHA, CloneError: rec.CloneError, UpdatedAt: w.clock.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}

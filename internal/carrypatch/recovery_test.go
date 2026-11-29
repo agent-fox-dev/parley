@@ -78,7 +78,7 @@ func TestDiscardRebuildLeftovers_EmptiesTheWorkAreaAndKeepsTheRefs(t *testing.T)
 	if j.NextAttemptAt == nil {
 		t.Fatalf("the interrupted job is %+v, want one with a next attempt", j)
 	}
-	f.advance(j.NextAttemptAt.Sub(f.clock()))
+	f.clock.Set(*j.NextAttemptAt)
 	if out := f.rerun(t, id, nil, nil); out.Kind != attemptCompleted {
 		t.Fatalf("the attempt after the start = %+v, want completed", out)
 	}
@@ -158,10 +158,10 @@ type recoveryHub struct {
 
 func startRecoveryHub(t *testing.T) *recoveryHub {
 	t.Helper()
-	h := &recoveryHub{addHub: &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second)}}
-	clock := hubtest.NewJobClock(h.clock)
+	h := &recoveryHub{addHub: &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second))}}
+	clock := hubtest.NewJobClock(h.clock.Now)
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now: h.clock,
+		Now: h.clock.Now,
 		Compose: func(c *hub.Composition) {
 			h.comp = c.CarryPatch()
 			c.AdjustJobs(func(d *jobs.Deps) { d.Clock, d.NoWake = clock, true })

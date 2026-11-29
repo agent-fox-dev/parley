@@ -190,7 +190,7 @@ func TestRead_ListWithAParentAnswersOnlyItsReadableForks(t *testing.T) {
 func TestRead_ListOrdersNewestFirstThenBySlugAcrossPages(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	second := w.clock().Truncate(time.Second)
+	second := w.clock.Now().Truncate(time.Second)
 	for _, r := range []struct {
 		slug string
 		age  time.Duration

@@ -42,7 +42,7 @@ func TestCreate_MintsBoundToken(t *testing.T) {
 		body, _ := created(t, w.post(t, w.devKey, forksPath, map[string]any{"name": "t2",
 			"token": map[string]any{"name": "ci", "permissions": []string{"git:read"}, "expires": "2h"}}))
 		tok, _ := body["token"].(map[string]any)
-		wantMembers(t, tok, map[string]any{"name": "ci", "expires_at": timefmt.Format(w.clock().Add(2 * time.Hour))})
+		wantMembers(t, tok, map[string]any{"name": "ci", "expires_at": timefmt.Format(w.clock.Now().Add(2 * time.Hour))})
 	})
 }
 

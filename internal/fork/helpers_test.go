@@ -67,9 +67,8 @@ type world struct {
 	// parent is the git directory of demo's repository.
 	parent string
 
-	// mu guards now, the hub's time.
-	mu  sync.Mutex
-	now time.Time
+	// clock is the hub's time.
+	clock *hubtest.JobClock
 }
 
 // newWorld starts a hub with a clock in the middle of a second, the hub's
@@ -84,9 +83,9 @@ func newWorld(t *testing.T, compose func(*hub.Composition)) *world {
 // the world sets cfg.Now.
 func newWorldWith(t *testing.T, cfg hubtest.Config) *world {
 	t.Helper()
-	w := &world{now: time.Now().UTC().Truncate(time.Second).Add(time.Second / 2)}
+	w := &world{clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(time.Second / 2))}
 	compose := cfg.Compose
-	cfg.Now, cfg.Compose = w.clock, func(c *hub.Composition) {
+	cfg.Now, cfg.Compose = w.clock.Now, func(c *hub.Composition) {
 		w.forks, w.workspaces, w.events, w.secrets = c.Forks(), c.Workspaces(), c.Events(), c.Secrets()
 		if compose != nil {
 			compose(c)
@@ -129,26 +128,12 @@ func (w *world) storeParent(t *testing.T, slug string, edit ...func(*workspace.W
 		Slug: slug, Kind: access.KindRepository, Mode: workspace.ModeStandard,
 		GitURL: new("https://origin.test/" + slug + ".git"), DefaultBranch: new("main"), OwnerID: w.dev, OrgID: w.acme,
 		Status: workspace.StatusReady, DisplayName: slug, HeadSHA: &head,
-		CreatedAt: w.clock(), UpdatedAt: w.clock(), InstanceID: workspace.NewInstanceID(),
+		CreatedAt: w.clock.Now(), UpdatedAt: w.clock.Now(), InstanceID: workspace.NewInstanceID(),
 	}
 	for _, fn := range edit {
 		fn(&rec)
 	}
 	w.insert(t, func(tx *sql.Tx) error { return workspace.Insert(context.Background(), tx, rec) })
-}
-
-// clock is the hub's time.
-func (w *world) clock() time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.now
-}
-
-// advance moves the hub's time on by d.
-func (w *world) advance(d time.Duration) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = w.now.Add(d)
 }
 
 // insert runs fn in a transaction of the hub's store and fails the test on
@@ -176,7 +161,7 @@ func (w *world) exec(t *testing.T, query string, args ...any) {
 // before it is stored. It returns the stored record.
 func (w *world) seedFork(t *testing.T, slug string, edit ...func(*fork.Fork)) fork.Fork {
 	t.Helper()
-	now := w.clock()
+	now := w.clock.Now()
 	f := fork.Fork{
 		Workspace: workspace.Workspace{
 			Slug: slug, Kind: access.KindFork, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
@@ -374,7 +359,7 @@ func (w *world) patch(t *testing.T, cred, path string, body any) answer {
 // workspace ("" for none), and returns its secret and its id.
 func (w *world) pat(t *testing.T, workspace string, paths []string, perms ...string) (secret, id string) {
 	t.Helper()
-	return w.IssuePATID(t, identity.PATSpec{UserID: w.dev, Permissions: perms, Paths: paths, Workspace: workspace, CreatedAt: w.clock()})
+	return w.IssuePATID(t, identity.PATSpec{UserID: w.dev, Permissions: perms, Paths: paths, Workspace: workspace, CreatedAt: w.clock.Now()})
 }
 
 // linker is a session linker that accepts every id, in lower case, unless
@@ -594,9 +579,9 @@ func newListWorld(t *testing.T) (w *world, session string) {
 	t.Helper()
 	w, session = newWorld(t, nil), uuid.New().String()
 	w.seedFork(t, "demo--a")
-	w.advance(time.Second)
+	w.clock.Advance(time.Second)
 	w.seedFork(t, "demo--b", func(f *fork.Fork) { f.OwnerID, f.SessionID = w.mia, &session })
-	w.advance(time.Second)
+	w.clock.Advance(time.Second)
 	w.seedFork(t, "demo--d")
 	w.seedFork(t, "demo--c")
 	return w, session

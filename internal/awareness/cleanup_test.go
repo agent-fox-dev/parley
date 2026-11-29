@@ -10,12 +10,13 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/hub"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestClaimCleanup_RemovesTheClaimsThatEndedSevenDaysAgo(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	clk := &clock{now: now}
+	clk := hubtest.NewClock(now)
 	// passed hears of each maintenance pass once the tasks of known names,
 	// claim_cleanup among them, have run; a start runs one pass.
 	passed := make(chan struct{}, 4)

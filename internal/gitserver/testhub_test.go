@@ -77,9 +77,8 @@ type world struct {
 	// makes what it pushes (commit, packFor).
 	client string
 
-	// mu guards now, the hub's time.
-	mu  sync.Mutex
-	now time.Time
+	// clock is the hub's time.
+	clock *hubtest.JobClock
 }
 
 // newWorld starts a hub with what cfg adds to its configuration and builds
@@ -103,9 +102,9 @@ func newGitWorld(t *testing.T, cfg hubtest.Config) *world {
 // hub's git exchange.
 func startWorld(t *testing.T, cfg hubtest.Config, service *recorder) *world {
 	t.Helper()
-	w := &world{now: time.Now().UTC().Truncate(time.Second), service: service}
+	w := &world{clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second)), service: service}
 	compose := cfg.Compose
-	cfg.Now, cfg.Compose = w.clock, func(c *hub.Composition) {
+	cfg.Now, cfg.Compose = w.clock.Now, func(c *hub.Composition) {
 		w.workspaces, w.git, w.events = c.Workspaces(), c.GitServer(), c.Events()
 		c.AdjustGitServer(func(d *gitserver.Deps) {
 			if service != nil {
@@ -120,15 +119,15 @@ func startWorld(t *testing.T, cfg hubtest.Config, service *recorder) *world {
 	w.Hub = hubtest.StartWith(t, cfg)
 	w.owner, w.member, w.stranger = w.CreateUser(t, "owner"), w.CreateUser(t, "member"), w.CreateUser(t, "stranger")
 	w.ownerKey, w.memberKey, w.strangerKey = w.IssueKey(t, w.owner), w.IssueKey(t, w.member), w.IssueKey(t, w.stranger)
-	w.ownerPAT = w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, CreatedAt: w.clock()})
+	w.ownerPAT = w.IssuePAT(t, identity.PATSpec{UserID: w.owner, Permissions: []string{"git:read"}, CreatedAt: w.clock.Now()})
 	w.acme = w.CreateOrg(t, "acme")
-	w.advance(time.Minute)
+	w.clock.Advance(time.Minute)
 	for _, user := range []string{w.owner, w.member} {
 		w.AddMember(t, w.acme, user)
-		w.advance(time.Minute)
+		w.clock.Advance(time.Minute)
 	}
 	beta := w.CreateOrg(t, "beta")
-	w.advance(time.Minute)
+	w.clock.Advance(time.Minute)
 	w.AddWorkspace(t, access.Record{Slug: "solo", OwnerID: w.owner, OrgID: "org-deleted", Kind: access.KindRepository, Status: access.StatusReady})
 	w.AddWorkspace(t, access.Record{Slug: "other", OwnerID: w.stranger, OrgID: beta, Kind: access.KindRepository, Status: access.StatusReady})
 	w.repo = w.workspaces.RepoPath("demo")
@@ -144,7 +143,7 @@ func startWorld(t *testing.T, cfg hubtest.Config, service *recorder) *world {
 		Slug: "demo", Kind: access.KindRepository, Mode: workspace.ModeStandard,
 		GitURL: new("https://origin.test/demo.git"), DefaultBranch: new("main"), OwnerID: w.owner, OrgID: w.acme,
 		Status: workspace.StatusReady, DisplayName: "demo", HeadSHA: &head,
-		CreatedAt: w.clock(), UpdatedAt: w.clock(), InstanceID: workspace.NewInstanceID(),
+		CreatedAt: w.clock.Now(), UpdatedAt: w.clock.Now(), InstanceID: workspace.NewInstanceID(),
 	}
 	if err := w.Store.Tx(context.Background(), func(tx *sql.Tx) error { return workspace.Insert(context.Background(), tx, rec) }); err != nil {
 		t.Fatal(err)
@@ -156,25 +155,11 @@ func startWorld(t *testing.T, cfg hubtest.Config, service *recorder) *world {
 	return w
 }
 
-// clock is the hub's time.
-func (w *world) clock() time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.now
-}
-
-// advance moves the hub's time on by d.
-func (w *world) advance(d time.Duration) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = w.now.Add(d)
-}
-
 // pat stores a PAT of user holding perms, bound to the workspace bound
 // unless it is "", and returns the token and its id.
 func (w *world) pat(t *testing.T, user, bound string, perms ...string) (token, id string) {
 	t.Helper()
-	return w.IssuePATID(t, identity.PATSpec{UserID: user, Permissions: perms, Workspace: bound, CreatedAt: w.clock()})
+	return w.IssuePATID(t, identity.PATSpec{UserID: user, Permissions: perms, Workspace: bound, CreatedAt: w.clock.Now()})
 }
 
 // addFork adds the task fork demo--t1 of demo, which the member owns: ready,
@@ -195,7 +180,7 @@ func (w *world) addForkTracking(t *testing.T, branches, tags []string) {
 // base, its base branch.
 func (w *world) addForkFrom(t *testing.T, base string, branches, tags []string) {
 	t.Helper()
-	ctx, now, head := context.Background(), w.clock(), gitrepotest.Refs(t, w.repo, "refs/heads/")[base]
+	ctx, now, head := context.Background(), w.clock.Now(), gitrepotest.Refs(t, w.repo, "refs/heads/")[base]
 	f := fork.Fork{
 		Workspace: workspace.Workspace{
 			Slug: "demo--t1", Kind: access.KindFork, Mode: workspace.ModeStandard, DefaultBranch: new(base),

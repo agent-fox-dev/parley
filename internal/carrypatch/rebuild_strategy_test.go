@@ -43,7 +43,7 @@ func TestRebuild_RebaseReplaysCommitsInOrder(t *testing.T) {
 	for i, msg := range []string{"a1", "a2", "b1"} {
 		fields := strings.Split(log[i], "|")
 		ids[i] = fields[0]
-		want := []string{fields[0], parent, msg, authors[msg], fmt.Sprintf("Parley <parley@localhost> %d +0000", f.clock().Unix())}
+		want := []string{fields[0], parent, msg, authors[msg], fmt.Sprintf("Parley <parley@localhost> %d +0000", f.clock.Now().Unix())}
 		if !slices.Equal(fields, want) {
 			t.Errorf("commit %d of base..deploy = %q, want %q", i, fields, want)
 		}

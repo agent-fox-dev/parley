@@ -17,6 +17,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/policy"
 )
 
@@ -690,13 +691,13 @@ func TestEvidenceWrites_ConcurrentWritesOfOneVerdictOrOneCheckBothSucceed(t *tes
 
 func TestFacts_IncludeAddsTheVerdictsAndResultsOfTheCurrentVersion(t *testing.T) {
 	t.Parallel()
-	clock := &stepClock{at: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.now })
+	clock := hubtest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
 	files := map[string]string{"work.txt": "work\n"}
 	n := w.openPushedFiles(t, "work", files).number
 	w.give(t, n, w.melKey, approves)
 	w.report(t, n, "test", map[string]any{"status": "passed"})
-	clock.tick()
+	clock.Advance(time.Second)
 	w.record(t, "work", w.rebased(t, "work", files), change.KindRebase, w.danaCaller())
 	w.give(t, n, w.danaKey, rejects)
 	path := "/api/v1/workspaces/api/changes/" + strconv.FormatInt(n, 10)

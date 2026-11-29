@@ -103,7 +103,7 @@ func TestUpdate_RefusesAnInvalidSettingsValueChangingNothing(t *testing.T) {
 func (w *world) refused(t *testing.T, cred, slug string, body any, status int, errorType string) string {
 	t.Helper()
 	before, events := w.get(t, w.Token, slug), w.eventCount(t)
-	w.advance(time.Hour)
+	w.clock.Advance(time.Hour)
 	r := w.patch(t, cred, slug, body)
 	gotType, msg := r.refusal(t)
 	if r.status != status || gotType != errorType {
@@ -133,10 +133,10 @@ func TestUpdate_ChangesOnlyTheGivenFieldsAndUpdatedAt(t *testing.T) {
 			{map[string]any{"display_name": "D", "description": "p", "unknown_member": 1}, []string{"display_name", "description"}},
 		} {
 			before := w.get(t, cred, "demo").decode(t, http.StatusOK)
-			w.advance(time.Minute)
+			w.clock.Advance(time.Minute)
 			r := w.patch(t, cred, "demo", c.body)
 			got := r.decode(t, http.StatusOK)
-			if want := w.clock().Truncate(time.Second).Format(time.RFC3339); got["updated_at"] != want {
+			if want := w.clock.Now().Truncate(time.Second).Format(time.RFC3339); got["updated_at"] != want {
 				t.Errorf("%v: updated_at = %v, want the hub's time %s", c.body, got["updated_at"], want)
 			}
 			for _, f := range c.given {

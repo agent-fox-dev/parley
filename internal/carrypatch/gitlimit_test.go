@@ -292,7 +292,7 @@ func TestRebuild_EndsAnAttemptWhoseGitOperationOutlastsTheLimitAsRetryable(t *te
 	check(t, id, jobs.StatusFailed, 1, true, 1)
 
 	j := f.job(t, id)
-	f.advance(j.NextAttemptAt.Sub(f.clock()))
+	f.clock.Set(*j.NextAttemptAt)
 	f.rerun(t, id, func(ctx context.Context, j jobs.Job) {
 		if err := f.Store.Tx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.Exec(`UPDATE jobs SET retry_count = ? WHERE id = ?`, jobs.MaxRetries, j.ID)

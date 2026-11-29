@@ -8,6 +8,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // linked is the change the claim cl is linked to, as text: "-" for none.
@@ -21,7 +22,7 @@ func linked(cl awareness.Claim) string {
 func TestClaimLink_LinksTheSessionsActiveClaimsToItsFirstVersion(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	clk := &clock{now: now}
+	clk := hubtest.NewClock(now)
 	f := newFixtureAt(t, clk.Now)
 	created := now.Add(-time.Minute)
 	in := func(session string, edit func(*awareness.Claim)) func(*awareness.Claim) {
@@ -106,7 +107,7 @@ func TestClaimLink_FulfilsTheActiveClaimsOfALandedOrAbandonedChange(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-			clk := &clock{now: now}
+			clk := hubtest.NewClock(now)
 			f := newFixtureAt(t, clk.Now)
 			created := now.Add(-time.Minute)
 			released := now.Add(-30 * time.Second)
@@ -120,7 +121,7 @@ func TestClaimLink_FulfilsTheActiveClaimsOfALandedOrAbandonedChange(t *testing.T
 			seven := f.touching(7, 1, "", "api/a.go")
 			f.version(seven)
 			f.pass()
-			clk.advance(time.Minute)
+			clk.Advance(time.Minute)
 
 			tc.end(f, seven)
 			f.pass()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestPartners_LeaveOutTheChangesOfTheSameStack(t *testing.T) {
@@ -296,7 +297,7 @@ func TestOverlaps_LeaveOpeningAChangeOnClaimedPathsUnaffected(t *testing.T) {
 	// own owner, as "owner". The read waits for that check so that the two
 	// hubs are compared at the same point of it, wherever load has put it.
 	opening := func(otherFile string, claimed bool) (h *changeHub, number int64, opened, read map[string]any) {
-		h = newChangeHubWith(t, (&clock{now: at}).Now, nil)
+		h = newChangeHubWith(t, hubtest.NewClock(at).Now, nil)
 		h.open(t, "other", map[string]string{otherFile: "other\n"})
 		if err := h.comp.Pass(t.Context()); err != nil {
 			t.Fatal(err)

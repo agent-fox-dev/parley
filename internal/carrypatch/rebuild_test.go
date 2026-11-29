@@ -200,7 +200,7 @@ func startFixture(t *testing.T, o fixtureOptions, edit ...func(w *workspace.Work
 		t.Fatal(err)
 	}
 	f := &rebuildFixture{
-		addHub:   &addHub{readHub: &readHub{}, now: time.Now().UTC().Truncate(time.Second)},
+		addHub:   &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second))},
 		slug:     "acme",
 		upstream: up,
 		origin:   origin,
@@ -208,9 +208,9 @@ func startFixture(t *testing.T, o fixtureOptions, edit ...func(w *workspace.Work
 		runner:   &attemptRunner{runs: map[string]*attemptRun{}},
 	}
 	// The queue's timers never fire: the test does not advance its clock.
-	clock := hubtest.NewJobClock(f.clock)
+	clock := hubtest.NewJobClock(f.clock.Now)
 	f.Hub = hubtest.StartWith(t, hubtest.Config{
-		Now:  f.clock,
+		Now:  f.clock.Now,
 		TOML: toml,
 		Env:  map[string]string{"GIT_SSL_CAINFO": bundle},
 		Compose: func(c *hub.Composition) {
@@ -1095,7 +1095,7 @@ func (f *rebuildFixture) softDeleteNow(t *testing.T, id string) {
 		if err != nil || !found {
 			return fmt.Errorf("read the patch: found %v, %w", found, err)
 		}
-		return carrypatch.MarkDeleted(ctx, tx, p, f.clock())
+		return carrypatch.MarkDeleted(ctx, tx, p, f.clock.Now())
 	})
 	if err != nil {
 		t.Errorf("delete the patch %s: %v", id, err)

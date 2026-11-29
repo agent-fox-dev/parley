@@ -349,7 +349,7 @@ func TestRerereList_ShowsTheEntryARebuildRecordsAndThenLearns(t *testing.T) {
 	first := l1.Items[0]
 
 	f.resolveOnPatchBranch(t)
-	f.advance(time.Minute)
+	f.clock.Advance(time.Minute)
 	if out, id := f.attemptWith(t, carrypatch.RebuildOptions{FailMode: new("fail_fast")}, nil); out.Kind != attemptCompleted {
 		t.Fatalf("the second rebuild = %+v (%v), want completed", out, f.patchResults(t, id))
 	}

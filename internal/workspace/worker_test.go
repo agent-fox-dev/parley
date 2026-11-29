@@ -257,7 +257,7 @@ func TestWorkers_CloneWhatTheHubCreatesAndWhatWasPendingAtItsStart(t *testing.T)
 	}
 	w.createFrom(t, "created", o.URL(), nil)
 	hubtest.Eventually(t, "the created workspace is ready", ready("created"))
-	w.insertRecord(t, "waiting", workspace.StatusPending, w.clock(), o.URL())
+	w.insertRecord(t, "waiting", workspace.StatusPending, w.clock.Now(), o.URL())
 	w.Restart(t)
 	hubtest.Eventually(t, "the workspace pending at the start is ready", ready("waiting"))
 	if _, err := (gitrepo.Git{}).Open(context.Background(), w.svc.RepoPath("waiting")); err != nil {
@@ -276,7 +276,7 @@ func TestWorkers_CloneNothingWhenALaterPartStopsTheHubsStart(t *testing.T) {
 			return nil
 		})
 	}))
-	w.insertRecord(t, "waiting", workspace.StatusPending, w.clock(), o.URL())
+	w.insertRecord(t, "waiting", workspace.StatusPending, w.clock.Now(), o.URL())
 	w.Stop()
 	if code := w.ExitCode(t, 10*time.Second); code != 0 {
 		t.Fatalf("the hub stopped with %d, want 0", code)
@@ -318,7 +318,7 @@ func TestService_EnqueueHandsAPendingWorkspaceToTheCloneWorkers(t *testing.T) {
 	o := gitrepotest.NewOrigin(t)
 	o.History()
 	w := newWorld(t, withGitOrigin(o), withCloneWorkers())
-	w.insertRecord(t, "back", workspace.StatusPending, w.clock(), o.URL())
+	w.insertRecord(t, "back", workspace.StatusPending, w.clock.Now(), o.URL())
 	w.svc.Enqueue("back")
 	hubtest.Eventually(t, "the workspace put back to pending is ready", func() bool {
 		rec, _ := w.workspace(t, "back")

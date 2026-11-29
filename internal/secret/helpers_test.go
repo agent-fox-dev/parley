@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -132,10 +131,8 @@ type world struct {
 	// again at each restart.
 	secrets *secret.Component
 	events  *event.Component
-	// mu guards now, the hub's time, which the hub reads while a test
-	// advances it.
-	mu  sync.Mutex
-	now time.Time
+	// clock is the hub's time.
+	clock *hubtest.JobClock
 	// ownerID, memberID, member2ID and outsiderID are the users' ids, and
 	// the matching keys their API keys.
 	ownerID, memberID, member2ID, outsiderID     string
@@ -163,10 +160,10 @@ func newWorldEnv(t *testing.T, env map[string]string) *world {
 	t.Helper()
 	// Halfway through a second, so that a stored time is seen cut to whole
 	// seconds.
-	w := &world{now: time.Now().UTC().Truncate(time.Second).Add(-time.Second / 2)}
+	w := &world{clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second).Add(-time.Second / 2))}
 	w.Hub = hubtest.StartWith(t, hubtest.Config{
 		Env:     env,
-		Now:     w.clock,
+		Now:     w.clock.Now,
 		Compose: func(c *hub.Composition) { w.secrets, w.events = c.Secrets(), c.Events() },
 	})
 	w.ownerID, w.memberID = w.CreateUser(t, "owner"), w.CreateUser(t, "member")
@@ -189,19 +186,10 @@ func newWorldEnv(t *testing.T, env map[string]string) *world {
 	return w
 }
 
-// clock is the hub's time.
-func (w *world) clock() time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.now
-}
-
 // advance moves the hub's time on by d and returns the new time.
 func (w *world) advance(d time.Duration) time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = w.now.Add(d)
-	return w.now
+	w.clock.Advance(d)
+	return w.clock.Now()
 }
 
 // place is a set of secrets that owner reaches: its scope, its owner's id

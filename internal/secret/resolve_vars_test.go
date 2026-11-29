@@ -18,7 +18,7 @@ func TestResolvedVars_AnswerTheFirstEntryOfEachKeyAlongTheChain(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const path = "/workspaces/acme/vars/resolved"
-	tu := stamp(w.clock())
+	tu := stamp(w.clock.Now())
 	w.create(t, w.ownerKey, "/user/vars", "A=u", "b=u", "D=u")
 	to := stamp(w.advance(time.Minute))
 	w.create(t, w.ownerKey, "/orgs/acme/vars", "a=o1", "C=o")
@@ -68,7 +68,7 @@ func TestResolvedVars_AnswerEveryReaderTheChainOfTheOwner(t *testing.T) {
 func TestResolvedVars_PutAForksOwnAboveItsParentsAndLeaveOutAnOrgItsOwnerLeft(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	at := stamp(w.clock())
+	at := stamp(w.clock.Now())
 	w.create(t, w.ownerKey, "/workspaces/acme/vars", "REGION=eu", "Mode=p")
 	w.create(t, w.ownerKey, "/orgs/acme/vars", "MODE=o", "Org=1")
 	w.create(t, w.memberKey, "/workspaces/acme-fork/vars", "mode=f")

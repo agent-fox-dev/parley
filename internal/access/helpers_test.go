@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/store"
@@ -426,31 +427,13 @@ func (h *guardHub) bind(refusals access.RefusalReporter) {
 
 // limit puts a refusal limiter built anew, as at the hub's start, between
 // the guard and events, with clock as its clock and logger as its log.
-func (h *guardHub) limit(events access.EventEmitter, clock *testClock, logger *slog.Logger) {
-	h.bind(access.NewRefusalLimiter(events, clock.now, logger))
+func (h *guardHub) limit(events access.EventEmitter, clock *hubtest.JobClock, logger *slog.Logger) {
+	h.bind(access.NewRefusalLimiter(events, clock.Now, logger))
 }
 
-// testClock is a clock that stands still until the test advances it.
-type testClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func newTestClock() *testClock {
-	return &testClock{t: time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *testClock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-// advance moves the clock on by d.
-func (c *testClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
+// newTestClock returns a clock that stands still until the test moves it.
+func newTestClock() *hubtest.JobClock {
+	return hubtest.NewClock(time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC))
 }
 
 // pipeline is a server with the hub's checks installed, the binding guard
@@ -558,7 +541,7 @@ func (h *guardHub) revokedAt() map[string]sql.NullInt64 {
 // to log as JSON.
 type bindings struct {
 	*guardHub
-	clock *testClock
+	clock *hubtest.JobClock
 	log   bytes.Buffer
 	tok   map[string]cred
 }
@@ -569,8 +552,8 @@ func newBindings(t *testing.T) *bindings {
 	alice, org := b.user("alice")
 	seed(t, b.st, repo("w1", alice, org, access.StatusReady), fork("f1", alice, org, "w1"),
 		repo("w2", alice, org, access.StatusArchived))
-	b.clock.advance(1500 * time.Millisecond)
-	now := b.clock.now()
+	b.clock.Advance(1500 * time.Millisecond)
+	now := b.clock.Now()
 	later := now.Add(time.Hour)
 	for name, spec := range map[string]identity.PATSpec{
 		"gone live": {Workspace: "gone"}, "gone expiring": {Workspace: "gone", ExpiresAt: &later},
@@ -586,7 +569,7 @@ func newBindings(t *testing.T) *bindings {
 	}); err != nil {
 		t.Fatalf("revoke a token: %v", err)
 	}
-	b.svc.Bind(access.Deps{Store: b.st, Events: b.events, Now: b.clock.now, Logger: slog.New(slog.NewJSONHandler(&b.log, nil))})
+	b.svc.Bind(access.Deps{Store: b.st, Events: b.events, Now: b.clock.Now, Logger: slog.New(slog.NewJSONHandler(&b.log, nil))})
 	return b
 }
 
@@ -595,7 +578,7 @@ func newBindings(t *testing.T) *bindings {
 // and the service emitted no event.
 func (b *bindings) checkRevoked(t *testing.T, before map[string]sql.NullInt64, names ...string) {
 	t.Helper()
-	after, at := b.revokedAt(), b.clock.now().UnixNano()
+	after, at := b.revokedAt(), b.clock.Now().UnixNano()
 	for name, tok := range b.tok {
 		if slices.Contains(names, name) && (!after[tok.id].Valid || after[tok.id].Int64 != at) {
 			t.Errorf("%s: revoked_at = %v, want the instant of the call, %d", name, after[tok.id], at)

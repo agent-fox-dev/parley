@@ -565,25 +565,6 @@ func (w *world) listedIDs(t *testing.T, number int64, credential string) []strin
 	return ids
 }
 
-// stepClock is a hub clock that stands still until the test moves it on.
-type stepClock struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-func (c *stepClock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.at
-}
-
-// tick moves the clock on by one second.
-func (c *stepClock) tick() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.at = c.at.Add(time.Second)
-}
-
 // record records head of branch as the next version, of kind kind, of the
 // change of api whose source the branch is, by caller (the hub for the
 // zero Caller), and fails the test unless a version is recorded.

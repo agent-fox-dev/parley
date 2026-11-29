@@ -327,7 +327,7 @@ func TestSync_UpstreamMovement(t *testing.T) {
 func TestSync_WritesUpstreamHead(t *testing.T) {
 	t.Parallel()
 	f := startSyncFixture(t)
-	t1 := f.clock()
+	t1 := f.clock.Now()
 	r1 := f.mustSync(t)
 	head, _ := r1.body["upstream_head_sha"].(string)
 	if head != f.upstream.Head("main") || len(head) != 40 {
@@ -337,8 +337,8 @@ func TestSync_WritesUpstreamHead(t *testing.T) {
 		t.Errorf("first sync's last_sync_at = %v, want %s", got, timefmt.Format(t1))
 	}
 
-	f.advance(time.Minute)
-	t2 := f.clock()
+	f.clock.Advance(time.Minute)
+	t2 := f.clock.Now()
 	r2 := f.mustSync(t)
 	if r2.body["upstream_advanced"] != false {
 		t.Errorf("second sync's upstream_advanced = %v, want false", r2.body["upstream_advanced"])
@@ -402,7 +402,7 @@ func TestSync_DeletedPatchBranchIsOrdinary(t *testing.T) {
 	f := startSyncFixture(t)
 	gone := gitrepotest.Commit(t, f.copy, "G1", map[string]string{"gone.txt": "1\n"}, f.base)
 	gitrepotest.SetRef(t, f.copy, "refs/heads/patch/gone", gone)
-	f.put(t, deletedPatch(f.slug, "patch/gone", f.clock()))
+	f.put(t, deletedPatch(f.slug, "patch/gone", f.clock.Now()))
 	theirs := f.originAhead(t, "patch/gone", "origin")
 
 	r := f.mustSync(t)
@@ -504,8 +504,8 @@ func TestSync_RebuildSkippedOnDuplicate(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.moveUpstream(t, status, map[string]string{status + ".txt": status + "\n"})
-			f.advance(time.Minute)
-			now := f.clock()
+			f.clock.Advance(time.Minute)
+			now := f.clock.Now()
 			r := f.mustSync(t)
 			wantNoRebuild(t, r)
 			if js := f.rebuildJobs(t); len(js) != 1 || js[0].ID != id || js[0].Status != status {
@@ -573,7 +573,7 @@ func TestSync_EnqueueFailure(t *testing.T) {
 	f.mustSync(t)
 	f.dropRebuilds(t)
 	f.moveUpstream(t, "U2", map[string]string{"u2.txt": "2\n"})
-	f.advance(time.Minute)
+	f.clock.Advance(time.Minute)
 	rebuilds.armed.Store(true)
 
 	w0 := f.record(t)

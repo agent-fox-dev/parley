@@ -46,11 +46,11 @@ func TestIdempotency(t *testing.T) {
 					t.Fatalf("POST %s = %d %s, want 201", r.path, status, first)
 				}
 				stored := w.storedRow(t, r.table, id)
-				w.clock.advance(time.Second)
+				w.clock.Advance(time.Second)
 				if status, raw := w.post(t, w.aliceKey, demo, run, r.path, bodyWith(r, id, 0)); status != http.StatusOK || !bytes.Equal(raw, first) {
 					t.Errorf("the same body again = %d %s, want 200 %s", status, raw, first)
 				}
-				w.clock.advance(time.Second)
+				w.clock.Advance(time.Second)
 				if status, raw := w.post(t, w.aliceKey, demo, run, r.path, bodyWith(r, id, 1)); status != http.StatusOK || !bytes.Equal(raw, first) {
 					t.Errorf("a changed body again = %d %s, want 200 %s", status, raw, first)
 				}

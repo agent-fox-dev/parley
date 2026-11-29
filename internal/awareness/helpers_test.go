@@ -761,25 +761,6 @@ func jsonHasKeys(t testing.TB, raw []byte, keys ...string) bool {
 	return slices.Equal(got, slices.Sorted(slices.Values(keys)))
 }
 
-// clock is a clock that moves only when the test moves it.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// advance moves the clock d forward.
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
 // postClaim sends POST /api/v1/workspaces/<slug>/claims with the owner's
 // API key and body, and returns the answer's status and body.
 func (s *served) postClaim(t testing.TB, slug string, body any) (int, []byte) {

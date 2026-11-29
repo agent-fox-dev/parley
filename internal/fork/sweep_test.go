@@ -80,7 +80,7 @@ func TestRunPass_WritesOneExpireEvent(t *testing.T) {
 			slug, sessionID := row.slug, row.sessionID
 			edit := expiring(w, -time.Minute)
 			if row.reason == "landed" {
-				edit = func(f *fork.Fork) { f.CreatedAt = w.clock().Add(-day) }
+				edit = func(f *fork.Fork) { f.CreatedAt = w.clock.Now().Add(-day) }
 				r.set(func(r *remover) { r.changes[slug] = []fork.SourceChange{{Branch: "task", State: "landed"}} })
 			}
 			h := w.seedHeld(t, slug, edit, func(f *fork.Fork) { f.SessionID = sessionID })
@@ -309,7 +309,7 @@ func TestSweep_RunsAtEachTickAndAsTheMaintenanceTask(t *testing.T) {
 	w.seedFork(t, "demo--a", expiring(w, time.Minute))
 	tk.hold.Unlock()
 	hubtest.Eventually(t, "the pass at start removes demo--s", func() bool { return len(w.eventsFor(t, fork.EventExpire, "demo--s")) == 1 })
-	w.advance(2 * time.Minute)
+	w.clock.Advance(2 * time.Minute)
 	if n := len(w.eventsFor(t, fork.EventExpire, "demo--a")); n != 0 {
 		t.Fatalf("expire events of demo--a before the tick = %d, want none", n)
 	}
@@ -341,13 +341,13 @@ func TestRunPass_KeepsAnExpiredForkWhoseLifetimeWasSetAgain(t *testing.T) {
 			name := "t" + c.name[:2]
 			slug := parentSlug + "--" + name
 			created(t, w.post(t, w.devKey, forksPath, map[string]any{"name": name, "ttl": "5m"}))
-			w.advance(6 * time.Minute)
+			w.clock.Advance(6 * time.Minute)
 			if a := w.get(t, w.devKey, "/workspaces/"+slug); a.status != http.StatusOK {
 				t.Fatalf("GET after expires_at = %d %s, want 200", a.status, a.body)
 			}
 			extend := func() {
 				got := w.patch(t, w.devKey, "/workspaces/"+slug, map[string]any{"ttl": "1h"}).object(t, http.StatusOK)["expires_at"]
-				if want := timefmt.Format(w.clock().Add(time.Hour)); got != want {
+				if want := timefmt.Format(w.clock.Now().Add(time.Hour)); got != want {
 					t.Errorf("expires_at = %v, want %s", got, want)
 				}
 			}
@@ -426,7 +426,7 @@ func TestRunPass_RepeatsADiscardThatFailedUntilItSucceeds(t *testing.T) {
 
 // expiring sets a fork's expires_at to in from the time of w.
 func expiring(w *world, in time.Duration) func(*fork.Fork) {
-	return func(f *fork.Fork) { f.ExpiresAt = new(w.clock().Add(in)) }
+	return func(f *fork.Fork) { f.ExpiresAt = new(w.clock.Now().Add(in)) }
 }
 
 // pass runs one sweep pass with ctx and returns what it did; no other pass

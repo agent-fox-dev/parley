@@ -17,7 +17,7 @@ func TestSweepBindings_RevokesOnlyTheLiveTokensBoundToAWorkspaceWithoutARecord(t
 	}
 	b.checkRevoked(t, before, "gone live", "gone expiring")
 	after := b.revokedAt()
-	b.clock.advance(time.Minute)
+	b.clock.Advance(time.Minute)
 	if n, err := b.svc.SweepBindings(context.Background()); err != nil || n != 0 {
 		t.Errorf("a second SweepBindings = %d, %v, want 0 and no error", n, err)
 	}

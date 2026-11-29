@@ -53,7 +53,7 @@ func TestEventSteps_MoveTheLogStartAndDeleteOldEventsButKeepTheNewest(t *testing
 
 	t.Run("a lone event older than every limit stays the newest", func(t *testing.T) {
 		e0 := w.hubEvent(t, "e0", retentionNow.Add(-200*day), event.Input{Type: "parley.test.lone"})
-		w.clock.set(retentionNow)
+		w.clock.Set(retentionNow)
 		run(t, "event_log", "hub_events")
 		if b := bounds(t); b.OldestSeq != e0.Seq || b.LastSeq != e0.Seq {
 			t.Errorf("bounds = %+v, want oldest_seq = last_seq = %d", b, e0.Seq)
@@ -71,7 +71,7 @@ func TestEventSteps_MoveTheLogStartAndDeleteOldEventsButKeepTheNewest(t *testing
 		}{{"e1", 100 * day}, {"e2", 40 * day}, {"e3", 20 * day}, {"e4", day}} {
 			seq[e.name] = w.hubEvent(t, e.name, retentionNow.Add(-e.age), event.Input{Type: "parley.test.aged"}).Seq
 		}
-		w.clock.set(retentionNow)
+		w.clock.Set(retentionNow)
 		s1, s3, s4 := seq["e1"], seq["e3"], seq["e4"]
 
 		run(t, "event_log")
