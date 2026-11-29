@@ -43,7 +43,8 @@ var editFlags = []string{"title", "intent", "label", "remove-label", "auto-land"
 // newChangeCommand builds parley change: the changes of a workspace, their
 // versions and their diffs, their stacks, their conflicts, their edits,
 // abandon, restore, restack, land and revert, their land attempts, waiting
-// for one, and the verdicts and check results on their versions.
+// for one, the verdicts and check results on their versions, and the
+// changes that wait for the caller's verdict.
 func newChangeCommand() *cobra.Command {
 	return group("change", "Open, list, read, edit, abandon, restore, restack, land, revert and wait for the changes of a workspace, read their versions, diffs, stacks, conflicts and land attempts, and approve, reject and report checks on their versions",
 		newChangeOpenCommand(),
@@ -123,6 +124,7 @@ func newChangeCommand() *cobra.Command {
 		newChangeApprovalsCommand(),
 		newChangeCheckCommand(),
 		newChangeChecksCommand(),
+		newChangeReviewRequestsCommand(),
 		newChangeOverlapsCommand(),
 	)
 }

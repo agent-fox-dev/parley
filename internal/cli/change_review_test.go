@@ -13,9 +13,14 @@ const reviewPath = "/api/v1/workspaces/w1/changes/7"
 // verdictID is the id of a verdict the hub holds.
 const verdictID = "0b9c6c1e-5d0a-4f43-9a55-0d3a7c0a1f10"
 
+// reviewRequestsPath is the path of what waits for the caller's verdict, as
+// sent.
+const reviewRequestsPath = "/api/v1/user/review-requests"
+
 // reviewHub is a stub hub that answers the verdict and check routes of
-// change 7 of w1, and the verdicts of change 7 of team/w, with hubAnswer,
-// and refuses a verdict on change 8 of w1, which is closed.
+// change 7 of w1, the verdicts of change 7 of team/w and what waits for the
+// caller with hubAnswer, and refuses a verdict on change 8 of w1, which is
+// closed.
 func reviewHub(t *testing.T) *stubHub {
 	t.Helper()
 	return newStubHub(t).
@@ -25,6 +30,7 @@ func reviewHub(t *testing.T) *stubHub {
 		answer(http.MethodPut, reviewPath+"/checks/test", http.StatusCreated, hubAnswer).
 		answer(http.MethodPut, reviewPath+"/checks/lint.go", http.StatusOK, hubAnswer).
 		answer(http.MethodGet, reviewPath+"/checks", http.StatusOK, hubAnswer).
+		answer(http.MethodGet, reviewRequestsPath, http.StatusOK, hubAnswer).
 		answer(http.MethodPost, "/api/v1/workspaces/w1/changes/8/approvals", http.StatusConflict, envelope(http.StatusConflict, "change_closed"))
 }
 
@@ -57,6 +63,8 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
 		},
 		{[]string{"checks", "w1", "7"}, http.MethodGet, reviewPath + "/checks", nil, "", ""},
 		{[]string{"checks", "w1", "7", "--version", "2"}, http.MethodGet, reviewPath + "/checks", url.Values{"version": {"2"}}, "", ""},
+		{[]string{"review-requests"}, http.MethodGet, reviewRequestsPath, nil, "", ""},
+		{[]string{"review-requests", "--limit", "2", "--cursor", "c1"}, http.MethodGet, reviewRequestsPath, url.Values{"limit": {"2"}, "cursor": {"c1"}}, "", ""},
 		{[]string{"approve", "team/w", "7"}, http.MethodPost, "/api/v1/workspaces/team%2Fw/changes/7/approvals", nil, `{"verdict":"approve"}`, ""},
 		{
 			[]string{"approve", "w1", "8"}, http.MethodPost, "/api/v1/workspaces/w1/changes/8/approvals", nil, `{"verdict":"approve"}`,
@@ -90,6 +98,22 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
 				t.Errorf("stderr = %q, want the hub's envelope %q", stderr, want)
 			}
 		})
+	}
+}
+
+func TestChangeReviewRequests_PrintsTheHubsRefusalAndFails(t *testing.T) {
+	t.Parallel()
+	refusal := envelope(http.StatusForbidden, "insufficient_scope")
+	hub := newStubHub(t).answer(http.MethodGet, reviewRequestsPath, http.StatusForbidden, refusal)
+
+	code, stdout, stderr, sent := runChange(t, hub, "", "review-requests")
+
+	wantOnlyRequest(t, sent, http.MethodGet, reviewRequestsPath)
+	if code != 1 || stdout != "" {
+		t.Errorf("exit status %d, stdout %q; want 1 and nothing", code, stdout)
+	}
+	if want := indented(t, refusal); stderr != want {
+		t.Errorf("stderr = %q, want the hub's envelope %q", stderr, want)
 	}
 }
 
@@ -158,6 +182,7 @@ func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T
 		{"checks", "w1", "seven"},
 		{"checks", "w1", "7", "--version", "1.5"},
 		{"checks", "w1", "7", "8"},
+		{"review-requests", "demo"},
 	}
 	for _, args := range tests {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
