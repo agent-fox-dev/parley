@@ -1579,7 +1579,7 @@ are OpenShell's, and the hub passes them on.
 
 **What the current OpenShell client carries.** The hub never gives a
 sandbox less than it was asked for: a request the runtime cannot carry
-fails. The OpenShell client release the hub is built on (0.1.9) has no call
+fails. The OpenShell client release the hub is built on (0.1.10) has no call
 for a main process started after the checkout, for its output, for the
 policy log or for a command's standard input, and it transfers no files.
 The hub does these with commands inside the sandbox
