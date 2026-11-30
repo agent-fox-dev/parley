@@ -1,0 +1,578 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "66",
+  "spec_name": "forge_client_through_issuex",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "An issuex client built from the call's resolution",
+      "rationale": "A hub serves many workspaces with a credential each; a client that takes anything from the process would send one workspace's request with another's token.",
+      "system": "forge component",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a forge read or write route reaches its call for a target whose credential kind is pat or basic",
+          "action": "build an issuex client for the forge, the API URL and the token of the call's resolution, the token of a basic credential being its password, and send every request of the call through that client",
+          "contract": "the forge receives each request at the resolved API URL with the stored token as its credential, and no request with any other token",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a hub started with internal/hubtest whose forge transport is the fake forge's",
+              "the workspace's secrets hold the credential of the row"
+            ],
+            "pseudocode": "in internal/forge/client_test.go, replacing TestClient_SendsItsVersionAndTheCredentialsToken, a table over the credential {GIT_PAT 't1', GIT_USERNAME with GIT_PASSWORD 'p1'} and the workspace {GitHub, GitLab}: r = GET /api/v1/workspaces/w/forge/repository; assert r.status == 200; for every request the fake of internal/forge/forgetest recorded: assert it carries the stored token and its path begins with the path of the resolved API URL"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "state_driven",
+          "condition": "the credential kind of the call's target is none",
+          "action": "build the issuex client with no credential, so that a read is sent with no Authorization header and no other authentication, whatever the process environment of the hub holds",
+          "contract": "the forge receives the read with no Authorization and no PRIVATE-TOKEN header; the route answers 200 from the forge's anonymous answer",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, the existing TestForgeRoute_ReadsAnonymouslyWithoutSecretsWhateverTheEnvironmentHolds, with GH_TOKEN added to the variables it sets: t.Setenv GITHUB_TOKEN, GH_TOKEN, GITLAB_TOKEN = 'envtoken' and GITHUB_API_URL, GITLAB_API_URL = 'https://elsewhere.invalid'; r = GET /api/v1/workspaces/w/issues/1 for a workspace with no secrets; assert r.status == 200; assert fake.Count() > 0; for every recorded request: assert no Authorization and no PRIVATE-TOKEN header, 'envtoken' in no header and no URL, and the host is the fake's"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "ubiquitous",
+          "action": "for any call, build the issuex client from the call's resolution and the hub's outbound settings alone, reading no variable of the process environment and starting no subprocess",
+          "check": {
+            "same_as": "REQ-1.2"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "event_driven",
+          "condition": "a credential secret of the workspace changed after an earlier forge call",
+          "action": "send the next call's requests with the credential the secrets hold at that call",
+          "contract": "the forge receives the request after the change with the new token and never again with the old one",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go: put GIT_PAT 'old'; GET /api/v1/workspaces/w/forge/repository; put GIT_PAT 'new'; GET the same route; assert the last recorded request carries 'new' and not 'old'"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "issuex refuses to build the client for a resolution, because the forge it names is not registered or its API URL is refused",
+          "action": "send nothing to the forge, log the cause with the workspace's slug and without the credential, and answer the hub's internal error",
+          "contract": "HTTP 500 with the internal error envelope of the hub; the forge receives no request; the log line holds the slug and no token",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/client_test.go: build the client of a forge.Resolution whose forge is 'nosuchforge' through the component's client builder; assert it returns an error that is no forge failure (forge.MapError reports false); drive the same resolution through a probe route of internal/forge/helpers_test.go; assert status == 500, fake.Count() == 0 and the token appears nowhere in hubtest.LogBuffer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "The hub's outbound rules on every issuex request",
+      "rationale": "The hub calls a third party with a stored credential; each call stays bounded in time and size, does not follow the forge elsewhere and does not hammer a forge that asked it to wait (FRG-FR-008, FRG-FR-009).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "for any request issuex sends for a forge route, send the header User-Agent as parleyd/ followed by the hub's build version",
+          "contract": "request header User-Agent: parleyd/<version>",
+          "check": {
+            "same_as": "REQ-1.1"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "optional",
+          "condition": "HTTPS_PROXY, HTTP_PROXY or NO_PROXY, or its lower-case name, is set in the hub's environment (Options.Env)",
+          "action": "send forge requests through the proxy that variable names and directly to a host NO_PROXY lists, and take no proxy from the process environment",
+          "contract": "a request for a proxied host arrives at the proxy; a host in NO_PROXY is contacted directly; a proxy named only in the process environment receives nothing",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, re-driving TestClient_SendsThroughTheProxyTheHubsEnvironmentNames through GET /api/v1/workspaces/w/forge/repository: a table over the hub environment given with hubtest.Config.Env {HTTPS_PROXY = proxy, https_proxy = proxy, HTTPS_PROXY with NO_PROXY = the forge's host, none with t.Setenv HTTPS_PROXY = proxy}; assert which of proxy and forge saw the request"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "the forge answers a request with a redirect to another scheme, host or port, or with an eleventh redirect in a row",
+          "action": "not request the redirect's target and answer the route as a forge failure",
+          "contract": "HTTP 502, error_type forge_error; the target of the refused redirect receives no request; a redirect to the same scheme, host and port is followed up to 10 times and the route answers 200",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, re-driving TestClient_FollowsSameOriginRedirectsUpToTen through GET /api/v1/workspaces/w/forge/repository: a table over the fake's script {10 same-origin redirects then 200, 11 same-origin redirects, one redirect to a second fake server}; assert the status and error_type of the row and that the second server recorded no request"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "unwanted",
+          "condition": "the forge gives no complete answer, body included, within 30 seconds of a request being sent",
+          "action": "abandon the request and answer the route as a timeout",
+          "contract": "HTTP 504, error_type forge_timeout, message 'the forge did not answer within the request's deadline'",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, the existing TestForgeRoute_AbandonsAForgeThatDoesNotAnswerInTime, with the deadline the test sets through forge.Deps shortened to milliseconds: the fake holds its answer; assert status == 504 and error_type == 'forge_timeout'"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "the forge answers a request below status 400 with a body longer than 8,388,608 bytes",
+          "action": "stop reading at the limit and answer the route as a forge failure",
+          "contract": "HTTP 502, error_type forge_error; a body of exactly 8,388,608 bytes is read and the route answers 200",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go: a table over the body the fake scripts for GET /api/v1/workspaces/w/issues/1 with the body limit the test sets through forge.Deps lowered to 1,024 bytes {an issue whose JSON is exactly 1,024 bytes -> 200, one byte more -> 502 forge_error}"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "event_driven",
+          "condition": "the forge answers a request as rate limited and states a wait that fits in what is left of the request's 30 seconds",
+          "action": "wait the stated time, send the request once more and answer the route from the second answer",
+          "contract": "the forge receives the request exactly twice; the route answers what the second answer gives",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, re-driving TestClient_RetriesOnceAfterTheStatedWaitOfARateLimit through GET /api/v1/workspaces/w/forge/repository with the hub's clock and wait given by hubtest.Config.Now and forge.Deps: the fake scripts {429 with Retry-After: 2, then 200}; assert status == 200, fake.Count() == 2 and the wait asked of the clock is 2 s; a second table row {403 with X-RateLimit-Remaining: 0 and a reset 3 s ahead, then 200}"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "unwanted",
+          "condition": "the forge answers a request as rate limited and states no wait, or a wait longer than what is left of the request's deadline, or answers the one retry as rate limited again",
+          "action": "send nothing further for that request and answer the route as rate limited, with the stated wait in whole seconds, rounded up, as Retry-After when the forge stated one",
+          "contract": "HTTP 429, error_type forge_rate_limited; the response header Retry-After is present exactly when the forge stated a wait",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/client_test.go, the existing TestForgeRoute_FailsARateLimitItCannotWaitFor as a table {429 without a wait -> 429 and no Retry-After, 429 with Retry-After: 3600 -> 429 and Retry-After: 3600 and fake.Count() == 1, 429 with Retry-After: 1 twice -> 429 and fake.Count() == 2}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "issuex failures as hub errors",
+      "rationale": "A caller acts on the hub's error types; they must not change because another client sends the request (FRG-FR-029 to FRG-FR-031).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "ubiquitous",
+          "action": "for any forge call that fails with an issuex failure, answer by the first matching row: redirect -> 502 forge_error; timeout -> 504 forge_timeout; rate limited -> 429 forge_rate_limited; status 404 -> 404 forge_not_found; status 401 -> 502 forge_unauthenticated; status 403 -> 502 forge_forbidden; any other status below 500 -> 422 forge_rejected; status 500 or more, or unreadable -> 502 forge_error; unreachable -> 502 forge_unreachable",
+          "contract": "HTTP status and error_type of the row in the hub's error envelope",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/errors_test.go, the existing TestForgeRoute_AnswersAForgeFailureAsItsHubError unchanged in its rows and assertions: a table over the fake's answer {404, 401, 403, 409, 422, 500, 503, 200 with a body that is no JSON, a closed connection, a refused connection}; assert status and error_type of each row on a read route and on a write route"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "ubiquitous",
+          "action": "for any failed forge call, give the message 'the forge answered <status>: <message>' with the forge's own message read from the member message, else error, of the failure's body, 'the forge answered <status>' when the body has neither, and a description without a status when the forge gave no answer",
+          "contract": "the message member of the error envelope, equal to today's for the same forge answer",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/errors_test.go, the existing TestMapError_BuildsTheMessageFromTheForgesAnswer with its rows built as issuex failures instead of forge.Failure values: assert forge.MapError gives the same message for each row"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "for any message of a failed forge call, replace the call's token by [redacted], remove URL userinfo and cut the text to 1,024 bytes before it reaches a response, an event or a log line",
+          "contract": "no response body, event metadata or log line of the request holds the workspace's forge token",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/errors_test.go, the existing TestForgeRoute_LetsNoForgeCredentialOut unchanged: the fake echoes the token it received in its error message; assert the token appears in no response, no recorded event and nowhere in hubtest.LogBuffer"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "an issuex call returns an error that is neither one of the six failure kinds nor the end of the request's context",
+          "action": "log the cause with the workspace's slug and answer the hub's internal error, without mapping it to a forge error type",
+          "contract": "HTTP 500 with the internal error envelope; error_type is none of the forge_ types",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/errors_test.go: assert forge.MapError(errors.New('x'), scrubber, token) reports false; drive a probe route of internal/forge/helpers_test.go whose Serve returns that error; assert status == 500"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Reads answered from issuex",
+      "rationale": "The read routes are the contract agents triage by; moving the request code to issuex must not change one answer (FRG-FR-010 to FRG-FR-013).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "ubiquitous",
+          "action": "for any read route of a GitHub or a GitLab workspace (the repository, the issue list, the issue thread, the comments, a pull request, its changed files, its check runs and its reviews), answer the status and the body it answered before this package for the same state of the forge, from the values issuex returns",
+          "contract": "HTTP 200 with the route's body, member for member as before: a time the forge does not give is null, the issue list holds no pull request, and labels is never null",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "the existing read tests, unchanged in their assertions and run against the fake of internal/forge/forgetest for both forges: TestRepository_AnswersGitHubsRepositoryInTheHubsShape and TestIssueThread_AnswersGitHubsIssueAndComments in internal/forge/github_test.go, TestRepository_AnswersGitLabsProjectInTheHubsShape and TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go, TestIssueList and TestIssueThread in internal/forge/issues_test.go, TestPullRequest in internal/forge/pulls_test.go"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "a list route (issues, comments, changed files, check runs, reviews) is called without a cursor",
+          "action": "read one issuex page of limit items, or of 100 when limit is over 100, and answer its items with a next_cursor that carries the position issuex returned and the page size, or null when issuex returned no position",
+          "contract": "HTTP 200 {items: [...], next_cursor: string|null}; items holds at most min(limit, 100) entries",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/page_test.go, the existing TestForgeList extended by two rows: for each list route of both forges with 3 entries in the fake, l = GET ...?limit=2; assert len(l.items) == 2 and l.next_cursor != null; with 150 entries, GET ...?limit=150 answers 100 items and a next_cursor"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "a list route is called with a cursor it issued for the same route and parameters",
+          "action": "read the issuex page at the cursor's position with the cursor's page size, and answer it as a first page is answered",
+          "contract": "the pages of one list, read in turn until next_cursor is null, hold every entry of the forge's list once and in its order",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/page_test.go, TestForgeList: follow next_cursor of each list route from limit=2 until null with the query forms {cursor, limit=2&cursor}; assert the concatenated items equal the fake's entries in order"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "unwanted",
+          "condition": "a list route is called with a cursor of another route or of other parameters, a cursor whose content is not a position this route issues (one issued before this package included), or a limit that differs from the cursor's page size",
+          "action": "refuse the request before anything is sent to the forge",
+          "contract": "HTTP 400, error_type invalid_request; message 'cursor is malformed or belongs to another query', or for the limit 'limit must be left out or equal the cursor's page size, <size>'; the forge receives no request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/page_test.go, the refusal table of TestForgeList extended by one row: {a cursor of /issues used on /issues/1/comments, of state=open used with state=closed, with one byte changed, a cursor that server.Page.Cursor issues for the JSON {page: 2, size: 2}, limit=3 with a cursor of size 2}; assert status == 400, error_type == 'invalid_request' and fake.Count() unchanged"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "state_driven",
+          "condition": "the head of a pull request has moved after the first page of its check runs was read",
+          "action": "answer every later page of that list from the head revision the first page read",
+          "contract": "the items of the second page are check runs of the first page's head revision, never of the new head",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/pulls_test.go, the check-run rows of TestPullRequest: read ?limit=1 of /pulls/1/checks, move the pull request's head in the fake, read the cursor's page; assert the fake was asked for the check runs of the first head and the item is that head's second check run"
+          }
+        },
+        {
+          "id": "REQ-4.6",
+          "pattern": "unwanted",
+          "condition": "the issue of an issue thread was read and the read of its first page of comments fails",
+          "action": "answer the issue with no comments and report the failure of the comments in the body",
+          "contract": "HTTP 200 {issue: {...}, comments: [], comments_next_cursor: null, comments_error: {error_type, message}} with the error_type and message the failure maps to",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issues_test.go, the comments-failure rows of TestIssueThread unchanged: the fake answers the issue and 500 for its comments; assert status == 200, comments == [] and comments_error.error_type == 'forge_error'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Writes sent through issuex",
+      "rationale": "A write changes something outside the hub and is recorded as an event; neither the change nor the record may depend on which client sends it (FRG-FR-014 to FRG-FR-028).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "ubiquitous",
+          "action": "for any write route of a GitHub or a GitLab workspace (create, update and close an issue, comment on an issue or a pull request, add labels, remove a label, ensure a label, open a pull request), make through issuex the change it made before this package and answer the status and the body it answered before",
+          "contract": "the route's status (201, 200 or 204) and body as before; the forge's state after the write is the one the same request left before",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "the existing write tests, unchanged in their assertions on the response and on the fake's state: TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestCommentOnIssue_PostsTheTextAsGiven in internal/forge/issue_write_test.go, TestAddLabels_AddsTheNamesAndKeepsTheIssuesOwn and TestRemoveLabel in internal/forge/label_write_test.go, the three tests of internal/forge/pull_write_test.go, and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "at least one request was sent to the forge for a write route",
+          "action": "record exactly one parley.forge.* event of the route, with the error_type of the mapped failure when the write failed, before the response is written",
+          "contract": "one event of the route's type in the event log, whether the answer is a success or a forge error; it exists when the response arrives",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/write_test.go, the existing TestWriteRoute_RecordsOneEventBeforeItAnswers and TestWriteRoute_AnswersAFailedForgeCallAsItsMappedError unchanged: for each write route and each of {the forge accepts, the forge answers 500}: assert the recorder holds one event more, written before the response"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "unwanted",
+          "condition": "no request was sent to the forge for a write route, because a check of the route or issuex itself refused the write before sending",
+          "action": "record no event",
+          "contract": "the event log gains no parley.forge.* event; the forge received no request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/write_test.go, the existing TestWriteRoute_RefusesWithoutSendingAnything and TestWriteRoute_AnswersTheFirstFailingCheck unchanged: for each refusal row assert fake.Count() == 0 and the recorder's count is unchanged"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "event_driven",
+          "condition": "the caller of a write route disconnects while the forge call is under way",
+          "action": "let the issuex call run to its end and record its event",
+          "contract": "the forge holds the change and the event log holds the route's event after the caller has gone",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/write_test.go, the existing TestWriteRoute_RunsToItsEndWhenTheCallerLeaves unchanged: cancel the request while the fake holds its answer, release it; assert with hubtest.Eventually that the fake holds the issue and the recorder one event"
+          }
+        },
+        {
+          "id": "REQ-5.5",
+          "pattern": "event_driven",
+          "condition": "an issue is closed with a non-blank comment",
+          "action": "post the comment first and set the issue's state to closed only when the comment was posted; answer the comment's failure with the issue untouched, or the close's failure with the event carrying comment_url",
+          "contract": "HTTP 200 with the closed issue; on a failed comment the mapped forge error and the forge received no update; on a failed close the mapped forge error and one event whose metadata holds comment_url",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issue_write_test.go, the existing TestCloseIssue_ClosesWithoutACommentWhenNoneIsGiven, TestCloseIssue_PostsTheCommentBeforeItCloses and TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose unchanged, for both forges"
+          }
+        },
+        {
+          "id": "REQ-5.6",
+          "pattern": "event_driven",
+          "condition": "a label is ensured",
+          "action": "answer the label the repository already has under that name, unchanged, or create it with the given color, by default ededed, and description",
+          "contract": "HTTP 200 with the existing label, or HTTP 201 with the created one; of two concurrent callers one gets 201 and the other 200 with the same label",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/label_write_test.go, the existing TestEnsureLabel unchanged in its rows: {the label exists -> 200 and the fake's label unchanged, it does not -> 201, the create is refused because another caller created it -> 200 with that label}"
+          }
+        },
+        {
+          "id": "REQ-5.7",
+          "pattern": "event_driven",
+          "condition": "an issue update sets body to \"\", labels to [] or assignees to []",
+          "action": "clear the issue's body, remove every label or remove every assignee on the forge, and leave every field the request does not set as it is",
+          "contract": "HTTP 200 with the issue as the forge returns it; the forge's issue has no body, no labels or no assignees, and its other fields are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issue_write_test.go, the existing TestUpdateIssue_SendsOnlyTheSetFields with its assertions made on the fake's stored issue: a table over the update {title only, body '', labels [], assignees [] on GitHub, state closed}; assert only the set field changed"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An agent reads a GitHub workspace's issues page by page",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/issues?limit=2 with a token that holds forge:read"
+        },
+        {
+          "actor": "parleyd",
+          "action": "checks the scope and the read access, resolves the forge, the API URL and the stored GIT_PAT of the workspace and builds an issuex client from them"
+        },
+        {
+          "actor": "forge",
+          "action": "receives the request of issuex with User-Agent parleyd/<version> and the stored token, and answers the first page"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers 200 with two items and a next_cursor that carries the issuex position"
+        },
+        {
+          "actor": "agent",
+          "action": "calls the route again with the cursor"
+        },
+        {
+          "actor": "parleyd",
+          "action": "reads the issuex page at the position and answers the last issue with next_cursor null"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "parleyd HTTP server with its middleware, started by internal/hubtest",
+          "scope check and access component",
+          "workspace store, settings and secrets on SQLite",
+          "forge component with the issuex client and the hub's transport",
+          "the fake forge of internal/forge/forgetest served over TLS by net/http/httptest"
+        ],
+        "setup": [
+          "a GitHub workspace w whose forge_api_url points at the fake forge and whose secret GIT_PAT is 'tok-1'",
+          "three open issues in the fake's repository"
+        ],
+        "end_state": [
+          "the two answers together hold the three issues once, in the forge's order",
+          "every request the fake recorded carries User-Agent parleyd/<version> and the token tok-1",
+          "the event log holds no parley.forge.* event"
+        ],
+        "pseudocode": "in internal/forge/issues_test.go, beside TestIssueList: l1 = GET /issues?limit=2; l2 = GET /issues?cursor=l1.next_cursor; assert numbers(l1.items + l2.items) == [3, 2, 1]; assert l2.next_cursor == null; for q in fake.Requests(): assert q.header('User-Agent') == 'parleyd/' + version and q carries 'tok-1'"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An agent files an issue on a GitLab workspace",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "calls POST /api/v1/workspaces/w/issues with a title and a body, with a token that holds forge:write"
+        },
+        {
+          "actor": "parleyd",
+          "action": "checks the scope, the write access, the body, the text limit and the credential, and builds an issuex client for GitLab with the stored token"
+        },
+        {
+          "actor": "forge",
+          "action": "creates the issue and answers it"
+        },
+        {
+          "actor": "parleyd",
+          "action": "records one parley.forge.issue.create event and answers 201 with the issue"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "parleyd HTTP server with its middleware, started by internal/hubtest",
+          "scope check and access component",
+          "workspace store, settings and secrets on SQLite",
+          "forge component with the issuex client and the hub's transport",
+          "the fake forge of internal/forge/forgetest served over TLS by net/http/httptest"
+        ],
+        "setup": [
+          "a GitLab workspace w whose forge_api_url points at the fake forge and whose secret GIT_PAT is 'tok-2'"
+        ],
+        "end_state": [
+          "the fake's project holds one issue with the posted title and body",
+          "the response is 201 with that issue in the hub's shape",
+          "the event log holds exactly one parley.forge.issue.create event of the workspace"
+        ],
+        "pseudocode": "in internal/forge/issue_write_test.go, beside TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet: r = POST /issues {title: 't', body: 'b'}; assert r.status == 201; assert the fake holds the issue; assert len(w.eventsOf('parley.forge.', 'w')) == 1"
+      }
+    }
+  ],
+  "external_apis": [
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.10.0",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "Config",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Config struct { Forge string; APIURL string; Token string; UserAgent string; Transport http.RoundTripper; Now func() time.Time; Wait func(ctx context.Context, d time.Duration) error; Deadline time.Duration; BodyLimit int64 }"
+        },
+        {
+          "name": "NewClient",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func NewClient(cfg Config) (Client, error)"
+        },
+        {
+          "name": "Failure",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Failure struct { Kind FailureKind; Status int; Header http.Header; Body []byte; Wait time.Duration; WaitStated bool; Err error }"
+        },
+        {
+          "name": "FailureKind",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type FailureKind string // redirect, timeout, rate limited, status, unreadable, unreachable"
+        },
+        {
+          "name": "Page",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Page struct { Size int; Position string }"
+        },
+        {
+          "name": "Client.ListIssues",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) ListIssues(ctx context.Context, repo Repo, filter IssueFilter, page Page) (issues []Issue, next string, err error)"
+        },
+        {
+          "name": "Client.ListComments",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) ListComments(ctx context.Context, ref IssueRef, page Page) (comments []Comment, next string, err error)"
+        },
+        {
+          "name": "Client.ReadChangedFiles",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) ReadChangedFiles(ctx context.Context, ref IssueRef, page Page) (files []ChangedFile, next string, err error)"
+        },
+        {
+          "name": "Client.GetCIChecks",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) GetCIChecks(ctx context.Context, ref IssueRef, page Page) (checks []CheckRun, next string, err error)"
+        },
+        {
+          "name": "Client.GetPRReviews",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) GetPRReviews(ctx context.Context, ref IssueRef, page Page) (reviews []Review, next string, err error)"
+        },
+        {
+          "name": "UpdateIssueRequest",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type UpdateIssueRequest struct { Title *string; Body *string; State *string; Labels *[]string; Assignees *[]string }"
+        },
+        {
+          "name": "Client.CreateLabel",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) CreateLabel(ctx context.Context, repo Repo, label Label) (got Label, existed bool, err error)"
+        }
+      ]
+    },
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.9.0",
+      "verified": true,
+      "symbols": [
+        {
+          "name": "Client.GetRepository",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) GetRepository(ctx context.Context, repo Repo) (Repository, error)"
+        },
+        {
+          "name": "Client.CreateIssue",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) CreateIssue(ctx context.Context, repo Repo, req CreateIssueRequest) (Issue, error)"
+        },
+        {
+          "name": "Client.UpdateIssue",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) UpdateIssue(ctx context.Context, ref IssueRef, req UpdateIssueRequest) (Issue, error)"
+        },
+        {
+          "name": "Client.AddComment",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) AddComment(ctx context.Context, ref IssueRef, body string) (string, error)"
+        },
+        {
+          "name": "Client.AddLabels",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) AddLabels(ctx context.Context, ref IssueRef, labels []string) error"
+        },
+        {
+          "name": "Client.RemoveLabel",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) RemoveLabel(ctx context.Context, ref IssueRef, label string) error"
+        },
+        {
+          "name": "Client.CreatePullRequest",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) CreatePullRequest(ctx context.Context, repo Repo, req CreatePullRequestRequest) (PullRequest, error)"
+        },
+        {
+          "name": "Client.ReadPullRequest",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Client) ReadPullRequest(ctx context.Context, ref IssueRef) (PullRequest, error)"
+        },
+        {
+          "name": "Repo",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Repo struct { Host string; Owner string; Name string }"
+        },
+        {
+          "name": "IssueRef",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type IssueRef struct { Repo Repo; Number int }"
+        }
+      ]
+    }
+  ]
+}

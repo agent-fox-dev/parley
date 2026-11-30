@@ -1,0 +1,87 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "68",
+  "spec_name": "forge_capabilities",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/forge/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "67",
+      "reason": "provides the resolution that names a registered forge, the setting forge_kind and testforge, on which every capability is shown"
+    },
+    {
+      "spec": "42",
+      "reason": "provides the write routes with their text limits, their assignees rule and their check order, which this package generalises from two forges to the registered ones"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Take the text limit and the assignees rule from the forge's registration",
+      "criteria": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "steps": [
+        "Read in aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex) how a registration gives the body limit, whether assignees are given by name and the supported operations; where a name or signature differs from this package's external_apis, the tagged API is right",
+        "Give testforge in internal/forge/forgetest a body limit of 1,000, assignees not by name, and every operation except the reviews of a pull request and opening a pull request; let the helper that registers a further forge take the operations it lacks",
+        "Add the testforge rows to TestWriteRoute_RefusesATextOverTheForgesLimit, TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet, TestUpdateIssue_SendsOnlyTheSetFields and TestUpdateIssue_RefusesAnUpdateWithNothingToSend, and confirm they fail; the GitHub and GitLab rows stay as they are",
+        "Measure the texts of a write against the body limit the resolved forge registers, keeping the message '<field> is <n> characters long; the forge takes at most <limit>'",
+        "Leave assignees out of a create and an update, and refuse an update that sets only assignees, for every forge that registers assignees not by name; send them for every other forge",
+        "Delete the hub's own limits and its GitLab test for assignees: no code of internal/forge outside its tests compares the forge's name with gitlab or github for these rules"
+      ],
+      "touches": [
+        "internal/forge/write.go",
+        "internal/forge/issue_write.go",
+        "internal/forge/forgetest/testforge.go",
+        "internal/forge/write_test.go",
+        "internal/forge/issue_write_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with the GitHub and GitLab rows of the limit and assignee tests unchanged"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Refuse a route whose operation the forge does not support",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add TestForgeRoute_RefusesAnOperationTheForgeDoesNotSupport, the rows of the check order in TestWriteRoute_AnswersTheFirstFailingCheck and the check of an issuex refusal at the call, and confirm they fail",
+        "Let every forge route name the issuex operations it needs and the hub's words for each (listing issues, reading an issue, listing comments, reading a pull request, listing changed files, listing check runs, listing reviews, creating an issue, updating an issue, commenting, adding labels, removing a label, ensuring a label, opening a pull request); close needs commenting only when it has a comment, and updating",
+        "Check them in the route helper once the forge is resolved and before the route's own Check: the first operation the forge's registration lacks is 422 forge_unsupported with the message 'the forge <name> does not support <operation>'; in a write route this comes before the text limits, the assignees rule and the credential check",
+        "Answer an error of an issuex call that says the forge does not support the operation as the same 422 forge_unsupported; it is no forge failure, so forge.MapError leaves it alone and the route helper answers it",
+        "Add forge_unsupported to the forge error types beside forge_unknown and forge_credential_missing",
+        "Update docs/api.md (the forge error table gains forge_unsupported; the text limit and the assignees rule are the forge's), docs/prd/12_forge.md (FRG-FR-002 step 5, FRG-FR-017 and FRG-FR-024 name the registered forge's rules, and the unsupported operation is added) and docs/cli.md where it lists the forge errors a command can print; add docs/errata/68_forge_capabilities.md for whatever differs from this package"
+      ],
+      "touches": [
+        "internal/forge/route.go",
+        "internal/forge/write.go",
+        "internal/forge/errors.go",
+        "internal/forge/types.go",
+        "internal/forge/service.go",
+        "internal/forge/issues.go",
+        "internal/forge/pulls.go",
+        "internal/forge/issue_write.go",
+        "internal/forge/label_write.go",
+        "internal/forge/pull_write.go",
+        "internal/forge/route_test.go",
+        "internal/forge/write_test.go",
+        "internal/forge/errors_test.go",
+        "internal/forge/helpers_test.go",
+        "docs/api.md",
+        "docs/cli.md",
+        "docs/prd/12_forge.md",
+        "docs/errata/68_forge_capabilities.md"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with no route of a GitHub or GitLab workspace answering forge_unsupported"
+      ]
+    }
+  ]
+}
