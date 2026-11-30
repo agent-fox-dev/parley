@@ -1,0 +1,422 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "67",
+  "spec_name": "forge_resolution_by_registry",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "The settings forge_kind and upstream_forge_kind",
+      "rationale": "A self-hosted forge need not carry its product's name in its host; the workspace's owner must be able to say which forge it is.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "ubiquitous",
+          "action": "for any workspace, show the keys forge_kind and upstream_forge_kind in its settings document, each with its stored value or the default \"\"",
+          "contract": "the settings object of a workspace holds forge_kind and upstream_forge_kind as strings; both are \"\" for a workspace that never set them",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/workspace/settings_test.go, the existing TestSettings_ShowsEveryKeyWithItsStoredValueOrItsDefault with the two keys added to its expected document: assert both are \"\" by default and the stored value when one is stored"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "a settings update gives forge_kind or upstream_forge_kind the value \"\" or the name of a forge registered in issuex",
+          "action": "store the value as given",
+          "contract": "HTTP 200 with the workspace; its settings show the stored value",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "testforge is registered by importing internal/forge/forgetest"
+            ],
+            "pseudocode": "in internal/workspace/settings_test.go, rows added to the accepting half of TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther: for key in {forge_kind, upstream_forge_kind} and value in {\"\", \"github\", \"gitlab\", \"testforge\"}: assert applied(registry, {key: value}) stores it"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "a settings update gives forge_kind or upstream_forge_kind any other value: a name no forge is registered under, a registered name in another case, or a value that is no string",
+          "action": "refuse the whole update and store nothing",
+          "contract": "HTTP 400, error_type invalid_request; the message names the key and says 'must be one of' followed by \"\" and the registered names in registration order",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/workspace/settings_test.go, rows added to the refusing half of the same test: for key in {forge_kind, upstream_forge_kind} and value in {\"gitea\", \"GitHub\", true, 3, [\"github\"]}: m = invalidRequest(applied(...)); assert m contains the key, 'must be one of', '\"github\" \"gitlab\"' and 'testforge'; through the route, in internal/workspace/update_test.go beside TestUpdate_RefusesAnInvalidSettingsValueChangingNothing: PATCH /api/v1/workspaces/w {settings: {forge_kind: 'gitea'}} answers 400 and the stored settings are unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "event_driven",
+          "condition": "a forge is registered in issuex after the hub's settings keys were registered",
+          "action": "accept its name as a value of forge_kind and upstream_forge_kind from then on",
+          "contract": "a value refused before the registration is stored after it",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/workspace/settings_test.go: r = settingKeys(t); assert applied(r, {forge_kind: 'latecomer'}) is refused; register a forge named 'latecomer' with forgetest's registration helper; assert applied(r, {forge_kind: 'latecomer'}) stores it"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "The forge of a target, resolved in a fixed order",
+      "rationale": "Every forge route starts from the forge of its target; which forge that is must follow one order, known to the person who sets the settings (FRG-FR-005).",
+      "system": "forge component",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "state_driven",
+          "condition": "the setting forge_kind, for the target origin, or upstream_forge_kind, for the target upstream, of the workspace is the name of a registered forge",
+          "action": "resolve the target to that forge, whatever its API URL setting and its remote's host name",
+          "contract": "forge.Resolve returns a resolution whose forge is the named one",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/resolve_test.go, a new table test TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost over {forge_kind, API URL setting, host}: {gitlab, '', code.example.com -> gitlab}; {gitlab, https://api.github.com, github.com -> gitlab}; {testforge, '', github.com -> testforge}; and for the target upstream the same rows with upstream_forge_kind, forge_kind being ignored"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "state_driven",
+          "condition": "the kind setting of the target is \"\" and its API URL setting names exactly one registered forge",
+          "action": "resolve the target to that forge, whatever its remote's host names",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "state_driven",
+          "condition": "the kind setting of the target is \"\", its API URL setting is \"\" or names no registered forge or more than one, and its remote's host names exactly one registered forge",
+          "action": "resolve the target to that forge",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "ubiquitous",
+          "action": "for any API URL setting and host that the words github and gitlab decided before this package, resolve the same forge as before",
+          "contract": "forge github or gitlab, as before, for every row of the existing table",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/resolve_test.go, the rows of the existing TestKind_PrefersASettingThatNamesOneForgeThenTheHost unchanged, asked of the resolution that replaces forge.Kind: {'', github.com -> github}; {'', gitlab.example.com -> gitlab}; {https://gitlab.example.com/api/v4, github.internal -> gitlab}; {https://git.example.com, GitHub.example.com -> github}; a setting or a host that holds both words decides nothing"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "the kind setting of the target is \"\" and neither its API URL setting nor its remote's host names exactly one registered forge",
+          "action": "refuse the request before anything is sent to the forge",
+          "contract": "HTTP 422, error_type forge_unknown; the message names the host and both settings to set: forge_kind and forge_api_url for origin, upstream_forge_kind and upstream_forge_api_url for upstream; the forge receives no request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/route_test.go, the forge_unknown rows of the existing TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge with the message assertion widened: for a workspace on code.example.com and target in {origin, upstream}: assert status == 422, error_type == 'forge_unknown', the message contains the kind setting and the API URL setting of the target, and sent == 0"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "unwanted",
+          "condition": "the stored kind setting of the target is not \"\" and names no registered forge",
+          "action": "refuse the request before anything is sent to the forge, without falling back to the API URL setting or the host",
+          "contract": "HTTP 422, error_type forge_unknown; the message names the setting and the stored value and says no forge is registered under it; the forge receives no request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/route_test.go, a row of the same test: a workspace on github.com whose stored settings, written with the test's addWorkspace, hold forge_kind 'retired'; GET /api/v1/workspaces/w/issues; assert status == 422, error_type == 'forge_unknown', the message contains 'forge_kind' and 'retired', and sent == 0"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "unwanted",
+          "condition": "the API URL setting of the target is not a valid URL, or its remote URL names no repository, while its kind setting names a registered forge",
+          "action": "refuse the request by the earlier failure, as before this package",
+          "contract": "HTTP 422 with error_type forge_api_url_invalid for the setting, else error_type forge_unknown with the message that the URL names no forge repository",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/route_test.go, rows of the same test with forge_kind 'github' stored: {forge_api_url 'http://x' -> forge_api_url_invalid}; {a remote URL without owner and name -> forge_unknown, message 'names no forge repository'}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "The API URL of a resolved forge",
+      "rationale": "The forge is called at its API, which for most hosts follows from the forge and for the rest is a setting.",
+      "system": "forge component",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "ubiquitous",
+          "action": "for any resolved target, call the forge at the API URL setting without one trailing '/' when the setting is not \"\", and else at the default API URL the resolved forge gives for the remote's host",
+          "contract": "GitHub and GitLab keep the API URL of every case before this package: https://api.github.com for github.com, https://<host>/api/v3 for another GitHub host, https://<host>/api/v4 for a GitLab host, and /api/v4 appended to a GitLab setting that lacks it",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/resolve_test.go, the rows of the existing TestAPIURL_UsesTheSettingElseTheForgesDefault unchanged, asked of the resolution, with rows added for testforge: {testforge, 'https://tf.example.com/api/', any host -> https://tf.example.com/api}; {testforge, '', tf.example.com -> the default testforge registers for that host}"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "the kind setting decides the forge of a target whose API URL setting is \"\"",
+          "action": "call that forge's default API URL for the remote's host",
+          "contract": "for forge_kind gitlab and a remote on code.example.com the API URL is https://code.example.com/api/v4",
+          "check": {
+            "same_as": "PATH-2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "The forge named by the diagnostic route",
+      "rationale": "The diagnostic route is how a person finds out why a forge route refuses; it must name the forge the routes will use.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "ubiquitous",
+          "action": "for any workspace, report in GET /workspaces/:slug/forge the registered name of the forge resolved for origin in forge and, for a carry-patch workspace, of upstream in upstream.forge, each with its API URL, without sending a request to the forge",
+          "contract": "HTTP 200; forge and upstream.forge are a registered forge's name with api_url a string, or 'unknown' with api_url null",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/status_test.go, the existing TestStatus_DescribesTheForgeWithoutCallingIt with rows added: {forge_kind testforge -> forge 'testforge'}; {a carry-patch workspace with upstream_forge_kind gitlab on up.example.com -> upstream.forge 'gitlab', upstream.api_url 'https://up.example.com/api/v4'}; {code.example.com with no kind setting -> forge 'unknown', api_url null}; assert the counting transport saw no request"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "state_driven",
+          "condition": "the stored kind setting of a target names no registered forge",
+          "action": "report that target's forge as unknown in the diagnostic route",
+          "contract": "HTTP 200; forge is 'unknown' and api_url is null for that target",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/status_test.go, a row of the same test: stored forge_kind 'retired' on github.com; assert status == 200, forge == 'unknown' and api_url == null"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "A registered forge served by the forge routes",
+      "rationale": "The point of resolving from the registry is that a forge added to aflib is reachable through the hub with no change to it.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "a read route is called for a target that resolves to a registered forge other than GitHub and GitLab",
+          "action": "read through an issuex client of that forge at its API URL and answer in the hub's shape",
+          "contract": "HTTP 200 with the route's body; the request reached the forge's own API and no GitHub or GitLab path",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "testforge registered by internal/forge/forgetest and served by its fake"
+            ],
+            "pseudocode": "in internal/forge/issues_test.go, a row of TestIssueList for a workspace whose forge_kind is 'testforge' and whose forge_api_url points at the fake's testforge prefix: l = GET /issues?limit=2; assert the items are the fake's testforge issues and every recorded request path begins with forgetest's testforge prefix"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "a write route is called for a target that resolves to a registered forge other than GitHub and GitLab",
+          "action": "write through an issuex client of that forge and record the route's event",
+          "contract": "the route's success status and body; the forge holds the change; one parley.forge.* event of the route is recorded",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issue_write_test.go, a row of TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet for the testforge workspace: POST /issues {title: 't'}; assert status == 201, the fake's testforge repository holds the issue and the recorder holds one parley.forge.issue.create event"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "event_driven",
+          "condition": "a forge route is called with the slug of a task fork whose parent has a kind setting",
+          "action": "resolve the forge from the parent's kind setting, as it takes the parent's other settings",
+          "contract": "the request is served by the forge the parent's forge_kind names",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/route_test.go, a row of the existing TestForgeRoute_ActsOnAForksParent: the parent's forge_kind is 'testforge'; GET /api/v1/workspaces/<fork>/issues; assert status == 200 and the request reached the fake's testforge prefix"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A developer names a newly registered forge and an agent works through it",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "sets the workspace setting forge_kind to testforge and forge_api_url to the forge's API with PATCH /api/v1/workspaces/w"
+        },
+        {
+          "actor": "parleyd",
+          "action": "checks the value against the forges registered in issuex and stores it"
+        },
+        {
+          "actor": "developer",
+          "action": "calls GET /api/v1/workspaces/w/forge"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers forge testforge with its API URL, without calling the forge"
+        },
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/issues and then POST /api/v1/workspaces/w/issues"
+        },
+        {
+          "actor": "parleyd",
+          "action": "resolves the target to testforge, builds its issuex client with the stored credential and sends the read and the write"
+        },
+        {
+          "actor": "forge",
+          "action": "answers the issue list and creates the issue"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers 200 with the list and 201 with the issue, and records one parley.forge.issue.create event"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "parleyd HTTP server with its middleware, started by internal/hubtest",
+          "workspace settings route and store on SQLite",
+          "forge component with its resolution and the issuex client",
+          "the issuex registry with GitHub, GitLab and testforge registered",
+          "the fake forge of internal/forge/forgetest served over TLS by net/http/httptest"
+        ],
+        "setup": [
+          "a workspace w on code.example.com with a stored GIT_PAT",
+          "testforge registered by internal/forge/forgetest, with one issue in the fake's testforge repository"
+        ],
+        "end_state": [
+          "the diagnostic route reports forge 'testforge'",
+          "the list holds the fake's testforge issue and the fake holds the created one",
+          "the event log holds one parley.forge.issue.create event of w",
+          "no recorded request went to a GitHub or GitLab path of the fake"
+        ],
+        "pseudocode": "in internal/forge/status_test.go, a new end-to-end test beside TestStatus_DescribesTheForgeWithoutCallingIt: PATCH settings {forge_kind: 'testforge', forge_api_url: fake testforge URL}; assert GET /forge .forge == 'testforge'; assert GET /issues items == the fake's; assert POST /issues status == 201; assert one event; assert every fake.Requests() path has the testforge prefix"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A developer makes a self-hosted GitLab reachable by naming its kind",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/issues for a workspace whose remote is on code.example.com"
+        },
+        {
+          "actor": "parleyd",
+          "action": "finds that neither setting nor host names a forge and answers 422 forge_unknown naming forge_kind and forge_api_url"
+        },
+        {
+          "actor": "developer",
+          "action": "sets forge_kind to gitlab with PATCH /api/v1/workspaces/w"
+        },
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/issues again"
+        },
+        {
+          "actor": "parleyd",
+          "action": "resolves GitLab with the default API URL https://code.example.com/api/v4 and reads the issues through issuex"
+        },
+        {
+          "actor": "forge",
+          "action": "answers the project's issues"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers 200 with the issues"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "parleyd HTTP server with its middleware, started by internal/hubtest",
+          "workspace settings route and store on SQLite",
+          "forge component with its resolution and the issuex client",
+          "the issuex registry with GitHub, GitLab and testforge registered",
+          "the fake forge of internal/forge/forgetest served over TLS by net/http/httptest"
+        ],
+        "setup": [
+          "a workspace w whose git_url is on code.example.com, with no forge settings",
+          "the hub's forge transport sends code.example.com to the fake forge, whose GitLab API is mounted at /api/v4"
+        ],
+        "end_state": [
+          "the first call answered 422 forge_unknown and the fake recorded no request for it",
+          "the second call answered 200 with the fake's GitLab issues",
+          "the fake recorded the second call's request under /api/v4 for host code.example.com"
+        ],
+        "pseudocode": "in internal/forge/route_test.go, a new end-to-end test: r1 = GET /issues; assert r1.status == 422 and fake.Count() == 0; PATCH settings {forge_kind: 'gitlab'}; r2 = GET /issues; assert r2.status == 200; assert fake.Last().URL starts with 'https://code.example.com/api/v4/'"
+      }
+    }
+  ],
+  "external_apis": [
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.10.0",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "Forges",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func Forges() []Forge // the registered forges in registration order, GitHub then GitLab first"
+        },
+        {
+          "name": "Forge",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Forge struct { Name string; BodyLimit int; AssigneesByName bool; ... } // the registration of one forge"
+        },
+        {
+          "name": "Lookup",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func Lookup(name string) (Forge, bool)"
+        },
+        {
+          "name": "DetectAPIURL",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func DetectAPIURL(apiURL string) (Forge, bool) // true when the URL names exactly one registered forge"
+        },
+        {
+          "name": "DetectHost",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func DetectHost(host string) (Forge, bool) // true when the host names exactly one registered forge"
+        },
+        {
+          "name": "Forge.DefaultAPIURL",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Forge) DefaultAPIURL(host string) string"
+        },
+        {
+          "name": "Register",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func Register(f Forge) // panics when the name is registered already"
+        }
+      ]
+    },
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.9.0",
+      "verified": true,
+      "symbols": [
+        {
+          "name": "RegisterAdapter",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func RegisterAdapter(forge ForgeType, factory func(Options) (Client, error))"
+        },
+        {
+          "name": "ForgeType",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type ForgeType string"
+        },
+        {
+          "name": "ErrAmbiguousForge",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "var ErrAmbiguousForge error"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "67",
+  "spec_name": "forge_resolution_by_registry",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/forge/... ./internal/workspace/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "66",
+      "reason": "provides the issuex client that is built from a call's resolution, the aflib requirement in go.mod and the transport the tests point at the fake forge"
+    },
+    {
+      "spec": "41",
+      "reason": "provides the forge resolution, its refusals forge_api_url_invalid and forge_unknown and the diagnostic route, which this package generalises from two forges to the registered ones"
+    },
+    {
+      "spec": "11",
+      "reason": "provides the settings table, the rule of an enum key and the settings update route through which forge_kind and upstream_forge_kind are stored"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Add the settings forge_kind and upstream_forge_kind, checked against the registered forges",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Read the registry API of aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge is registered and listed, how an API URL and a host are detected, and the default API URL of a host; where a name or signature differs from this package's external_apis, the tagged API is right",
+        "Register testforge in internal/forge/forgetest: a forge named testforge whose registration detects hosts and API URLs that hold the word testforge, gives https://<host>/testforge/api as its default API URL, and whose operations are served by the fake forge under a testforge path prefix; add a helper that registers a further forge under a name a test gives. Only test code imports the package",
+        "Add the two keys' behaviours to internal/workspace/settings_test.go and internal/workspace/update_test.go (shown with default \"\", a registered name stored, any other value refused naming the key and listing the names, a forge registered later accepted) and confirm they fail",
+        "Add forge_kind and upstream_forge_kind to the settings table after the two API URL keys, as enum keys with default \"\" whose accepted values are \"\" and the names of the forges registered in issuex, read from the registry each time a value is checked",
+        "Keep the refusal in the enum form, 'must be one of' followed by \"\" and the registered names in registration order",
+        "Update the settings table of docs/api.md and of docs/prd/04_workspaces_and_forks.md (§4.3.3) with the two keys"
+      ],
+      "touches": [
+        "internal/workspace/settings.go",
+        "internal/workspace/settings_test.go",
+        "internal/workspace/update_test.go",
+        "internal/forge/forgetest/testforge.go",
+        "internal/forge/forgetest/fake.go",
+        "docs/api.md",
+        "docs/prd/04_workspaces_and_forks.md"
+      ],
+      "done_when": [
+        "`go test ./internal/workspace/... ./internal/forge/forgetest/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Resolve the forge and its API URL from the registry and report it by name",
+      "criteria": [
+        "REQ-2",
+        "REQ-3",
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the resolution table test to internal/forge/resolve_test.go and the rows of the unknown, the unregistered and the earlier failures to TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge and of the diagnostic route to TestStatus_DescribesTheForgeWithoutCallingIt, and confirm they fail; the rows of the existing kind and API URL tables stay as they are",
+        "Read forge_kind and upstream_forge_kind into forge.Settings beside the two API URL settings",
+        "Make the forge of a target a registered forge's name: forge.ForgeKind holds any registered name, and unknown stays the word for none",
+        "Resolve in forge.Resolve, after the API URL setting was checked and the remote was found to name a repository: the kind setting of the target when it is not \"\"; else the one registered forge the API URL setting names; else the one registered forge the host names; else forge_unknown with a message that names the host and both settings of the target",
+        "Refuse a stored kind setting that names no registered forge as forge_unknown, naming the setting and the value, without asking the API URL or the host",
+        "Give the API URL as the setting without one trailing '/', else the resolved forge's default for the host; keep every GitHub and GitLab case of the existing table, /api/v4 appended to a GitLab setting included",
+        "Report the resolved name, or unknown with a null API URL, in the diagnostic route for origin and upstream; an unregistered stored value is unknown there, with status 200",
+        "Replace forge.Kind and forge.APIURL by the registry-backed resolution wherever they are called, the webhook code's use of forge.ForgeKind staying as it is"
+      ],
+      "touches": [
+        "internal/forge/resolve.go",
+        "internal/forge/types.go",
+        "internal/forge/service.go",
+        "internal/forge/status.go",
+        "internal/forge/route.go",
+        "internal/forge/resolve_test.go",
+        "internal/forge/route_test.go",
+        "internal/forge/status_test.go",
+        "internal/forge/helpers_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with the existing kind and API URL rows unchanged"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Serve a workspace on a registered forge and document the resolution",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the testforge rows to TestIssueList, TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestForgeRoute_ActsOnAForksParent and confirm what fails",
+        "Make every place between the resolution and the issuex client pass the resolved forge's name through, so that no code path falls back to GitHub for a name it does not know; until package 68 the text limit of a forge other than GitLab is 65,536 and its assignees are sent",
+        "Confirm with a search that no file of the repository outside test code names testforge",
+        "Update docs/api.md (which forge a workspace has: the order kind setting, API URL, host; the forge_unknown row of the error table naming both settings; forge in the diagnostic document being a registered name), docs/configuration.md where it describes the forge settings, and docs/architecture.md (the forge is resolved from aflib's registry)",
+        "Update docs/prd/12_forge.md: FRG-FR-005 and the diagnostic route name registered forges and the kind settings where they name GitHub and GitLab; add docs/errata/67_forge_resolution_by_registry.md for whatever differs from this package"
+      ],
+      "touches": [
+        "internal/forge/issues.go",
+        "internal/forge/issue_write.go",
+        "internal/forge/write.go",
+        "internal/forge/issues_test.go",
+        "internal/forge/issue_write_test.go",
+        "internal/forge/route_test.go",
+        "internal/forge/status_test.go",
+        "docs/api.md",
+        "docs/configuration.md",
+        "docs/architecture.md",
+        "docs/prd/12_forge.md",
+        "docs/errata/67_forge_resolution_by_registry.md"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with a testforge workspace read and written through the routes"
+      ]
+    }
+  ]
+}

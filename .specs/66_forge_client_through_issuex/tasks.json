@@ -1,0 +1,165 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "66",
+  "spec_name": "forge_client_through_issuex",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/forge/... ./internal/hub/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "41",
+      "reason": "provides the forge resolution, the read routes with their route helper and the outbound rules that this package keeps while it replaces the client that sends the requests"
+    },
+    {
+      "spec": "42",
+      "reason": "provides the write routes, their check order and their events, which this package keeps while it sends the writes through issuex"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Read the repository through an issuex client under the hub's outbound rules",
+      "criteria": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-3"
+      ],
+      "steps": [
+        "Confirm that aflib v0.10.0 is tagged and read the issuex API it exports (go doc github.com/agent-fox-dev/aflib/issuex): the explicit configuration, the typed failure and its six kinds; where a name or signature differs from this package's external_apis, the tagged API is right. Stop and report when the tag does not exist",
+        "Require github.com/agent-fox-dev/aflib at v0.10.0 in go.mod with no replace directive, and keep modernc.org/libc at the version modernc.org/sqlite pins",
+        "Re-drive the outbound-rule tests of internal/forge/client_test.go through GET /workspaces/:slug/forge/repository against the fake forge (user agent and token, the proxy of the hub's environment, redirects, the deadline, the body limit, the rate-limit retry and its refusals, the changed secret) and confirm they fail",
+        "Build the hub's forge transport once when the component is bound: the proxy read from the hub's environment (ADR 06), never the process's; keep a test's own round tripper as it is",
+        "Add the client builder of the component: from a call's resolution it builds an issuex client with the forge, the API URL, the token (none for the credential kind none, the password for basic), the user agent parleyd/<version>, the shared transport, the hub's clock and wait, a 30-second deadline and an 8 MiB body limit; an error of the builder is the hub's internal error and logs no credential",
+        "Count the requests of a call at the transport, through the request's context, so that Call still knows whether anything was sent",
+        "Serve the repository read from issuex's repository operation, mapped to forge.RepositoryDetails with the members it has today",
+        "Map an issuex failure in forge.MapError by its kind and status to the rows of FRG-FR-029, build the message from its status and body as today and scrub it; keep mapping forge.Failure too until the last task removes it; an error that is neither stays unmapped and is answered as the internal error",
+        "Let the probe routes of internal/forge/helpers_test.go call the repository operation where they sent a raw GET"
+      ],
+      "touches": [
+        "go.mod",
+        "go.sum",
+        "internal/forge/service.go",
+        "internal/forge/route.go",
+        "internal/forge/errors.go",
+        "internal/forge/issues.go",
+        "internal/forge/issuex.go",
+        "internal/forge/client_test.go",
+        "internal/forge/errors_test.go",
+        "internal/forge/helpers_test.go",
+        "internal/forge/github_test.go",
+        "internal/forge/gitlab_test.go",
+        "internal/hub/forge.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with the repository route served by issuex and every other route by the hub's own client"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Read issues, comments and pull requests one issuex page at a time",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Extend TestForgeList in internal/forge/page_test.go by the rows of a limit over 100 and of a cursor in the form issued before this change, and confirm they fail; every other read test stays as it is",
+        "Make the cursor of a forge list carry the issuex position and the page size: forge.Position holds those two, and ReadPaging refuses a cursor whose content is not that form, a size outside 1 to 100 and a limit that differs from the cursor's size",
+        "Serve the issue list from issuex's paged issue list with the filter of the request (state, sort, direction, labels, assignee) and a page of min(limit, 100)",
+        "Serve the issue thread from issuex's issue read and the first page of 100 of its paged comments, with comments_next_cursor a cursor of the comments route; when the comments fail, answer the issue with comments_error from forge.MapError",
+        "Serve the comments, a pull request, its changed files, its check runs and its reviews from the issuex operations, a list by its page and position; the check runs of a later page are those of the head the position carries",
+        "Map every issuex value to the hub's response type so that each body keeps its members and nulls; where issuex v0.10.0 does not expose a value a body holds today, stop and report it instead of changing the body",
+        "Delete the read half of the api interface with apiOf and the read mappings of github.go and gitlab.go that no write still uses, and Paging.Next with its Link header parsing"
+      ],
+      "touches": [
+        "internal/forge/page.go",
+        "internal/forge/issues.go",
+        "internal/forge/pulls.go",
+        "internal/forge/types.go",
+        "internal/forge/github.go",
+        "internal/forge/gitlab.go",
+        "internal/forge/page_test.go",
+        "internal/forge/issues_test.go",
+        "internal/forge/pulls_test.go",
+        "internal/forge/github_test.go",
+        "internal/forge/gitlab_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with every read route served by issuex"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Create, update, close and comment on issues through issuex",
+      "criteria": [
+        "REQ-5.2",
+        "REQ-5.3",
+        "REQ-5.4",
+        "REQ-5.5",
+        "REQ-5.7"
+      ],
+      "steps": [
+        "Move the assertions of TestUpdateIssue_SendsOnlyTheSetFields in internal/forge/issue_write_test.go from the request the fake received to the issue the fake holds, and confirm the clearing rows fail against issuex before the change",
+        "Serve create issue from issuex's create, and update issue from its update with each of title, body, state, labels and assignees left alone or set, so that an empty body, an empty label list and an empty assignee list clear; keep the GitLab assignees rule and the text limits where they are",
+        "Serve a comment on an issue or a pull request from issuex's comment operation and answer the comment's web URL",
+        "Serve close as the hub's own sequence: post a non-blank comment through issuex, then set the state to closed through the update; a failed comment leaves the issue untouched, a failed close answers its failure with comment_url in the event",
+        "Run every issuex write under the context that outlives the caller, as the writes do today, and decide from the call's request count whether the event is recorded"
+      ],
+      "touches": [
+        "internal/forge/issue_write.go",
+        "internal/forge/write.go",
+        "internal/forge/route.go",
+        "internal/forge/github.go",
+        "internal/forge/gitlab.go",
+        "internal/forge/issue_write_test.go",
+        "internal/forge/write_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with the issue and comment writes served by issuex"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Write labels and pull requests through issuex and remove the hub's own forge code",
+      "criteria": [
+        "REQ-5.1",
+        "REQ-5.6"
+      ],
+      "steps": [
+        "Serve add labels and remove label from the issuex operations; a label name reaches the forge as that label, also '.', '..' and 'type/bug'",
+        "Serve ensure label from issuex's ensure: a label that existed is answered 200 unchanged, a created one 201",
+        "Serve open pull request from issuex's create, with head as given and draft as asked",
+        "Delete the hub's own forge client and what only it used: client.go with forge.Client, forge.ClientOptions, forge.Request, forge.Response and forge.Failure, the writer interface with writerOf, github.go and gitlab.go, Call.Get, Call.send and Call.sendJSON; forge.Deps keeps the transport, clock, wait, deadline and body limit a test replaces; forge.MapError maps issuex failures only",
+        "Confirm with a search that no file of internal/forge outside its tests and outside the webhook files (ingress.go, github_hook.go, gitlab_hook.go, reduce.go, hook_event.go) builds a GitHub or GitLab request path or decodes a GitHub or GitLab answer",
+        "Run the whole forge test suite and confirm that no assertion on a response, an event or the fake's state was changed by this package beyond the rows its tasks name",
+        "Update docs/architecture.md (the forge component calls the forge through aflib's issuex), docs/configuration.md (the hub still reads no forge token or API URL from its environment, now by building the client from explicit configuration) and docs/api.md where it says a list page may hold up to 200 forge items; add docs/errata/66_forge_client_through_issuex.md for whatever differs from this package"
+      ],
+      "touches": [
+        "internal/forge/label_write.go",
+        "internal/forge/pull_write.go",
+        "internal/forge/write.go",
+        "internal/forge/route.go",
+        "internal/forge/service.go",
+        "internal/forge/errors.go",
+        "internal/forge/types.go",
+        "internal/forge/client.go",
+        "internal/forge/github.go",
+        "internal/forge/gitlab.go",
+        "internal/forge/label_write_test.go",
+        "internal/forge/pull_write_test.go",
+        "internal/forge/write_test.go",
+        "internal/forge/client_test.go",
+        "internal/forge/export_test.go",
+        "internal/hub/forge.go",
+        "docs/architecture.md",
+        "docs/configuration.md",
+        "docs/api.md",
+        "docs/errata/66_forge_client_through_issuex.md"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with client.go, github.go and gitlab.go deleted"
+      ]
+    }
+  ]
+}

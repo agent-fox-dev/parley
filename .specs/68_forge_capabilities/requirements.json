@@ -1,0 +1,244 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "68",
+  "spec_name": "forge_capabilities",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "The text limit of the forge",
+      "rationale": "A text the forge would refuse or cut is refused by the hub before it is sent; how long it may be is the forge's to say (FRG-FR-024).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "ubiquitous",
+          "action": "for any write route, measure the body of an issue, a comment or a pull request and a close's comment in Unicode code points against the body limit the resolved forge registers",
+          "contract": "GitHub's limit is 65,536 and GitLab's 1,000,000, as before; a text of exactly the forge's limit is sent",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "testforge registered by internal/forge/forgetest with a body limit of 1,000"
+            ],
+            "pseudocode": "in internal/forge/write_test.go, the existing TestWriteRoute_RefusesATextOverTheForgesLimit with its GitHub and GitLab rows unchanged and rows added for a workspace whose forge_kind is 'testforge': {GitHub 65,536 -> sent; GitHub 65,537 -> 413; GitHub 65,536 two-byte characters -> sent; GitLab 65,537 -> sent; GitLab 1,000,001 -> 413; testforge 1,000 -> sent; testforge 1,001 -> 413}, for every measured field of every write route"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "a measured text of a write is longer than the resolved forge's body limit",
+          "action": "refuse the write before anything is sent to the forge and record no event",
+          "contract": "HTTP 413, error_type payload_too_large, message '<field> is <n> characters long; the forge takes at most <limit>' with the forge's limit; the forge receives no request; no event is recorded",
+          "check": {
+            "same_as": "REQ-1.1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Assignees on a forge that does not take them by name",
+      "rationale": "A forge that wants user ids cannot be given logins; sending them would fail the write or assign nobody (FRG-FR-017).",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "state_driven",
+          "condition": "the resolved forge registers that it does not take assignees by name",
+          "action": "leave assignees out of an issue create and of an issue update, and make the rest of the write",
+          "contract": "the route's success status with the issue; the forge's issue has the other fields of the request and no assignee from it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issue_write_test.go, the GitLab rows of TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestUpdateIssue_SendsOnlyTheSetFields unchanged, with the same rows added for the testforge workspace: create and update with {title, assignees: ['ann']}; assert the fake's issue has the title and no assignee"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "an issue update sets assignees and no other field, for a forge that does not take assignees by name",
+          "action": "refuse the update before anything is sent to the forge",
+          "contract": "HTTP 400, error_type invalid_request; the forge receives no request; no event is recorded",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/issue_write_test.go, the rows 'GitLab, assignees only' and 'GitLab, no assignees only' of the existing TestUpdateIssue_RefusesAnUpdateWithNothingToSend unchanged, with the same two rows added for the testforge workspace: assert status == 400 and sent == 0"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "state_driven",
+          "condition": "the resolved forge registers that it takes assignees by name",
+          "action": "send the assignees of an issue create and of an issue update, an empty list removing every assignee",
+          "contract": "the forge's issue has the assignees of the request",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "A route whose operation the forge does not support",
+      "rationale": "A forge need not have every operation; a caller must learn that from one stable refusal and not from a forge error that looks like a fault.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "unwanted",
+          "condition": "a forge route is called for a target whose resolved forge does not support an operation the route needs",
+          "action": "refuse the request before anything is sent to the forge and record no event",
+          "contract": "HTTP 422, error_type forge_unsupported, message 'the forge <name> does not support <operation>' with the forge's registered name and the operation in the hub's words; the forge receives no request; no event is recorded",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "testforge registered by internal/forge/forgetest without the reviews of a pull request and without opening a pull request"
+            ],
+            "pseudocode": "in internal/forge/route_test.go, a new table test TestForgeRoute_RefusesAnOperationTheForgeDoesNotSupport for the testforge workspace: {GET /pulls/1/reviews -> 'listing reviews'; POST /pulls {title, head, base} -> 'opening a pull request'}; assert status == 422, error_type == 'forge_unsupported', the message contains 'testforge' and the operation, sent == 0 and the recorder's count is unchanged; and {GET /issues -> 200}"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "a route needs several operations and the resolved forge does not support one of them",
+          "action": "refuse the request before the first operation is sent, naming the first unsupported one",
+          "contract": "HTTP 422, error_type forge_unsupported; the forge receives no request: a close with a comment posts no comment, an issue thread reads no issue",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/route_test.go, rows of the same test for a workspace whose forge_kind is a forge the test registers with forgetest's helper without commenting and without listing comments: {POST /issues/1/close {comment: 'done'} -> 422 and the fake's issue is open and has no comment; GET /issues/1 -> 422 and sent == 0}"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "for any forge route, decide whether the forge supports the route's operations as step 5 of the route's order: after the target, the parameters and the body, the archived check and the forge configuration, before the forge's text limit and assignees rule, and before the credential check of a write",
+          "contract": "a request that fails an earlier step answers that step's error (400 invalid_request, 409 workspace_archived, 422 forge_unknown); a write to an unsupported operation answers forge_unsupported also when its text is over the forge's limit (not 413) and when no credential is stored (not forge_credential_missing)",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/forge/write_test.go, rows added to the existing TestWriteRoute_AnswersTheFirstFailingCheck for POST /pulls on the testforge workspace: {a blank title -> 400 invalid_request; an archived workspace -> 409 workspace_archived; no stored credential -> 422 forge_unsupported; a body of 1,001 characters -> 422 forge_unsupported}"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "issuex refuses an operation at the call as not supported by the forge, although its registration listed it",
+          "action": "answer the same refusal as for an operation the registration does not list",
+          "contract": "HTTP 422, error_type forge_unsupported, with the forge's name in the message; a write records no event when nothing was sent",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/forge/errors_test.go: assert the error a forge route's handler returns for an error wrapping issuex.ErrUnsupportedForge is answered 422 forge_unsupported, driven through a probe route of internal/forge/helpers_test.go whose Serve returns that error"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "ubiquitous",
+          "action": "for any forge route of a GitHub or a GitLab workspace, find every operation supported and answer as before this package",
+          "contract": "no route of a GitHub or GitLab workspace answers forge_unsupported",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "the existing TestForgeRoute_ServesEveryTargetAndWorkspaceStateItAccepts in internal/forge/route_test.go and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go, unchanged, over every read and write route of both forges"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An agent meets an operation the workspace's forge does not have",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/issues on a workspace whose forge_kind is testforge"
+        },
+        {
+          "actor": "parleyd",
+          "action": "finds listing issues among the operations testforge registers and reads the page through issuex"
+        },
+        {
+          "actor": "forge",
+          "action": "answers the issues"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers 200 with the issues"
+        },
+        {
+          "actor": "agent",
+          "action": "calls GET /api/v1/workspaces/w/pulls/1/reviews"
+        },
+        {
+          "actor": "parleyd",
+          "action": "finds that testforge does not support listing reviews and answers 422 forge_unsupported naming testforge, sending nothing"
+        },
+        {
+          "actor": "agent",
+          "action": "calls POST /api/v1/workspaces/w/issues with a body of 1,001 characters"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers 413 payload_too_large naming the limit 1000 that testforge registers, sending nothing"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "parleyd HTTP server with its middleware, started by internal/hubtest",
+          "workspace store, settings and secrets on SQLite",
+          "forge component with its resolution, its capability checks and the issuex client",
+          "the issuex registry with GitHub, GitLab and testforge registered",
+          "the fake forge of internal/forge/forgetest served over TLS by net/http/httptest"
+        ],
+        "setup": [
+          "a workspace w whose forge_kind is testforge, with forge_api_url at the fake's testforge prefix and a stored GIT_PAT",
+          "one issue in the fake's testforge repository"
+        ],
+        "end_state": [
+          "the fake recorded exactly one request, the issue list's",
+          "the second answer is 422 forge_unsupported with 'testforge' in its message",
+          "the third answer is 413 with '1000' in its message",
+          "the event log holds no parley.forge.* event"
+        ],
+        "pseudocode": "in internal/forge/route_test.go, a new end-to-end test: assert GET /issues status == 200; n = fake.Count(); r = GET /pulls/1/reviews; assert r.status == 422 and r.error_type == 'forge_unsupported'; r = POST /issues {title: 't', body: 1,001 x}; assert r.status == 413; assert fake.Count() == n; assert w.forgeEvents() == 0"
+      }
+    }
+  ],
+  "external_apis": [
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.10.0",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "Forge",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Forge struct { Name string; BodyLimit int; AssigneesByName bool; Operations []Operation; ... } // the registration of one forge"
+        },
+        {
+          "name": "Operation",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Operation string // one operation of Client, such as listing the reviews of a pull request"
+        },
+        {
+          "name": "Forge.Supports",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func (Forge) Supports(op Operation) bool"
+        },
+        {
+          "name": "Lookup",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "func Lookup(name string) (Forge, bool)"
+        }
+      ]
+    },
+    {
+      "package": "github.com/agent-fox-dev/aflib/issuex",
+      "version": "v0.9.0",
+      "verified": true,
+      "symbols": [
+        {
+          "name": "ErrUnsupportedForge",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "var ErrUnsupportedForge error"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "69",
+  "spec_name": "forge_ingress_for_registered_forges",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/forge/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "67",
+      "reason": "provides the resolution of a workspace's forges from its settings, the settings forge_kind and upstream_forge_kind, and testforge"
+    },
+    {
+      "spec": "43",
+      "reason": "provides the webhook ingress, the reduction, the delivery log and the parley.forge.* events of a delivery, which this package generalises from two forges to the registered ones"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Ask the registered forges whose delivery it is and prove it by that forge's rules",
+      "criteria": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "steps": [
+        "Read the webhook scheme of aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge recognises a delivery by its headers, says whether it authenticates by headers alone, verifies, gives the id and the event name, and reduces; where a name or signature differs from this package's external_apis, the tagged API is right",
+        "Give testforge in internal/forge/forgetest its webhook scheme: recognised by X-Testforge-Token, which must appear once and equal the secret and authenticates by headers alone; the id from X-Testforge-Delivery, the event name from X-Testforge-Event; a small JSON payload of its own reduced to the repository path, the sender and forge-neutral events. Add helpers that build its headers and payloads, and let the helper that registers a further forge take a scheme that recognises GitHub's signature header",
+        "Add TestIngress_AsksTheWorkspacesForgesFirst, the testforge rows of the credential, body-limit and id tests, and the test that the ingress reads the webhook secret alone and sends nothing, and confirm they fail; the GitHub and GitLab rows stay as they are",
+        "Resolve the forges of a workspace for the ingress from its record and settings alone, with the order of package 67 (the kind setting, the API URL setting, the host) and without its credential: origin, then upstream for a carry-patch workspace; a target that does not resolve gives none",
+        "Ask those forges, then every registered forge not asked yet in registration order, whether the delivery's headers are theirs; the first that recognises them takes the delivery; none is the 401 with the one message",
+        "Keep the order of the steps after it: a scheme that authenticates by headers alone is verified before the body is read; the body is at most 1 MiB; a scheme that signs the body is verified then; every failed verification is the same 401 and records nothing",
+        "Take the id and the event name from the forge; its failure for a missing or invalid id or a missing event name is the 400 invalid_request with the message that refusal has today",
+        "Hand the delivery on to be recorded with the registered name of the forge that took it"
+      ],
+      "touches": [
+        "internal/forge/ingress.go",
+        "internal/forge/resolve.go",
+        "internal/forge/delivery.go",
+        "internal/forge/forgetest/testforge.go",
+        "internal/forge/ingress_test.go",
+        "internal/forge/helpers_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with the GitHub and GitLab rows of the ingress tests unchanged"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Reduce a delivery through its forge and name the hub's events",
+      "criteria": [
+        "REQ-3",
+        "REQ-4"
+      ],
+      "steps": [
+        "Move the rows of the mapping tests of github_hook_test.go and gitlab_hook_test.go into internal/forge/reduce_test.go, asked of forge.Reduce with the forge's name, add the testforge rows and the rows of a neutral event the hub has no name for, and confirm what fails",
+        "Reduce in forge.Reduce through the webhook scheme of the forge that took the delivery: its repository path, sender and forge-neutral events; a body it reports as malformed is the outcome malformed",
+        "Decide the outcome from the events and the repository path by the rows of FRG-FR-038, comparing the path with origin and then upstream, ignoring case",
+        "Name each forge-neutral event as the hub event of its kind and action, with the metadata, the resource and the cuts the hub's events have today (title 256 bytes, label 1,024 bytes, at most 100 labels, at most 100 label events a delivery), and drop an event of a kind or action the hub has no name for",
+        "Record the registered name of the forge in every event's metadata beside the target, the delivery id and the sender's login",
+        "Delete the hub's own mappings and what only they used: github_hook.go, gitlab_hook.go, their test files once their rows have moved, mappingOf, and the payload readers of reduce.go and hook_event.go that nothing calls any more"
+      ],
+      "touches": [
+        "internal/forge/reduce.go",
+        "internal/forge/hook_event.go",
+        "internal/forge/delivery.go",
+        "internal/forge/github_hook.go",
+        "internal/forge/gitlab_hook.go",
+        "internal/forge/github_hook_test.go",
+        "internal/forge/gitlab_hook_test.go",
+        "internal/forge/reduce_test.go",
+        "internal/forge/hook_event_test.go",
+        "internal/forge/forgetest/testforge.go"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with github_hook.go and gitlab_hook.go deleted"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Record every delivery under its forge's registered name and document the ingress",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the testforge rows to the delivery record tests and to TestDeliveryLog_ListsTheDeliveriesOfAWorkspaceNewestFirstInPages, and confirm what fails",
+        "Store and list a delivery's forge as the registered name of the forge that took it; the stored values github and gitlab of earlier deliveries stay valid, so the delivery table needs no migration",
+        "Confirm with a search that no file of internal/forge outside its tests reads a GitHub or GitLab webhook header or payload member, and that no file outside test code names testforge",
+        "Run the whole forge test suite and confirm that no assertion on a GitHub or GitLab delivery was changed by this package beyond the rows its tasks name",
+        "Update docs/api.md (webhooks from the forge: the ingress asks the workspace's forges first, then the other registered forges; the forge member of a delivery and of an event is a registered name), docs/architecture.md (deliveries are verified and reduced by aflib's issuex) and docs/prd/12_forge.md (FRG-FR-036 step 2 and FRG-FR-040 name registered forges); add docs/errata/69_forge_ingress_for_registered_forges.md for whatever differs from this package"
+      ],
+      "touches": [
+        "internal/forge/delivery.go",
+        "internal/forge/delivery_log.go",
+        "internal/forge/ingress.go",
+        "internal/forge/delivery_test.go",
+        "internal/forge/delivery_log_test.go",
+        "internal/forge/ingress_test.go",
+        "docs/api.md",
+        "docs/architecture.md",
+        "docs/prd/12_forge.md",
+        "docs/errata/69_forge_ingress_for_registered_forges.md"
+      ],
+      "done_when": [
+        "`go test ./internal/forge/... -count=1` passes with a testforge delivery recorded, listed and relayed"
+      ]
+    }
+  ]
+}
