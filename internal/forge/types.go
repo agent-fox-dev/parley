@@ -345,6 +345,12 @@ func pullOf(p issuex.PullRequest) PullRequest {
 	}
 }
 
+// labelOf is the label l as the hub answers it: issuex gives its colour in
+// lower case without #, as the hub does.
+func labelOf(l issuex.Label) Label {
+	return Label{Name: l.Name, Color: l.Color, Description: l.Description}
+}
+
 // fileOf is the changed file f as the hub answers it.
 func fileOf(f issuex.ChangedFile) ChangedFile {
 	return ChangedFile{Filename: f.Filename, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions}

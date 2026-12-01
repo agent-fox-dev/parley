@@ -80,8 +80,7 @@ type Deps struct {
 // The hub creates its zero value when it is composed, builds the routes
 // with it then, and binds it in a start hook, before the first request.
 type Component struct {
-	deps   Deps
-	client *Client
+	deps Deps
 	// transport is the one transport of every forge request, and agent the
 	// User-Agent they carry.
 	transport http.RoundTripper
@@ -92,8 +91,8 @@ type Component struct {
 }
 
 // Bind gives the component its dependencies, and builds from d.Client the
-// transport every forge request goes through and the client a call's
-// issuex clients do not replace yet.
+// transport every forge request goes through, which every issuex client of
+// a call shares.
 func (c *Component) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -110,9 +109,6 @@ func (c *Component) Bind(d Deps) {
 	c.deps = d
 	c.transport = newTransport(d.Client)
 	c.agent = userAgent(d.Client.Version)
-	own := d.Client
-	own.Transport, own.Env = c.transport, nil
-	c.client = NewClient(own)
 }
 
 // Routes are the forge component's routes, the reads, the writes, the
@@ -131,10 +127,6 @@ func (c *Component) Routes() []server.Route {
 		read(commentsPattern, readComments, serveComments),
 	}, slices.Concat(c.pullRoutes(), c.writeRoutes(), c.webhookRoutes(), c.deliveryRoutes())...)
 }
-
-// Client is the client the component sends forge requests with, nil before
-// it is bound.
-func (c *Component) Client() *Client { return c.client }
 
 // settings reads the two forge settings of w. A stored value that is not a
 // string is its JSON text, which the check at use refuses.

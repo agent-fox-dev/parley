@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -222,20 +221,4 @@ func serveComments(w http.ResponseWriter, r *http.Request, call *Call) error {
 // terms, a pull request when pull is true.
 func (c *Call) issueRef(pull bool) issuex.IssueRef {
 	return issuex.IssueRef{Repo: c.Repo(), Number: int(c.Params.(issueRequest).number), IsPullRequest: pull}
-}
-
-// getJSON reads the forge's answer to GET path into v.
-func getJSON(ctx context.Context, call *Call, path string, v any) error {
-	_, err := getJSONResponse(ctx, call, path, v)
-	return err
-}
-
-// getJSONResponse reads the forge's answer to GET path into v, and returns
-// the answer for its header.
-func getJSONResponse(ctx context.Context, call *Call, path string, v any) (*Response, error) {
-	resp, err := call.Get(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return resp, Decode(resp, v)
 }

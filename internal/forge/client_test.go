@@ -60,11 +60,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func get(url string) forge.Request {
-	return forge.Request{Method: http.MethodGet, URL: url, Kind: forge.KindGitHub,
-		Credential: forge.Credential{Kind: forge.CredentialPAT, Token: "t1"}}
-}
-
 func header(name, value string) http.Header { return http.Header{name: {value}} }
 
 func TestForgeRoute_SendsItsVersionAndTheCredentialsToken(t *testing.T) {
@@ -389,21 +384,6 @@ func TestForgeRoute_RetriesOnceAfterTheStatedWaitOfARateLimit(t *testing.T) {
 		if got := clock.sleeps()[waited:]; !slices.Equal(got, c.waits) {
 			t.Errorf("%s: waited %v, want %v", c.name, got, c.waits)
 		}
-	}
-}
-
-func TestClient_SendsARequestItsCallerHasLeft(t *testing.T) {
-	t.Parallel()
-	fake := forgetest.New(t)
-	fake.Script(forgetest.Answer{Delay: 20 * time.Millisecond})
-	client := forge.NewClient(forge.ClientOptions{Transport: fake.Transport()})
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	resp, err := client.Do(ctx, get(fake.URL+"/x"))
-
-	if err != nil || resp.Status != http.StatusOK {
-		t.Fatalf("Do = %v, %v, want the forge's 200", resp, err)
 	}
 }
 

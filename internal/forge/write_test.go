@@ -695,8 +695,14 @@ type forgeFailure struct {
 	errorType, wait string
 }
 
+// bodiless are the routes of writeEvents that read no answer body: a
+// success whose body is all that fails is their success.
+var bodiless = map[string]bool{"/issues/7/labels": true, "/issues/7/labels/bug": true}
+
 // failedWrite sends every route of writeEvents to the forge that fails as f
-// does and checks the answer and the one event it records.
+// does and checks the answer and the one event it records; a route of
+// bodiless, when only the body of the forge's success fails, is answered
+// 204 and records its ok event.
 func (w *world) failedWrite(t *testing.T, f forgeFailure) {
 	t.Helper()
 	for _, e := range writeEvents {
@@ -712,6 +718,15 @@ func (w *world) failedWrite(t *testing.T, f forgeFailure) {
 			}
 			n := w.rec.count()
 			status, header, body := w.Exchange(t, e.method, "/api/v1/workspaces/"+f.slug+e.path, w.ownerKey, e.body, nil)
+			if bodiless[e.path] && f.answer.Status/100 == 2 {
+				events := w.rec.since(n)
+				if status != http.StatusNoContent || len(events) != 1 {
+					t.Fatalf("%s %s%s = %d %.300s and %d events, want 204 and one event: the route reads no answer body",
+						e.method, f.slug, e.path, status, body, len(events))
+				}
+				w.wantEvent(t, events[0], f.slug, e.typ, e.resource, e.id, map[string]any{"target": "origin", "ok": true}, e.meta)
+				return
+			}
 			if er := errorOf(t, body); status != f.status || er.Type != f.errorType || header.Get("Retry-After") != f.wait {
 				t.Errorf("%s %s%s = %d %.300s with Retry-After %q, want %d %s with %q",
 					e.method, f.slug, e.path, status, body, header.Get("Retry-After"), f.status, f.errorType, f.wait)

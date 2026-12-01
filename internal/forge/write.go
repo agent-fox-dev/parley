@@ -300,47 +300,6 @@ func archived(call *Call) error {
 	return nil
 }
 
-// send sends method <the API URL><path> to the target's forge with the
-// target's credential, and body in JSON unless it is nil, under the call's
-// count of the requests the transport is handed.
-func (c *Call) send(ctx context.Context, method, path string, body any) (*Response, error) {
-	return c.Client.Do(c.sending(ctx), Request{Method: method, URL: c.Resolution.APIURL + path,
-		Kind: c.Resolution.Kind, Credential: c.Resolution.Credential, Body: body})
-}
-
-// sendJSON sends a write as send does and reads the forge's answer into v.
-func (c *Call) sendJSON(ctx context.Context, method, path string, body, v any) error {
-	resp, err := c.send(ctx, method, path, body)
-	if err != nil {
-		return err
-	}
-	return Decode(resp, v)
-}
-
-// writer is a forge's API for the writes, as api is for the reads.
-type writer interface {
-	// addLabels adds the label names to the issue number, leaving the labels
-	// it carries in place.
-	addLabels(ctx context.Context, call *Call, number int64, names []string) error
-	// removeLabel removes the label name from the issue number, which need
-	// not carry it; a missing issue is the forge's 404.
-	removeLabel(ctx context.Context, call *Call, number int64, name string) error
-	// label reads the label name; a label that does not exist is the
-	// forge's 404.
-	label(ctx context.Context, call *Call, name string) (Label, error)
-	// createLabel creates the label in describes.
-	createLabel(ctx context.Context, call *Call, in labelEnsure) (Label, error)
-	// openPull opens the pull request in describes.
-	openPull(ctx context.Context, call *Call, in pullOpen) (PullRequest, error)
-}
-
-func writerOf(kind ForgeKind) writer {
-	if kind == KindGitLab {
-		return gitlab{}
-	}
-	return github{}
-}
-
 // members are the members of a write body, each as its JSON value. A member
 // whose value is null is not among them, so that null counts as absent;
 // members no rule reads are ignored.

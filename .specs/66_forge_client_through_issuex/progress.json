@@ -3,7 +3,7 @@
   "spec_id": "66",
   "spec_name": "forge_client_through_issuex",
   "schema_version": 3,
-  "updated_at": "2026-12-01T10:19:34Z",
+  "updated_at": "2026-12-01T10:31:16Z",
   "tasks": [
     {
       "id": 1,
@@ -445,7 +445,38 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestOpenPull_OpensItWithTheHeadAsGivenAndTheDraftAsAsked",
+              "failed": {
+                "at": "2026-12-01T10:22:57Z",
+                "tree": "28b9157f20e8e31d7797e72ae9a9fd8f691929a7"
+              },
+              "passed": {
+                "at": "2026-12-01T10:31:14Z",
+                "tree": "da62f1188e2aa90504e7f87178bbcafdf34dbc6b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.6",
+          "no_red": "the behaviour exists: the hub's own ensure already reads the label, creates it on a 404 (201) and reads it again when the create is refused because it exists (200); issuex's EnsureLabel is the same sequence, so the test is unchanged in its rows",
+          "tests": [
+            {
+              "test": "./internal/forge:TestEnsureLabel",
+              "passed": {
+                "at": "2026-12-01T10:31:14Z",
+                "tree": "da62f1188e2aa90504e7f87178bbcafdf34dbc6b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,

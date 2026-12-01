@@ -22,10 +22,12 @@ const (
 // the workspace records in the store, the workspace settings, the secret
 // component, through which a forge credential is read and registered with
 // the scrubber, and the access rule, which decides a task fork's caller's
-// access to the fork's parent; and to the options of its client: the hub's
-// environment, from which the proxy variables are read (the process
-// environment never is, docs/adr/06-load-the-secret-keys-before-the-stores-open.md);
-// the client takes the hub's clock. It hands it the event component, which
+// access to the fork's parent; and to the options of the issuex clients it
+// builds for each call from the call's resolution alone: the hub's
+// environment, from which the proxy variables of their shared transport are
+// read (the process environment never is, and no forge token or API URL is
+// read from it, docs/adr/06-load-the-secret-keys-before-the-stores-open.md);
+// the clients take the hub's clock. It hands it the event component, which
 // records the forge writes, and the hub's scrubber, logger and external URL
 // too; and the store, the secret component as the writer of the webhook
 // secret, and the event component as the log the webhook routes record

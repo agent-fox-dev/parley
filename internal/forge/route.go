@@ -94,8 +94,6 @@ type Call struct {
 	Settings Settings
 	// Resolution is the target's forge, set before Check and Serve.
 	Resolution Resolution
-	// Client sends the forge requests.
-	Client *Client
 	// Params is what the route's Params kept.
 	Params any
 	// forge is the component the call's issuex clients are built by.
@@ -103,12 +101,6 @@ type Call struct {
 	// sent is how many requests were handed to the forge transport, which
 	// decides whether a write is recorded.
 	sent atomic.Int64
-}
-
-// Get sends GET <the API URL><path> to the target's forge with the
-// target's credential.
-func (c *Call) Get(ctx context.Context, path string) (*Response, error) {
-	return c.send(ctx, http.MethodGet, path, nil)
 }
 
 // Route builds the server route of rt, whose handler runs the shared checks
@@ -190,7 +182,7 @@ func (c *Component) logFailure(r *http.Request, call *Call, e HubError) {
 // owner owns it without regard to what they may do on the parent.
 func (c *Component) begin(r *http.Request, need access.Need) (*Call, error) {
 	ctx, slug := r.Context(), server.Param(r, "slug")
-	call := &Call{Slug: slug, Client: c.client, forge: c}
+	call := &Call{Slug: slug, forge: c}
 	ws, err := c.workspace(ctx, slug)
 	if err != nil {
 		return nil, err

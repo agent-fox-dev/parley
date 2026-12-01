@@ -4,12 +4,53 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/http/httpproxy"
 
 	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/buildinfo"
 )
+
+// The production limits of an outbound forge request.
+const (
+	// DefaultDeadline is the time a forge has to answer one request
+	// completely, its body and a rate limit's wait included.
+	DefaultDeadline = 30 * time.Second
+	// DefaultMaxBody is the largest answer body read from a forge, in bytes.
+	DefaultMaxBody = 8 << 20
+)
+
+// ClientOptions configure the issuex clients the component builds for its
+// calls, and the one transport they share. A zero member takes the
+// production value, so tests set only what they replace.
+type ClientOptions struct {
+	// Transport sends the requests; nil means a copy of
+	// http.DefaultTransport. A *http.Transport is copied and given the
+	// proxy Env names; another round tripper is used as it is.
+	Transport http.RoundTripper
+	// Now is the clock that measures a rate limit's reset; nil means the
+	// hub's clock.
+	Now func() time.Time
+	// Wait waits out a rate limit's stated wait; nil means a timer.
+	Wait func(ctx context.Context, d time.Duration) error
+	// Deadline is the time one request is given; 0 means DefaultDeadline.
+	Deadline time.Duration
+	// MaxBody is the largest answer body read, in bytes; 0 means
+	// DefaultMaxBody.
+	MaxBody int64
+	// Version follows parleyd/ in the User-Agent; "" means the build's
+	// version.
+	Version string
+	// Env is the hub's environment, read once here for HTTPS_PROXY,
+	// HTTP_PROXY and NO_PROXY (or their lower-case names); nil means no
+	// proxy. The process environment is never read: the hub has none of
+	// its own (ADR 06).
+	Env func(name string) (string, bool)
+}
 
 // sentKey is the context key of a call's count of the requests handed to
 // the forge transport.
@@ -45,6 +86,32 @@ func newTransport(o ClientOptions) http.RoundTripper {
 		transport = t
 	}
 	return counting{next: transport}
+}
+
+// proxyFunc is the transport's proxy rule from the proxy variables of env,
+// upper-case names first as the standard library reads them.
+func proxyFunc(env func(string) (string, bool)) func(*http.Request) (*url.URL, error) {
+	if env == nil {
+		return nil
+	}
+	lookup := func(names ...string) string {
+		for _, name := range names {
+			if v, ok := env(name); ok && v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	cfg := httpproxy.Config{
+		HTTPProxy:  lookup("HTTP_PROXY", "http_proxy"),
+		HTTPSProxy: lookup("HTTPS_PROXY", "https_proxy"),
+		NoProxy:    lookup("NO_PROXY", "no_proxy"),
+	}
+	if cfg.HTTPProxy == "" && cfg.HTTPSProxy == "" {
+		return nil
+	}
+	proxy := cfg.ProxyFunc()
+	return func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 }
 
 // userAgent is the User-Agent of the hub's forge requests: parleyd/ and
