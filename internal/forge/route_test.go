@@ -452,3 +452,33 @@ func TestParseNumber_AcceptsOnlyAPositiveDecimalInt32(t *testing.T) {
 		}
 	}
 }
+
+func TestForgeRoute_ServesARegisteredForgeByItsOwnRulesEndToEnd(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "w-token")
+	w.fake.AddIssue(tfRepo, forgetest.Issue{Number: 1, Title: "t", State: "open"})
+	w.fake.SetList(tfRepo + "/issues")
+
+	if status, body, _ := w.get(t, "w", "/issues", w.ownerKey); status != http.StatusOK {
+		t.Fatalf("GET w/issues = %d %s, want 200", status, body)
+	}
+	status, body, _ := w.get(t, "w", "/pulls/1/reviews", w.ownerKey)
+	if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != forge.ErrorTypeUnsupported ||
+		!strings.Contains(e.Message, forgetest.TestForge) {
+		t.Errorf("GET w/pulls/1/reviews = %d %s, want 422 %s naming %s", status, body, forge.ErrorTypeUnsupported, forgetest.TestForge)
+	}
+	status, body, _ = w.send(t, http.MethodPost, "w", "/issues", w.ownerKey,
+		map[string]any{"title": "t", "body": strings.Repeat("x", 1001)})
+	if e := errorOf(t, body); status != http.StatusRequestEntityTooLarge || !strings.Contains(e.Message, "1000") {
+		t.Errorf("POST w/issues with a body of 1,001 characters = %d %s, want 413 naming the limit 1000", status, body)
+	}
+	if reqs := w.fake.Requests(); len(reqs) != 1 || reqs[0].Method != http.MethodGet || !strings.HasSuffix(reqs[0].Path, "/issues") {
+		t.Errorf("the forge received %+v, want the issue list's request alone", reqs)
+	}
+	if n := w.forgeEvents(t); n != 0 {
+		t.Errorf("the event log holds %d forge events, want none", n)
+	}
+}

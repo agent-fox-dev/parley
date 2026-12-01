@@ -3,7 +3,7 @@
   "spec_id": "68",
   "spec_name": "forge_capabilities",
   "schema_version": 3,
-  "updated_at": "2026-12-01T12:40:04Z",
+  "updated_at": "2026-12-01T12:43:33Z",
   "tasks": [
     {
       "id": 1,
@@ -205,7 +205,22 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the smoke test of the path runs on the finished tasks' code, which already delivers each of its steps; the tasks' own tests recorded the failing runs",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ServesARegisteredForgeByItsOwnRulesEndToEnd",
+              "passed": {
+                "at": "2026-12-01T12:43:31Z",
+                "tree": "f0b2209139c86139f757023fa31987872ac19591"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
