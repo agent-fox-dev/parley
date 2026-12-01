@@ -3,7 +3,7 @@
   "spec_id": "66",
   "spec_name": "forge_client_through_issuex",
   "schema_version": 3,
-  "updated_at": "2026-12-01T10:31:16Z",
+  "updated_at": "2026-12-01T10:35:24Z",
   "tasks": [
     {
       "id": 1,
@@ -480,7 +480,35 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "a smoke check of the finished path, written after the tasks that built it; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIssueList_PagesThroughTheForgeWithTheStoredCredential",
+              "passed": {
+                "at": "2026-12-01T10:35:22Z",
+                "tree": "a2b3e539f70d787d4ee748ed40cd72dd5194003b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "a smoke check of the finished path, written after the tasks that built it; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCreateIssue_FilesItOnGitLabAndRecordsOneEvent",
+              "passed": {
+                "at": "2026-12-01T10:35:22Z",
+                "tree": "a2b3e539f70d787d4ee748ed40cd72dd5194003b"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

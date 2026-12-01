@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/buildinfo"
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
@@ -152,6 +153,54 @@ func TestIssueList(t *testing.T) {
 			}
 		}
 	})
+}
+
+// An agent pages through a GitHub workspace's issues with its own token:
+// the hub sends each page with its version and the workspace's stored
+// credential, and records no event for a read.
+func TestIssueList_PagesThroughTheForgeWithTheStoredCredential(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "tok-1")
+	w.fake.SetList(ghIssues, githubIssue(3, "Third", nil), githubIssue(2, "Second", nil), githubIssue(1, "First", nil))
+	agent := w.pat(t, w.owner, "", forge.ScopeRead)
+	before := w.fake.Count()
+
+	page := func(path string) list {
+		t.Helper()
+		status, body, _ := w.get(t, "w", path, agent)
+		var l list
+		if status != http.StatusOK || json.Unmarshal(body, &l) != nil {
+			t.Fatalf("GET w%s = %d %.300s, want 200 with a list", path, status, body)
+		}
+		return l
+	}
+	first := page("/issues?limit=2")
+	if first.NextCursor == nil {
+		t.Fatalf("the first page of two of three issues has no next_cursor")
+	}
+	last := page("/issues?cursor=" + url.QueryEscape(*first.NextCursor))
+	var numbers []any
+	for _, item := range append(first.Items, last.Items...) {
+		numbers = append(numbers, item["number"])
+	}
+	if fmt.Sprint(numbers) != "[3 2 1]" || last.NextCursor != nil {
+		t.Errorf("the two pages hold the numbers %v and next_cursor %v at the end, want [3 2 1] and null", numbers, last.NextCursor)
+	}
+	requests := w.fake.Requests()[before:]
+	if len(requests) != 2 {
+		t.Errorf("the forge received %d requests, want 2, one per page", len(requests))
+	}
+	for _, r := range requests {
+		if ua, auth := r.Header.Get("User-Agent"), r.Header.Get("Authorization"); ua != "parleyd/"+buildinfo.Get().Version || auth != "Bearer tok-1" {
+			t.Errorf("%s %s carried User-Agent %q and Authorization %q, want parleyd/%s and Bearer tok-1",
+				r.Method, r.RawPath, ua, auth, buildinfo.Get().Version)
+		}
+	}
+	if events := w.eventsOf(t, "parley.forge.", ""); len(events) != 0 {
+		t.Errorf("the event log holds %d forge events after two reads, want none", len(events))
+	}
 }
 
 // with is a copy of m with the name and value pairs added.

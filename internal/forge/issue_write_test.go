@@ -67,6 +67,33 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 	}
 }
 
+// An agent files an issue on a GitLab workspace: the forge holds it, the
+// hub answers it in its own shape and records one event of the workspace.
+func TestCreateIssue_FilesItOnGitLabAndRecordsOneEvent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "tok-2")
+	w.fake.SetNext(glSubWidgets, 7)
+	agent := w.pat(t, w.owner, "", forge.ScopeWrite)
+
+	status, body, sent := w.send(t, http.MethodPost, "w", "/issues", agent, map[string]any{"title": "t", "body": "b"})
+	issue, ok := w.fake.Issue(glSubWidgets, 7)
+	if !ok || issue.Title != "t" || issue.Body != "b" {
+		t.Fatalf("the forge holds the issue %+v (%v), want issue 7 with the title t and the body b", issue, ok)
+	}
+	if want := issueJSON(t, w.fake.URL+"/group/sub/widgets/-/issues/7", issue); status != http.StatusCreated || !sameJSON(body, want) {
+		t.Errorf("POST w/issues = %d %s, want 201 %s", status, body, want)
+	}
+	if last := w.fake.Last(t); sent != 1 || last.Header.Get("Private-Token") != "tok-2" {
+		t.Errorf("the forge received %d requests, the last with Private-Token %q, want 1 with tok-2", sent, last.Header.Get("Private-Token"))
+	}
+	events := w.eventsOf(t, "parley.forge.", "w")
+	if len(events) != 1 || events[0].Type != "parley.forge.issue.create" {
+		t.Errorf("the event log holds %d forge events of w, want one parley.forge.issue.create", len(events))
+	}
+}
+
 // issueJSON is the issue i of the fake forge, at the web URL url, as the
 // hub answers it.
 func issueJSON(t *testing.T, url string, i forgetest.Issue) string {
