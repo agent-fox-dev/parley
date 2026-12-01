@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync/atomic"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/forge/number"
@@ -51,13 +54,18 @@ func PathNumber(r *http.Request) (int64, error) {
 //  4. Params, the route's own path and query parameters;
 //  5. the resolution of the target's forge: forge_api_url_invalid,
 //     forge_unknown, or a credential that cannot be read;
-//  6. Check, a route's own refusal that needs the resolution;
-//  7. Serve, which calls the forge.
+//  6. the Operations the route sends, each of which the resolved forge's
+//     registration must list: the first it does not list, in the route's
+//     order, is 422 forge_unsupported, so that a route that sends several
+//     is refused before the first is sent;
+//  7. Check, a route's own refusal that needs the resolution;
+//  8. Serve, which calls the forge.
 //
 // A failed forge call that Check or Serve returns is answered as the hub's
-// error for it (MapError), its message scrubbed of the call's token. A
-// request refused by a step sends nothing to the forge. No step looks at
-// the workspace's status: a read serves a workspace in every state.
+// error for it (MapError), its message scrubbed of the call's token; a call
+// issuex refuses as one the forge does not support is answered as at step
+// 6. A request refused by a step sends nothing to the forge. No step looks
+// at the workspace's status: a read serves a workspace in every state.
 type Route struct {
 	Method  string
 	Pattern string
@@ -66,19 +74,87 @@ type Route struct {
 	// Need is the access the caller needs on the workspace and on a
 	// fork's parent.
 	Need access.Need
-	// NoTarget makes a route that works on no one remote target: steps 3
-	// and 5 are left out, so the query parameter target is ignored like
+	// NoTarget makes a route that works on no one remote target: steps 3,
+	// 5 and 6 are left out, so the query parameter target is ignored like
 	// any unknown one, Call.Target and Call.Resolution stay zero, and the
 	// route works from Call.Workspace and Call.Settings itself.
 	NoTarget bool
 	// Params checks the route's path and query parameters, and may keep
 	// what it parsed in call.Params; nil for none.
 	Params func(r *http.Request, call *Call) error
+	// Operations are the operations of issuex the request sends, in the
+	// order it sends them, which may depend on what Params kept; nil for
+	// none.
+	Operations func(call *Call) []Operation
 	// Check refuses a request once the forge is resolved, before Serve;
 	// nil for none.
 	Check func(r *http.Request, call *Call) error
 	// Serve calls the forge and answers.
 	Serve func(w http.ResponseWriter, r *http.Request, call *Call) error
+}
+
+// Operation is an operation of issuex that a forge route sends, and the
+// hub's words for it, in which a refusal names it.
+type Operation struct {
+	Op    issuex.Operation
+	Words string
+}
+
+// The operations the forge routes send.
+var (
+	opGetRepository    = Operation{issuex.OperationGetRepository, "reading the repository"}
+	opListIssues       = Operation{issuex.OperationListIssues, "listing issues"}
+	opReadIssue        = Operation{issuex.OperationReadIssue, "reading an issue"}
+	opListComments     = Operation{issuex.OperationListComments, "listing comments"}
+	opReadPull         = Operation{issuex.OperationReadPullRequest, "reading a pull request"}
+	opListChangedFiles = Operation{issuex.OperationListChangedFiles, "listing changed files"}
+	opListCheckRuns    = Operation{issuex.OperationListCheckRuns, "listing check runs"}
+	opListReviews      = Operation{issuex.OperationListReviews, "listing reviews"}
+	opCreateIssue      = Operation{issuex.OperationCreateIssue, "creating an issue"}
+	opUpdateIssue      = Operation{issuex.OperationUpdateIssue, "updating an issue"}
+	opAddComment       = Operation{issuex.OperationAddComment, "commenting"}
+	opAddLabels        = Operation{issuex.OperationAddLabels, "adding labels"}
+	opRemoveLabel      = Operation{issuex.OperationRemoveLabel, "removing a label"}
+	opEnsureLabel      = Operation{issuex.OperationEnsureLabel, "ensuring a label"}
+	opCreatePull       = Operation{issuex.OperationCreatePullRequest, "opening a pull request"}
+)
+
+// sends is the Operations of a route that sends ops whatever it is asked.
+func sends(ops ...Operation) func(*Call) []Operation {
+	return func(*Call) []Operation { return ops }
+}
+
+// supports refuses the call, 422 forge_unsupported, when the registration
+// of its resolved forge does not list one of ops, naming the first.
+func supports(call *Call, ops []Operation) error {
+	f, ok := registration(call.Resolution.Kind)
+	if !ok {
+		return fmt.Errorf("the resolved forge %s is not registered", call.Resolution.Kind)
+	}
+	for _, op := range ops {
+		if !slices.Contains(f.Operations, op.Op) {
+			return unsupported(call, op.Words)
+		}
+	}
+	return nil
+}
+
+// unsupported is the refusal of the call because its forge does not
+// support what, in the hub's words.
+func unsupported(call *Call, what string) *server.Error {
+	return server.NewError(ErrorTypeUnsupported, http.StatusUnprocessableEntity,
+		fmt.Sprintf("the forge %s does not support %s", call.Resolution.Kind, what))
+}
+
+// refusedAsUnsupported is err as the call's refusal when it is issuex's
+// refusal of an operation the forge does not support, although its
+// registration lists it; false for any other error. A client that cannot
+// be built is the hub's own error, whatever issuex says of it.
+func refusedAsUnsupported(call *Call, err error) (*server.Error, bool) {
+	if !errors.Is(err, issuex.ErrUnsupportedForge) || errors.Is(err, errClientBuild) {
+		return nil, false
+	}
+	return unsupported(call, "this operation"), true
 }
 
 // Call is what the steps of a forge route work on.
@@ -138,6 +214,11 @@ func (c *Component) serve(w http.ResponseWriter, r *http.Request, rt Route) erro
 		if err != nil {
 			return fmt.Errorf("resolve the forge of %s: %w", call.Workspace.Slug, err)
 		}
+		if rt.Operations != nil {
+			if err := supports(call, rt.Operations(call)); err != nil {
+				return err
+			}
+		}
 	}
 	if rt.Check != nil {
 		if err := rt.Check(r, call); err != nil {
@@ -155,6 +236,9 @@ func (c *Component) serve(w http.ResponseWriter, r *http.Request, rt Route) erro
 func (c *Component) failed(w http.ResponseWriter, r *http.Request, call *Call, err error) error {
 	if err == nil {
 		return nil
+	}
+	if e, ok := refusedAsUnsupported(call, err); ok {
+		return e
 	}
 	e, ok := MapError(err, c.deps.Scrubber, call.Resolution.Credential.Token)
 	if !ok {

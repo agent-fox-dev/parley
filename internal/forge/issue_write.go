@@ -205,6 +205,15 @@ func readIssueClose(r *http.Request, call *Call) error {
 	return nil
 }
 
+// closeOperations are the operations a close sends: a comment only when it
+// has one, then the update that closes the issue.
+func closeOperations(call *Call) []Operation {
+	if call.Params.(issueClose).Comment != nil {
+		return []Operation{opAddComment, opUpdateIssue}
+	}
+	return []Operation{opUpdateIssue}
+}
+
 // closeIssue posts the close's comment, when it has one, and only once the
 // forge took it closes the issue, so that a reason is never missing from a
 // closed issue; it answers the issue as the forge returns it. Closing a

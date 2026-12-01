@@ -119,12 +119,20 @@ func TestWriteRoute_AnswersTheFirstFailingCheck(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "invalid-api", GitURL: gh, Settings: settings(forge.SettingAPIURL, "http://ghe.example.com")})
 	w.addWorkspace(t, workspace.Workspace{Slug: "anon", GitURL: gh, Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl-anon", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
-	for _, slug := range []string{"demo", "archived"} {
+	tf, tfSettings := new("https://code.example.com/acme/widgets.git"),
+		settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: tf, Settings: tfSettings})
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf-archived", Status: workspace.StatusArchived, GitURL: tf, Settings: tfSettings})
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf-anon", GitURL: tf, Settings: tfSettings})
+	for _, slug := range []string{"demo", "archived", "tf", "tf-archived"} {
 		w.putSecret(t, slug, workspace.SecretGitPAT, slug+"-token")
 	}
 
 	malformed, valid := `{"title":`, map[string]any{"title": "t"}
 	oversized := map[string]any{"title": "t", "body": strings.Repeat("x", 65537)}
+	pull := map[string]any{"title": "t", "head": "feature", "base": "main"}
+	blankPull := map[string]any{"title": " ", "head": "feature", "base": "main"}
+	longPull := map[string]any{"title": "t", "head": "feature", "base": "main", "body": strings.Repeat("x", 1001)}
 	post, patch := http.MethodPost, http.MethodPatch
 	cases := []struct {
 		name, slug, method, path string
@@ -149,6 +157,16 @@ func TestWriteRoute_AnswersTheFirstFailingCheck(t *testing.T) {
 		{"GitLab assignees alone before a missing credential", "gl-anon", patch, "/issues/7", map[string]any{"assignees": []string{"ann"}},
 			400, "invalid_request", "assignees"},
 		{"an oversized text before a missing credential", "anon", post, "/issues", oversized, 413, "payload_too_large", "body"},
+		{"a blank title before an archived workspace, on a forge that does not open pull requests", "tf-archived", post, "/pulls",
+			blankPull, 400, "invalid_request", "title"},
+		{"an archived workspace before an operation the forge does not support", "tf-archived", post, "/pulls", pull,
+			409, "workspace_archived", ""},
+		{"an operation the forge does not support before a missing credential", "tf-anon", post, "/pulls", pull,
+			422, "forge_unsupported", "opening a pull request"},
+		{"an operation the forge does not support before an oversized text", "tf", post, "/pulls", longPull,
+			422, "forge_unsupported", "opening a pull request"},
+		{"an operation the forge does not support before an oversized text and a missing credential", "tf-anon", post, "/pulls", longPull,
+			422, "forge_unsupported", "opening a pull request"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

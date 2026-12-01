@@ -118,6 +118,21 @@ func TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal(t *testing.T) {
 	}
 }
 
+func TestForgeRoute_AnswersAnOperationIssuexRefusesAsUnsupported(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "refused", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
+	w.putSecret(t, "refused", "GIT_PAT", "refused-token")
+
+	status, body, sent := w.get(t, "refused", "/forge-probe?unsupported", w.Token)
+
+	if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != "forge_unsupported" ||
+		!strings.Contains(e.Message, string(forge.KindGitHub)) || sent != 0 {
+		t.Errorf("an operation issuex refuses: %d %s after %d forge requests, want 422 forge_unsupported naming %s after none",
+			status, body, sent, forge.KindGitHub)
+	}
+}
+
 func TestForgeRoute_AnswersAForgeFailureAsItsHubError(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
