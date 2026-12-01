@@ -336,7 +336,7 @@ func TestLogRetention_DeletesOldLinesAndLinesWithoutARecord(t *testing.T) {
 
 func TestLogs_ReadsTheStoredLines(t *testing.T) {
 	t.Parallel()
-	h := startUseSandboxHub(t, "")
+	h := newExecHub(t, "", nil)
 	id := h.sandbox(t, nil)
 	h.seedLines(t, id)
 	all := []string{"p1", "d1", "p2", "p3"}
