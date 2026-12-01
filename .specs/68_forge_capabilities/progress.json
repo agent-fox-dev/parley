@@ -3,11 +3,115 @@
   "spec_id": "68",
   "spec_name": "forge_capabilities",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T12:33:28Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RefusesATextOverTheForgesLimit",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RefusesATextOverTheForgesLimit",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            },
+            {
+              "test": "./internal/forge:TestUpdateIssue_SendsOnlyTheSetFields",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestUpdateIssue_RefusesAnUpdateWithNothingToSend",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            },
+            {
+              "test": "./internal/forge:TestUpdateIssue_SendsOnlyTheSetFields",
+              "failed": {
+                "at": "2026-12-01T12:27:14Z",
+                "tree": "191fb8ac47a2091e7bdf84b1927190d9e0248a02"
+              },
+              "passed": {
+                "at": "2026-12-01T12:33:26Z",
+                "tree": "14b2a7a502ef184812c5b20fc0637b5be0a14eb5"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

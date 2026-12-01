@@ -3,6 +3,7 @@ package forge
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/agent-fox-dev/aflib/issuex"
@@ -48,7 +49,7 @@ func createIssue(ctx context.Context, call *Call) (written, error) {
 		return written{}, err
 	}
 	created, err := client.CreateIssue(ctx, call.Repo(), issuex.CreateIssueRequest{
-		Title: *in.Title, Body: valueOf(in.Body), Labels: valueOf(in.Labels), Assignees: valueOf(in.Assignees),
+		Title: *in.Title, Body: valueOf(in.Body), Labels: valueOf(in.Labels), Assignees: valueOf(assignees(call, in.Assignees)),
 	})
 	if err != nil {
 		return written{}, err
@@ -97,22 +98,22 @@ func readIssueUpdate(r *http.Request, call *Call) error {
 	if u.State != nil && *u.State != IssueOpen && *u.State != IssueClosed {
 		return server.InvalidRequest("state must be open or closed")
 	}
-	if len(u.fields(KindGitHub)) == 0 {
+	if len(u.fields(true)) == 0 {
 		return server.InvalidRequest("an update must set at least one of title, body, state, labels and assignees")
 	}
 	call.Params = u
 	return nil
 }
 
-// fields are the names of the fields of u that are sent to a forge of
-// kind, sorted: on GitLab never assignees, which it does not take.
-func (u issueUpdate) fields(kind ForgeKind) []string {
+// fields are the names of the fields of u that are sent to a forge, sorted:
+// assignees only when the forge takes them by name (byName).
+func (u issueUpdate) fields(byName bool) []string {
 	var out []string
 	for _, f := range []struct {
 		name string
 		set  bool
 	}{
-		{"assignees", u.Assignees != nil && kind != KindGitLab}, {"body", u.Body != nil}, {"labels", u.Labels != nil},
+		{"assignees", u.Assignees != nil && byName}, {"body", u.Body != nil}, {"labels", u.Labels != nil},
 		{"state", u.State != nil}, {"title", u.Title != nil},
 	} {
 		if f.set {
@@ -122,13 +123,25 @@ func (u issueUpdate) fields(kind ForgeKind) []string {
 	return out
 }
 
-// refuseAssigneesAlone refuses an update of a GitLab issue that sets only
-// assignees: GitLab does not take them, which would leave nothing to send.
-func refuseAssigneesAlone(_ *http.Request, call *Call) error {
-	if call.Resolution.Kind == KindGitLab && len(call.Params.(issueUpdate).fields(KindGitLab)) == 0 {
-		return server.InvalidRequest("GitLab assigns issues by user id, not by name: an update that sets only assignees has nothing to send")
+// refuseAssigneesAlone refuses an update that sets only assignees on a
+// forge f that does not take them by name, which would leave nothing to
+// send.
+func refuseAssigneesAlone(call *Call, f issuex.Forge) error {
+	if !f.AssigneesByName && len(call.Params.(issueUpdate).fields(false)) == 0 {
+		return server.InvalidRequest(fmt.Sprintf(
+			"the forge %s does not take assignees by name: an update that sets only assignees has nothing to send", f.Name))
 	}
 	return nil
+}
+
+// assignees are the assignees of a write to the resolved forge of call:
+// none when it does not take them by name, so that they are never sent to
+// it as names.
+func assignees(call *Call, in *[]string) *[]string {
+	if f, ok := registration(call.Resolution.Kind); !ok || !f.AssigneesByName {
+		return nil
+	}
+	return in
 }
 
 // updateIssue updates the issue the request names with the fields its body
@@ -137,7 +150,8 @@ func refuseAssigneesAlone(_ *http.Request, call *Call) error {
 // the issue's web URL and the fields sent.
 func updateIssue(ctx context.Context, call *Call) (written, error) {
 	u := call.Params.(issueUpdate)
-	ev := writeEvent{number: u.number, extra: map[string]any{"fields": u.fields(call.Resolution.Kind)}}
+	u.Assignees = assignees(call, u.Assignees)
+	ev := writeEvent{number: u.number, extra: map[string]any{"fields": u.fields(true)}}
 	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{event: ev}, err

@@ -445,10 +445,14 @@ func TestWriteRoute_RefusesATextOverTheForgesLimit(t *testing.T) {
 	w := newWorld(t)
 	w.addWorkspace(t, workspace.Workspace{Slug: "demo", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
 	w.putSecret(t, "demo", workspace.SecretGitPAT, "demo-token")
 	w.putSecret(t, "gl", workspace.SecretGitPAT, "gl-token")
+	w.putSecret(t, "tf", workspace.SecretGitPAT, "tf-token")
 	w.seedIssue(ghRepo)
 	w.seedIssue(glSubWidgets)
+	w.seedIssue(tfRepo)
 
 	type length struct {
 		name, slug, text string
@@ -479,6 +483,17 @@ func TestWriteRoute_RefusesATextOverTheForgesLimit(t *testing.T) {
 	rows = append(rows,
 		row{length{"GitLab, 1,000,000 two-byte characters", "gl", strings.Repeat("é", 1_000_000), ""}, 0},
 		row{length{"GitLab, 1,000,001 characters", "gl", strings.Repeat("x", 1_000_001), "1000000"}, 0})
+	// A registered forge other than GitHub and GitLab is held to the limit
+	// it registers, on every measured route of an operation it supports:
+	// testforge does not open pull requests.
+	for i, m := range measuredTexts {
+		if m.path == "/pulls" {
+			continue
+		}
+		rows = append(rows,
+			row{length{"testforge, 1,000 characters", "tf", strings.Repeat("x", 1000), ""}, i},
+			row{length{"testforge, 1,001 characters", "tf", strings.Repeat("x", 1001), "1000"}, i})
+	}
 
 	for _, r := range rows {
 		m := measuredTexts[r.route]
