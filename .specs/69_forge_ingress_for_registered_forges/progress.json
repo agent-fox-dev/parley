@@ -3,7 +3,7 @@
   "spec_id": "69",
   "spec_name": "forge_ingress_for_registered_forges",
   "schema_version": 3,
-  "updated_at": "2026-12-01T13:33:42Z",
+  "updated_at": "2026-12-01T13:39:45Z",
   "tasks": [
     {
       "id": 1,
@@ -354,7 +354,69 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "no_red": "the delivery table has stored the forge name RecordDelivery is given since package 43, and testforge's deliveries reduce and relay since task 2 (2c4bcb8d); the added testforge rows pass without a production change",
+          "tests": [
+            {
+              "test": "./internal/forge:TestRecordDelivery_StoresItsFieldsWithoutThePayloadOrTheSecret",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_StoresTheRecordAndItsEventsTogetherAlsoWhenTheCallerLeft",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_KeepsNothingWhenAnEventCannotBeRecorded",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "no_red": "the check asks for these existing tests unchanged; duplicate handling is untouched by this package",
+          "tests": [
+            {
+              "test": "./internal/forge:TestRecordDelivery_AnswersAnIdTheWorkspaceRecordedAsADuplicate",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_RecordsOneOfConcurrentCopies",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "no_red": "the delivery log lists the stored forge name as is since package 43, and a testforge delivery is recorded under its name since task 1 (4ee478e8) and relayed since task 2 (2c4bcb8d); the added testforge item passes without a production change",
+          "tests": [
+            {
+              "test": "./internal/forge:TestDeliveryLog_ListsTheDeliveriesOfAWorkspaceNewestFirstInPages",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
