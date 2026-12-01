@@ -61,6 +61,10 @@ type Origin struct {
 	gate           chan struct{}
 	refuse         int
 	seq            int
+	// pushing is the number of pushes git is serving; pushEnded signals
+	// on pushed when it falls to 0.
+	pushing int
+	pushed  *sync.Cond
 	// untrusted, when set, is the certificate the origin serves instead of
 	// the one CAFile holds.
 	untrusted *tls.Certificate
@@ -119,6 +123,7 @@ func SmartOrigin(t testing.TB, opts ...Option) *Origin {
 func NewOrigin(t testing.TB, opts ...Option) *Origin {
 	t.Helper()
 	o := &Origin{t: t, repoPath: repoName, root: t.TempDir()}
+	o.pushed = sync.NewCond(&o.mu)
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -312,8 +317,9 @@ func (o *Origin) RejectRef(ref, message string) {
 // StallRef makes the origin's server-side hook hold every push that
 // updates ref, a full ref name such as refs/heads/patch/a, until Reject("")
 // or Close, and then refuse it, so that a push whose client gave up never
-// lands later; every other push is taken. It replaces what Reject,
-// RejectRef or an earlier StallRef set.
+// lands later, even one that reaches the hook only after the stall ended;
+// every other push is taken. It replaces what Reject, RejectRef or an
+// earlier StallRef set.
 func (o *Origin) StallRef(ref string) {
 	o.t.Helper()
 	stall := o.stallFile()
@@ -328,10 +334,31 @@ func (o *Origin) StallRef(ref string) {
 // stallFile is the file whose existence holds the pushes StallRef stalls.
 func (o *Origin) stallFile() string { return o.dir + ".stall" }
 
-// releaseStalled lets the pushes StallRef holds end, refused.
+// releaseStalled lets the pushes StallRef holds end, refused. It returns
+// once git has ended every push it was serving, so that the hook is still
+// there to refuse a push that had not reached it yet, as on a loaded
+// machine one whose client gave up may not have: otherwise that push would
+// land after the stall ended, under the next push of the test.
 func (o *Origin) releaseStalled() {
-	if err := os.Remove(o.stallFile()); err != nil && !os.IsNotExist(err) {
-		o.t.Errorf("origin: %v", err)
+	if err := os.Remove(o.stallFile()); err != nil {
+		if !os.IsNotExist(err) {
+			o.t.Errorf("origin: %v", err)
+		}
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for o.pushing > 0 {
+		o.pushed.Wait()
+	}
+}
+
+// pushEnded counts a push git has ended serving.
+func (o *Origin) pushEnded() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pushing--; o.pushing == 0 {
+		o.pushed.Broadcast()
 	}
 }
 
@@ -388,7 +415,7 @@ func (o *Origin) Close() {
 func (o *Origin) serve(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
 	o.requests++
-	gate, refuse := o.gate, o.refuse
+	gate, refuse, files := o.gate, o.refuse, o.files
 	user, password := o.user, o.password
 	o.mu.Unlock()
 	if gate != nil {
@@ -410,7 +437,13 @@ func (o *Origin) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	o.files.ServeHTTP(w, r)
+	if strings.HasSuffix(r.URL.Path, "/git-receive-pack") {
+		o.mu.Lock()
+		o.pushing++
+		o.mu.Unlock()
+		defer o.pushEnded()
+	}
+	files.ServeHTTP(w, r)
 }
 
 // backend is git http-backend serving the origin's repository, which it
