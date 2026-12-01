@@ -165,7 +165,7 @@ func TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge(t *testing
 		{name: "an unknown upstream forge names its setting", slug: "upstream-unknown", path: "/forge/repository?target=upstream", status: 422,
 			errorType: forge.ErrorTypeUnknown, contains: []string{"code.example.com", forge.SettingUpstreamKind, forge.SettingUpstreamAPIURL}},
 		{name: "a kind setting naming no registered forge, whatever the API URL and the host", slug: "retired", path: "/issues", status: 422,
-			errorType: forge.ErrorTypeUnknown, contains: []string{forge.SettingKind, "retired"}},
+			errorType: forge.ErrorTypeUnknown, contains: []string{forge.SettingKind, `"retired"`, "no forge is registered"}},
 		{name: "an invalid API URL before the kind setting", slug: "kind-invalid-api", path: "/issues", status: 422,
 			errorType: forge.ErrorTypeAPIURLInvalid, contains: []string{forge.SettingAPIURL}},
 		{name: "a remote naming no repository before the kind setting", slug: "kind-one-segment", path: "/issues", status: 422,

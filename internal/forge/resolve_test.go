@@ -88,6 +88,9 @@ func TestAPIURL_UsesTheSettingElseTheForgesDefault(t *testing.T) {
 		{forge.KindGitLab, "https://code.example.com/gitlab", "any", "https://code.example.com/gitlab/api/v4"},
 		{forgetest.TestForge, "https://tf.example.com/api/", "any", "https://tf.example.com/api"},
 		{forgetest.TestForge, "", "tf.example.com", "https://tf.example.com/testforge/api"},
+		// An IPv6 literal, as a remote URL's host gives it, stays whole.
+		{forge.KindGitHub, "", "::1", "https://[::1]/api/v3"},
+		{forge.KindGitLab, "", "2001:db8::1", "https://[2001:db8::1]/api/v4"},
 	}
 	for _, c := range cases {
 		if got := forge.APIURL(c.kind, c.setting, c.host); got != c.want {
@@ -202,12 +205,12 @@ func TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost(t *testing.T) {
 	}{
 		{"the kind setting on a host naming no forge", "gitlab", "", "code.example.com", forge.KindGitLab},
 		{"the kind setting over the API URL and the host", "gitlab", "https://api.github.com", "github.com", forge.KindGitLab},
-		{"the kind setting naming a forge registered later", forgetest.TestForge, "", "github.com", forgetest.TestForge},
+		{"the kind setting naming a forge registered beside GitHub and GitLab", forgetest.TestForge, "", "github.com", forgetest.TestForge},
 		{"an API URL naming one forge over the host", "", "https://gitlab.example.com/api/v4", "github.internal", forge.KindGitLab},
-		{"an API URL naming a forge registered later", "", "https://tf.example.com/testforge/api", "github.com", forgetest.TestForge},
+		{"an API URL naming a forge registered beside GitHub and GitLab", "", "https://tf.example.com/testforge/api", "github.com", forgetest.TestForge},
 		{"the host when the API URL names none", "", "https://api.example.com", "gitlab.com", forge.KindGitLab},
 		{"the host when the API URL names two", "", "https://gitlab.example.com/github-mirror", "github.com", forge.KindGitHub},
-		{"a host naming a forge registered later", "", "", "testforge.example.com", forgetest.TestForge},
+		{"a host naming a forge registered beside GitHub and GitLab", "", "", "testforge.example.com", forgetest.TestForge},
 	}
 	for _, c := range cases {
 		remote := new("https://" + c.host + "/acme/widgets.git")

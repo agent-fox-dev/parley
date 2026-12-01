@@ -115,9 +115,22 @@ func registration(kind ForgeKind) (issuex.Forge, bool) {
 }
 
 // normHost is a host as a registered forge's host rule takes it: in lower
-// case, without a port and without a leading www.
+// case, without a port and without a leading www. An IPv6 literal is kept
+// whole, in the brackets a URL writes it in: cut at its first colon, it
+// would name another host, or none, and a forge's default API URL would
+// send the workspace's credential there.
 func normHost(host string) string {
-	host, _, _ = strings.Cut(strings.ToLower(host), ":")
+	host = strings.ToLower(host)
+	switch {
+	case strings.HasPrefix(host, "["):
+		if end := strings.IndexByte(host, ']'); end > 0 {
+			return host[:end+1]
+		}
+		return host
+	case strings.Count(host, ":") > 1:
+		return "[" + host + "]"
+	}
+	host, _, _ = strings.Cut(host, ":")
 	return strings.TrimPrefix(host, "www.")
 }
 
