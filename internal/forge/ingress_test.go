@@ -21,7 +21,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/aflib/issuex"
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -240,6 +242,7 @@ func TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage(t *testing.T) {
 	body := ghIssue("opened", nil)
 	gh := ghHeaders("d1", "issues", hookSecret, body)
 	gl := glHeaders("d1", "Issue Hook", hookSecret)
+	tf := forgetest.TestForgeHeaders("d1", "issue", hookSecret)
 	cases := []struct {
 		name   string
 		header http.Header
@@ -255,6 +258,8 @@ func TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage(t *testing.T) {
 		{"a signature without its prefix", withHeader(gh, "X-Hub-Signature-256", strings.TrimPrefix(signature(hookSecret, body), "sha256="))},
 		{"the right signature twice", withHeader(gh, "X-Hub-Signature-256", signature(hookSecret, body), signature(hookSecret, body))},
 		{"a wrong signature beside the right GitLab token", withHeader(withHeader(gh, "X-Hub-Signature-256", signature("another-secret-0123456", body)), "X-Gitlab-Token", hookSecret)},
+		{"a wrong testforge token", withHeader(tf, forgetest.TestForgeTokenHeader, "not-the-secret-at-all")},
+		{"the testforge token twice", withHeader(tf, forgetest.TestForgeTokenHeader, hookSecret, hookSecret)},
 	}
 	var first []byte
 	for _, c := range cases {
@@ -333,6 +338,111 @@ func TestIngress_RecordsAnAuthenticatedDeliveryOfEitherForgeAndAnswersItsOutcome
 	}
 }
 
+// sigForge is a forge that signs its deliveries as GitHub does, with
+// GitHub's signature header, registered after GitHub once in the process by
+// registerSigForge.
+const sigForge = "hubsig"
+
+var registerSigForge = sync.OnceFunc(func() {
+	f := forgetest.Registration(sigForge)
+	f.Webhook = forgetest.GitHubWebhook()
+	issuex.Register(f)
+})
+
+func TestIngress_AsksTheWorkspacesForgesFirst(t *testing.T) {
+	t.Parallel()
+	registerSigForge()
+	w := newDeliveryWorld(t, deliveryTime, nil)
+	gh, gl := new("https://github.com/acme/widgets.git"), new("https://gitlab.com/acme/widgets.git")
+	plain := new("https://code.example.com/acme/widgets.git")
+	ghBody, glBody := ghIssue("opened", nil), glIssueOpen("acme/widgets")
+	tfBody := forgetest.TestForgePayload("acme/widgets", "kim", issuex.Event{Kind: issuex.EventIssue, Action: "opened", Number: 7})
+	signed := ghHeaders("d1", "issues", hookSecret, ghBody)
+	// Both GitHub's signature and GitLab's token, each valid, with the id
+	// and event name of a GitLab delivery.
+	both := withHeader(glHeaders("d1", "Issue Hook", hookSecret), "X-Hub-Signature-256", signature(hookSecret, glBody))
+	cases := []struct {
+		name   string
+		ws     workspace.Workspace
+		header http.Header
+		body   []byte
+		want   forge.ForgeKind
+	}{
+		{"GitHub's delivery on GitHub", workspace.Workspace{GitURL: gh}, signed, ghBody, forge.KindGitHub},
+		{"GitLab's delivery on GitHub", workspace.Workspace{GitURL: gh}, glHeaders("d1", "Issue Hook", hookSecret), glBody, forge.KindGitLab},
+		{"both forges' headers on GitLab", workspace.Workspace{GitURL: gl}, both, glBody, forge.KindGitLab},
+		{"GitHub's delivery on a host no forge names", workspace.Workspace{GitURL: plain}, signed, ghBody, forge.KindGitHub},
+		{"testforge's delivery to a carry-patch workspace with its upstream on testforge",
+			workspace.Workspace{GitURL: gh, Mode: workspace.ModeCarryPatch, UpstreamURL: plain,
+				Settings: settings(forge.SettingUpstreamKind, forgetest.TestForge)},
+			forgetest.TestForgeHeaders("d1", "issue", hookSecret), tfBody, forgetest.TestForge},
+		{"GitHub's signature on a workspace of a forge that signs as GitHub does",
+			workspace.Workspace{GitURL: plain, Settings: settings(forge.SettingKind, sigForge)}, signed, ghBody, sigForge},
+		{"GitHub's signature on a carry-patch workspace whose upstream alone resolves to a forge that signs as GitHub does",
+			workspace.Workspace{GitURL: plain, Mode: workspace.ModeCarryPatch, UpstreamURL: plain,
+				Settings: settings(forge.SettingUpstreamKind, sigForge)}, signed, ghBody, sigForge},
+		{"GitHub's signature on a workspace whose forge setting names such a forge beside an invalid API URL",
+			workspace.Workspace{GitURL: plain, Settings: settings(forge.SettingKind, sigForge, forge.SettingAPIURL, "http://x")}, signed, ghBody, forge.KindGitHub},
+		{"GitHub's signature on a workspace whose forge setting names no registered forge",
+			workspace.Workspace{GitURL: plain, Settings: settings(forge.SettingKind, "nosuch")}, signed, ghBody, forge.KindGitHub},
+		{"GitHub's signature on a standard workspace whose upstream setting names such a forge",
+			workspace.Workspace{GitURL: plain, UpstreamURL: plain, Settings: settings(forge.SettingUpstreamKind, sigForge)}, signed, ghBody, forge.KindGitHub},
+	}
+	for i, c := range cases {
+		slug := fmt.Sprintf("w%d", i)
+		c.ws.Slug = slug
+		w.addWorkspace(t, c.ws)
+		w.putSecret(t, slug, forge.SecretWebhook, hookSecret)
+		status, answer := w.deliver(t, slug, c.header, bytes.NewReader(c.body))
+		if status != http.StatusAccepted {
+			t.Errorf("%s = %d %s, want 202", c.name, status, answer)
+			continue
+		}
+		if d := w.delivery(t, slug, "d1"); d.Forge != c.want {
+			t.Errorf("%s: the delivery is recorded under the forge %s, want %s", c.name, d.Forge, c.want)
+		}
+	}
+}
+
+func TestIngress_ResolvesTheForgesWithoutACredentialOrARequest(t *testing.T) {
+	t.Parallel()
+	reads := &readLog{}
+	w := newDeliveryWorld(t, deliveryTime, func(_ *world, d *forge.Deps) {
+		d.Secrets = loggedSecrets{SecretReader: d.Secrets, log: reads}
+	})
+	w.addWorkspace(t, workspace.Workspace{Slug: "cp", Mode: workspace.ModeCarryPatch,
+		GitURL: new("https://github.com/acme/widgets.git"), UpstreamURL: new("https://github.com/upstream/widgets.git")})
+	for name, value := range map[string]string{forge.SecretWebhook: hookSecret, "GIT_PAT": "origin-pat", "UPSTREAM_GIT_PAT": "upstream-pat"} {
+		w.putSecret(t, "cp", name, value)
+	}
+	ghBody := ghIssue("opened", nil)
+	tfBody := forgetest.TestForgePayload("acme/widgets", "kim", issuex.Event{Kind: issuex.EventIssue, Action: "opened", Number: 7})
+	// A GitHub delivery is taken by the origin's forge, testforge's only
+	// after every forge was asked.
+	for _, c := range []struct {
+		name   string
+		header http.Header
+		body   []byte
+	}{
+		{"a GitHub delivery", ghHeaders("d1", "issues", hookSecret, ghBody), ghBody},
+		{"a testforge delivery", forgetest.TestForgeHeaders("t1", "issue", hookSecret), tfBody},
+	} {
+		reads.take()
+		sent := w.fake.Count()
+		status, answer := w.deliver(t, "cp", c.header, bytes.NewReader(c.body))
+		if status != http.StatusAccepted {
+			t.Errorf("%s = %d %s, want 202", c.name, status, answer)
+		}
+		want := []string{"secret workspace/cp/" + forge.SecretWebhook}
+		if got := reads.take(); !slices.Equal(got, want) {
+			t.Errorf("%s read %q, want %q", c.name, got, want)
+		}
+		if n := w.fake.Count() - sent; n != 0 {
+			t.Errorf("%s sent %d requests to the forge, want none", c.name, n)
+		}
+	}
+}
+
 // padded is a JSON object of exactly n bytes.
 func padded(n int) []byte {
 	const head, tail = `{"zen":"`, `"}`
@@ -359,6 +469,9 @@ func TestIngress_RefusesABodyOverTheLimit(t *testing.T) {
 		{"GitHub, chunked", expect(ghHeaders("g3", "ping", hookSecret, over)), io.MultiReader(bytes.NewReader(over)), http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{"GitLab, token right", expect(glHeaders("l1", "Push Hook", hookSecret)), bytes.NewReader(over), http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{"GitLab, token wrong", expect(glHeaders("l2", "Push Hook", "not-the-secret-at-all")), bytes.NewReader(over), http.StatusUnauthorized, "unauthenticated"},
+		{"testforge, token right", expect(forgetest.TestForgeHeaders("t1", "issue", hookSecret)), bytes.NewReader(over), http.StatusRequestEntityTooLarge, "payload_too_large"},
+		{"testforge, token wrong", expect(forgetest.TestForgeHeaders("t2", "issue", "not-the-secret-at-all")), bytes.NewReader(over), http.StatusUnauthorized, "unauthenticated"},
+		{"testforge, token twice", expect(withHeader(forgetest.TestForgeHeaders("t3", "issue", hookSecret), forgetest.TestForgeTokenHeader, hookSecret, hookSecret)), bytes.NewReader(over), http.StatusUnauthorized, "unauthenticated"},
 	}
 	for _, c := range cases {
 		status, answer := w.deliver(t, "demo", c.header, c.body)
@@ -377,6 +490,7 @@ func TestIngress_RefusesADeliveryWithoutAValidIdOrEventName(t *testing.T) {
 	body := ghIssue("opened", nil)
 	gh := ghHeaders("d1", "issues", hookSecret, body)
 	gl := glHeaders("u1", "Issue Hook", hookSecret)
+	tf := forgetest.TestForgeHeaders("t1", "issue", hookSecret)
 	cases := []struct {
 		name   string
 		header http.Header
@@ -397,6 +511,9 @@ func TestIngress_RefusesADeliveryWithoutAValidIdOrEventName(t *testing.T) {
 		{"an id with é", withHeader(gh, "X-GitHub-Delivery", "café"), http.StatusBadRequest, false},
 		{"an id of 255 characters", withHeader(gh, "X-GitHub-Delivery", strings.Repeat("a", 255)), http.StatusAccepted, false},
 		{"an id with a space", withHeader(gh, "X-GitHub-Delivery", "a b"), http.StatusAccepted, false},
+		{"testforge without X-Testforge-Delivery", withHeader(tf, forgetest.TestForgeDeliveryHeader), http.StatusBadRequest, false},
+		{"testforge with an id of 256 characters", withHeader(tf, forgetest.TestForgeDeliveryHeader, strings.Repeat("a", 256)), http.StatusBadRequest, false},
+		{"testforge without X-Testforge-Event", withHeader(tf, forgetest.TestForgeEventHeader), http.StatusBadRequest, false},
 	}
 	for _, c := range cases {
 		var status int
@@ -418,8 +535,17 @@ func TestIngress_RefusesADeliveryWithoutAValidIdOrEventName(t *testing.T) {
 		}
 		if c.status == http.StatusAccepted {
 			wantOutcome(t, c.name, status, answer, forge.OutcomeRelayed)
-		} else {
-			wantRefusal(t, c.name, status, answer, http.StatusBadRequest, "invalid_request")
+			continue
+		}
+		wantRefusal(t, c.name, status, answer, http.StatusBadRequest, "invalid_request")
+		// The refusal names the header that is wrong, in the words it has
+		// whatever the forge.
+		want := "the delivery id header is missing, empty, longer than 255 characters or holds a character outside space to ~"
+		if strings.Contains(c.name, "Event") {
+			want = "the delivery's event name header is missing or empty"
+		}
+		if e := errorOf(t, answer); e.Message != want {
+			t.Errorf("%s: message %q, want %q", c.name, e.Message, want)
 		}
 	}
 	if n := w.deliveryCount(t); n != 2 {

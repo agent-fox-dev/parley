@@ -3,11 +3,164 @@
   "spec_id": "69",
   "spec_name": "forge_ingress_for_registered_forges",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T13:24:22Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "the rows without a recognised header were refused 401 with the one message before: the hub refused every delivery without GitHub's signature or GitLab's token header, and the testforge rows added here (a wrong token, the token twice) were refused the same way as unrecognised",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_ResolvesTheForgesWithoutACredentialOrARequest",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "no_red": "unchanged existing test: the ingress answered the one not-found body for the three cases before asking for a scheme, and still does",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AnswersTheSameNotFoundForAWorkspaceWithoutAWebhook",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesABodyOverTheLimit",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesABodyOverTheLimit",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the GitHub and GitLab rows are unchanged and passed before; the testforge rows added (a wrong token, the token twice) were 401 with the one message before too, as a delivery no scheme of the hub recognised",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesADeliveryWithoutAValidIdOrEventName",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
