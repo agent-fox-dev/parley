@@ -411,8 +411,6 @@ func noneHolds(t *testing.T, sources, needles map[string][]byte) {
 	}
 }
 
-func ptr(s string) *string { return &s }
-
 // equalPtr reports whether a and b are both nil or point to equal strings.
 func equalPtr(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 

@@ -218,8 +218,6 @@ func controlRecord(integration, gitURL *string) workspace.Workspace {
 	}
 }
 
-func ptr(s string) *string { return &s }
-
 func newControl(t *testing.T, rec workspace.Workspace, settings map[string]any, patches ...carrypatch.Patch) *controlFixture {
 	t.Helper()
 	f := &controlFixture{
@@ -286,13 +284,13 @@ func TestPushControl_RefusesEveryWriteOfTheIntegrationBranchWithoutReadingThePat
 		integration *string
 		ref, want   string
 	}{
-		{"deploy", ptr("deploy"), "refs/heads/deploy", deployMsg},
-		{"release/int", ptr("release/int"), "refs/heads/release/int",
+		{"deploy", new("deploy"), "refs/heads/deploy", deployMsg},
+		{"release/int", new("release/int"), "refs/heads/release/int",
 			"integration branch release/int is maintained by the hub; push a patch branch and rebuild instead"},
 		{"none recorded", nil, "refs/heads/deploy", deployMsg},
 	} {
 		for _, s := range allSettings {
-			f := newControl(t, controlRecord(rec.integration, ptr("https://example.test/acme/demo.git")), s.values(),
+			f := newControl(t, controlRecord(rec.integration, new("https://example.test/acme/demo.git")), s.values(),
 				controlPatch("patch/a", carrypatch.StatusActive, 1))
 			f.patches.forbidden = true
 			for _, u := range allUpdates {
@@ -312,7 +310,7 @@ func TestPushControl_AllowsWhatIsNeitherTheIntegrationBranchNorALivePatchBranch(
 	t.Parallel()
 	for _, ref := range []string{"refs/tags/deploy", "refs/notes/deploy", "refs/heads/patch/old", "refs/heads/feature/x", "refs/heads/deploy-2"} {
 		for _, u := range []controlUpdate{updCreate, updFF, updDelete} {
-			f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")),
+			f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")),
 				controlSettings{"origin", false}.values(),
 				controlPatch("patch/a", carrypatch.StatusActive, 1), controlPatch("patch/old", carrypatch.StatusDeleted, 0))
 			wantAllowed(t, ref+" "+u.name, f.decide(t, allCallers[1].caller, u.of(ref)), false)
@@ -333,7 +331,7 @@ func TestPushControl_AllowsEveryWriteOfAPatchBranchWhenTheHubIsItsAuthority(t *t
 	}
 	for _, forward := range []bool{false, true} {
 		s := controlSettings{"hub", forward}
-		f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")), s.values(), patches...)
+		f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")), s.values(), patches...)
 		want := slices.Clone(patches)
 		for _, p := range patches {
 			for _, u := range allUpdates {
@@ -359,7 +357,7 @@ func TestPushControl_RefusesAPatchBranchSyncedFromOriginWithItsURLWithoutUserInf
 		{"https://bot:s3cret@example.test/acme/demo.git", "https://example.test/acme/demo.git"},
 		{"git@example.test:acme/demo.git", "git@example.test:acme/demo.git"},
 	} {
-		f := newControl(t, controlRecord(ptr("deploy"), ptr(tc.gitURL)), controlSettings{"origin", false}.values(),
+		f := newControl(t, controlRecord(new("deploy"), new(tc.gitURL)), controlSettings{"origin", false}.values(),
 			controlPatch("patch/a", carrypatch.StatusActive, 1))
 		want := "branch is synced from origin; push to " + tc.shown + " instead"
 		for _, u := range allUpdates {
@@ -377,7 +375,7 @@ func TestPushControl_RefusesAPatchBranchSyncedFromOriginWithItsURLWithoutUserInf
 
 func TestPushControl_ReadsThePatchSettingsAtEveryDecision(t *testing.T) {
 	t.Parallel()
-	f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")), map[string]any{},
+	f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")), map[string]any{},
 		controlPatch("patch/a", carrypatch.StatusActive, 1))
 	u := updFF.of("refs/heads/patch/a")
 	owner := allCallers[1].caller
@@ -399,7 +397,7 @@ func TestPushControl_ReadsThePatchSettingsAtEveryDecision(t *testing.T) {
 func TestPushControl_ForwardsAPatchBranchSyncedFromOriginOnlyAfterDeciding(t *testing.T) {
 	t.Parallel()
 	for _, u := range []controlUpdate{updCreate, updFF, updForced} {
-		f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")), controlSettings{"origin", true}.values(),
+		f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")), controlSettings{"origin", true}.values(),
 			controlPatch("patch/a", carrypatch.StatusActive, 1))
 		d := f.decide(t, allCallers[2].caller, u.of("refs/heads/patch/a"))
 		wantAllowed(t, u.name, d, true)
@@ -422,7 +420,7 @@ func TestPushControl_ForwardsAPatchBranchSyncedFromOriginOnlyAfterDeciding(t *te
 		}
 	}
 
-	f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")), controlSettings{"origin", true}.values(),
+	f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")), controlSettings{"origin", true}.values(),
 		controlPatch("patch/a", carrypatch.StatusActive, 1))
 	wantRefused(t, "delete", f.decide(t, allCallers[1].caller, updDelete.of("refs/heads/patch/a")),
 		"branch is synced from origin; delete it on origin instead", pushrule.ErrorTypePatchBranch)
@@ -458,7 +456,7 @@ func TestPushControl_FailsInsteadOfAllowingWhenItCannotDecide(t *testing.T) {
 		{"patch list unreadable, integration branch", "refs/heads/deploy", func(f *controlFixture) { f.patches.err = fault },
 			"integration branch deploy is maintained by the hub; push a patch branch and rebuild instead", pushrule.ErrorTypeIntegrationBranch, false},
 	} {
-		f := newControl(t, controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git")), controlSettings{"hub", false}.values(),
+		f := newControl(t, controlRecord(new("deploy"), new("https://example.test/acme/demo.git")), controlSettings{"hub", false}.values(),
 			controlPatch("patch/a", carrypatch.StatusActive, 1))
 		tc.breakIt(f)
 		u := updCreate.of(tc.ref)

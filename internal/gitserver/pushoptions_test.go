@@ -36,8 +36,6 @@ func (s *sessionStub) Check(_ context.Context, caller gitserver.PushCaller, id, 
 	return strings.ToLower(id), nil
 }
 
-func ptr(s string) *string { return &s }
-
 // numbered returns n options prefix1 .. prefixN.
 func numbered(prefix string, n int) []string {
 	opts := make([]string, n)
@@ -63,17 +61,17 @@ func TestValidatePushOptions_AcceptsWellFormedOptions(t *testing.T) {
 	}{
 		{"none", nil, gitserver.PushOptions{}},
 		{"change", []string{"parley.change"}, gitserver.PushOptions{Change: true}},
-		{"target implies change", []string{"parley.target=release"}, gitserver.PushOptions{Change: true, Target: ptr("release")}},
+		{"target implies change", []string{"parley.target=release"}, gitserver.PushOptions{Change: true, Target: new("release")}},
 		{"draft and change", []string{"parley.draft", "parley.change"}, gitserver.PushOptions{Change: true, Draft: true}},
-		{"value split at the first =", []string{"parley.title=a=b"}, gitserver.PushOptions{Title: ptr("a=b")}},
-		{"title of 200 characters", []string{"parley.title=" + title200}, gitserver.PushOptions{Title: ptr(title200)}},
-		{"option of 1024 bytes", []string{"parley.intent=" + intent}, gitserver.PushOptions{Intent: ptr(intent)}},
+		{"value split at the first =", []string{"parley.title=a=b"}, gitserver.PushOptions{Title: new("a=b")}},
+		{"title of 200 characters", []string{"parley.title=" + title200}, gitserver.PushOptions{Title: new(title200)}},
+		{"option of 1024 bytes", []string{"parley.intent=" + intent}, gitserver.PushOptions{Intent: new(intent)}},
 		{"other options ignored", []string{"ci.skip", "other=1", "parley.change"}, gitserver.PushOptions{Change: true}},
 		{"16 options", all, gitserver.PushOptions{
-			Change: true, Target: ptr("release"), Title: ptr("t"), Intent: ptr("i"),
-			Draft: true, SessionID: ptr(strings.ToLower(sessionID)),
+			Change: true, Target: new("release"), Title: new("t"), Intent: new("i"),
+			Draft: true, SessionID: new(strings.ToLower(sessionID)),
 		}},
-		{"session the linker accepts", []string{"parley.session=" + sessionID}, gitserver.PushOptions{SessionID: ptr(strings.ToLower(sessionID))}},
+		{"session the linker accepts", []string{"parley.session=" + sessionID}, gitserver.PushOptions{SessionID: new(strings.ToLower(sessionID))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, refusal, err := gitserver.ValidatePushOptions(context.Background(), tc.opts, gitserver.PushCaller{UserID: "U"}, "demo", &sessionStub{})
@@ -188,7 +186,7 @@ func TestValidatePushOptions_RefusesASessionTheLinkerDoesNotAccept(t *testing.T)
 func TestPushOptionsStage_AnswersWithTheRefusalOrTheSessionAndOpening(t *testing.T) {
 	repo := workspace.Workspace{Slug: "demo", Kind: access.KindRepository}
 	fork := func(auto bool) workspace.Workspace {
-		return workspace.Workspace{Slug: "demo--t1", Kind: access.KindFork, ParentSlug: ptr("demo"), AutoChange: &auto}
+		return workspace.Workspace{Slug: "demo--t1", Kind: access.KindFork, ParentSlug: new("demo"), AutoChange: &auto}
 	}
 	for _, c := range []struct {
 		name    string
@@ -199,7 +197,7 @@ func TestPushOptionsStage_AnswersWithTheRefusalOrTheSessionAndOpening(t *testing
 	}{
 		{"no option", repo, nil, nil, gitserver.OptionsAnswer{}},
 		{"a change asked for in a session", repo, []string{"parley.session=ABC", "parley.change"}, nil,
-			gitserver.OptionsAnswer{SessionID: ptr("abc"), OpensChange: true}},
+			gitserver.OptionsAnswer{SessionID: new("abc"), OpensChange: true}},
 		{"a target", repo, []string{"parley.target=release"}, nil, gitserver.OptionsAnswer{OpensChange: true}},
 		{"a fork that opens changes", fork(true), nil, nil, gitserver.OptionsAnswer{OpensChange: true}},
 		{"a fork that does not", fork(false), nil, nil, gitserver.OptionsAnswer{}},

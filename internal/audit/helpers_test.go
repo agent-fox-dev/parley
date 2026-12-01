@@ -257,8 +257,6 @@ func keysOf(t *testing.T, pages ...page) []key {
 	return keys
 }
 
-func ptr[T any](v T) *T { return &v }
-
 // jsonEqual reports whether a and b are the same JSON value.
 func jsonEqual(a, b json.RawMessage) bool {
 	var x, y any

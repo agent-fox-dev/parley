@@ -56,8 +56,8 @@ func TestRecord_JSONForm(t *testing.T) {
 	}{
 		{
 			name: "every field set, session_id in upper case",
-			in: Input{Type: "parley.sandbox.create", Workspace: ptr("api"), ActorType: "pat", ActorID: ptr("u_1"),
-				ResourceType: "sandbox", ResourceID: "s1", SessionID: ptr("0F8FAD5B-D9CB-469F-A165-70867728950E"),
+			in: Input{Type: "parley.sandbox.create", Workspace: new("api"), ActorType: "pat", ActorID: new("u_1"),
+				ResourceType: "sandbox", ResourceID: "s1", SessionID: new("0F8FAD5B-D9CB-469F-A165-70867728950E"),
 				Metadata: map[string]any{"profile": "agent", "ttl": "4h"}},
 			metadata: `{"profile":"agent","ttl":"4h"}`,
 		},
@@ -69,7 +69,7 @@ func TestRecord_JSONForm(t *testing.T) {
 		},
 		{
 			name: "nested metadata object",
-			in: Input{Type: "parley.change.land", Workspace: ptr("api"), ActorType: "api_key", ActorID: ptr("u_2"),
+			in: Input{Type: "parley.change.land", Workspace: new("api"), ActorType: "api_key", ActorID: new("u_2"),
 				ResourceType: "change", ResourceID: "42", Metadata: json.RawMessage(`{"target": {"branch": "main", "commits": [1, 2]}}`)},
 			null:     []string{"session_id"},
 			metadata: `{"target":{"branch":"main","commits":[1,2]}}`,
@@ -136,9 +136,9 @@ func TestEmit_RejectsInvalidInput(t *testing.T) {
 		{"empty resource_id", with(func(in *Input) { in.ResourceID = "" }), "resource_id"},
 		{"unknown actor_type", with(func(in *Input) { in.ActorType = "user" }), "actor_type"},
 		{"actor_id for the system", with(func(in *Input) { in.ActorType = "system" }), "actor_id"},
-		{"empty actor_id for a PAT", with(func(in *Input) { in.ActorID = ptr("") }), "actor_id"},
-		{"session_id that is not a UUID", with(func(in *Input) { in.SessionID = ptr("abc") }), "session_id"},
-		{"empty workspace", with(func(in *Input) { in.Workspace = ptr("") }), "workspace"},
+		{"empty actor_id for a PAT", with(func(in *Input) { in.ActorID = new("") }), "actor_id"},
+		{"session_id that is not a UUID", with(func(in *Input) { in.SessionID = new("abc") }), "session_id"},
+		{"empty workspace", with(func(in *Input) { in.Workspace = new("") }), "workspace"},
 		{"metadata that is a JSON array", with(func(in *Input) { in.Metadata = json.RawMessage(`["a"]`) }), "metadata"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestRecord_EveryResourceFamilyPassesThrough(t *testing.T) {
 	t.Parallel()
 	const session = "0f8fad5b-d9cb-469f-a165-70867728950e"
 	pat := func(typ, rtype, rid string, meta string) Input {
-		return Input{Type: typ, Workspace: ptr("api"), ActorType: ActorPAT, ActorID: ptr("u_1"),
+		return Input{Type: typ, Workspace: new("api"), ActorType: ActorPAT, ActorID: new("u_1"),
 			ResourceType: rtype, ResourceID: rid, Metadata: json.RawMessage(meta)}
 	}
 	system := func(typ, rtype, rid string, meta string) Input {
@@ -192,7 +192,7 @@ func TestRecord_EveryResourceFamilyPassesThrough(t *testing.T) {
 		in.ActorType, in.ActorID = ActorForge, nil
 		return in
 	}
-	withSession := func(in Input) Input { in.SessionID = ptr(session); return in }
+	withSession := func(in Input) Input { in.SessionID = new(session); return in }
 	noWorkspace := func(in Input) Input { in.Workspace = nil; return in }
 	for _, in := range []Input{
 		pat("parley.workspace.create", "workspace", "api", `{"default_branch":"main","kind":"repository"}`),

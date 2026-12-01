@@ -71,7 +71,7 @@ func newQueryWorld(t *testing.T) *queryWorld {
 	// h2, a3 and a4 share a second, and so do h3 and h4.
 	shapeEvent := w.hubEvent(t, "h1", sec(0), event.Input{
 		Type: "parley.workspace.sync", Workspace: ws("ws1"), ActorType: event.ActorAPIKey, ActorID: &alice,
-		ResourceType: "workspace", ResourceID: "ws1", SessionID: ptr(session), Metadata: map[string]any{"commit": "abc"},
+		ResourceType: "workspace", ResourceID: "ws1", SessionID: new(session), Metadata: map[string]any{"commit": "abc"},
 	})
 	w.runEvent(t, "a1", "ws1", runA, "2026-06-01T13:59:58.123456+02:00",
 		map[string]any{"event_type": "tool.started", "payload": map[string]any{"k": "v"}})

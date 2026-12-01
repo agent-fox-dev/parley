@@ -49,8 +49,8 @@ func TestEmit_CommitsWithStateChange(t *testing.T) {
 		t.Errorf("time = %v, want %v", got.Time, want)
 	}
 	want := Record{
-		Seq: 1, ID: got.ID, Type: "parley.change.land", Time: got.Time, Workspace: ptr("api"),
-		ActorType: "pat", ActorID: ptr("u_1"), ResourceType: "change", ResourceID: "42",
+		Seq: 1, ID: got.ID, Type: "parley.change.land", Time: got.Time, Workspace: new("api"),
+		ActorType: "pat", ActorID: new("u_1"), ResourceType: "change", ResourceID: "42",
 		Action: "land", Metadata: json.RawMessage(`{}`),
 	}
 	if !reflect.DeepEqual(got, want) {

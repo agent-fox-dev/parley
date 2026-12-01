@@ -304,7 +304,7 @@ func TestSecretsFromTheShell_StoreUpdateAndRemoveAWorkspaceSecret(t *testing.T) 
 	var types []string
 	for _, rec := range recs {
 		if strings.HasPrefix(rec.Type, "parley.secret.") {
-			if rec.ResourceID != "GIT_PAT" || !equalPtr(rec.Workspace, ptr("acme")) {
+			if rec.ResourceID != "GIT_PAT" || !equalPtr(rec.Workspace, new("acme")) {
 				t.Errorf("event %s is about %s in %v, want GIT_PAT in acme", rec.Type, rec.ResourceID, rec.Workspace)
 			}
 			types = append(types, rec.Type)

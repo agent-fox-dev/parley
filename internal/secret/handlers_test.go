@@ -347,7 +347,7 @@ func TestSecretChanges_WriteAnEventNamingTheStoredKey(t *testing.T) {
 	w := newWorld(t)
 	pat := w.IssuePAT(t, identity.PATSpec{UserID: w.ownerID, Permissions: []string{"secrets:write"}})
 	two := entries(map[string]any{"key": "Z_one", "value": "1"}, map[string]any{"key": "A_two"})
-	created, acme := []string{"Z_one", "A_two"}, ptr("acme")
+	created, acme := []string{"Z_one", "A_two"}, new("acme")
 	// Each step is a change and the events it writes, one per key, in order.
 	steps := []struct {
 		cred, method, path     string
