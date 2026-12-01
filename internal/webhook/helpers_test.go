@@ -599,13 +599,14 @@ func (w *world) settled(t *testing.T, id string) bool {
 }
 
 // retrying waits until the pending delivery of the subscription id has had
-// attempts attempts and has its next one scheduled, and returns it.
+// attempts attempts and has its next one scheduled, and the loop waits for
+// it, and returns it.
 func (w *world) retrying(t *testing.T, id string, attempts int) deliveryRow {
 	t.Helper()
 	var d deliveryRow
 	hubtest.Eventually(t, fmt.Sprintf("attempt %d to fail and the next to be scheduled", attempts), func() bool {
 		for _, r := range w.deliveries(t, id) {
-			if r.status == "pending" && r.attempts == attempts && r.nextAttemptAt.Valid {
+			if r.status == "pending" && r.attempts == attempts && r.nextAttemptAt.Valid && w.waitsFor(r.nextAttemptAt.Int64) {
 				d = r
 				return true
 			}
@@ -613,6 +614,15 @@ func (w *world) retrying(t *testing.T, id string, attempts int) deliveryRow {
 		return false
 	})
 	return d
+}
+
+// waitsFor reports whether the clock has reached the stored time at, or a
+// timer waits for it. The loop records the next attempt before it arms the
+// timer for it, from a reading of the clock it took before: moving the clock
+// in between would arm the timer past the attempt, where nothing fires it.
+func (w *world) waitsFor(at int64) bool {
+	due := timeAt(at)
+	return !due.After(w.clock.Now()) || w.clock.armed(due)
 }
 
 // drive moves the clock step at a time, as time passing would, until cond
@@ -646,10 +656,11 @@ func (a *answering) answer(delivered, <-chan struct{}) int { return int(a.status
 func (a *answering) set(status int) { a.status.Store(int64(status)) }
 
 // retryWhile moves the clock from one scheduled attempt of the subscription
-// id to the next, each time once the last attempt is recorded, while more
-// holds for the time the next one is due. It returns that time, or false
-// when the subscription has nothing left to send. It fails the test after
-// maxDriveSteps attempts, more than three days of retries take.
+// id to the next, each time once the last attempt is recorded and the loop
+// waits for the next, while more holds for the time the next one is due. It
+// returns that time, or false when the subscription has nothing left to
+// send. It fails the test after maxDriveSteps attempts, more than three days
+// of retries take.
 func (w *world) retryWhile(t *testing.T, id string, more func(next time.Time) bool) (time.Time, bool) {
 	t.Helper()
 	for step := 0; ; step++ {
@@ -664,7 +675,7 @@ func (w *world) retryWhile(t *testing.T, id string, more func(next time.Time) bo
 				if d.status == "pending" {
 					scheduled = d.nextAttemptAt.Valid && d.nextAttemptAt.Int64 > now
 					next = time.Unix(0, d.nextAttemptAt.Int64).UTC()
-					return scheduled
+					return scheduled && w.waitsFor(d.nextAttemptAt.Int64)
 				}
 			}
 			r := w.row(t, id)
