@@ -1373,10 +1373,23 @@ forge ──POST /hooks/forge/<slug>──▶ verify ──▶ record + events �
 ```
 
 The delivery route takes no Parley credential. The delivery authenticates
-itself: GitHub signs the body with HMAC-SHA256 under the secret, GitLab
-sends the secret as a token, and the hub compares in constant time. An
-unknown workspace, a fork and a workspace without a secret are answered the
-same `404`.
+itself, by the rules of its forge: GitHub signs the body with HMAC-SHA256
+under the secret, GitLab sends the secret as a token, and a secret is
+compared in constant time. An unknown workspace, a fork and a workspace
+without a secret are answered the same `404`.
+
+The hub reads no forge's webhook headers or payloads itself: every forge
+registered in aflib's `issuex` brings a webhook scheme, which recognises a
+delivery by its headers, verifies it, gives its id and event name, and
+reduces its body to the repository path, the sender and forge-neutral
+events. So a forge registered there has its deliveries taken without a
+change to Parley. The hub keeps what is its own: which forge it asks first
+(the workspace's origin forge, then its upstream forge, each resolved from
+the workspace's settings and remote alone, then every other registered
+forge in registration order), the order of the refusals, the body limit,
+the one `401` message, the comparison of the repository with origin and
+upstream, the outcome, and the names, metadata and size cuts of the
+`parley.forge.*` events.
 
 A verified delivery is reduced to what Parley relays (issues, comments,
 pull requests and pushes of the origin or upstream repository) and written

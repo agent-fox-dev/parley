@@ -6695,10 +6695,30 @@ The ingress the forge posts to. It is outside `/api/v1`, takes no bearer
 credential and is not counted by the request rate limit; the delivery's
 signature is its authentication. A body may be up to 1 MiB.
 
+Every forge registered in the hub's forge library (`issuex`) with a
+webhook scheme can post here. Which forge a delivery is from is decided
+by its headers, the workspace's own forges asked first: the forge of the
+workspace's origin, then, in carry-patch mode, the forge of its upstream,
+each as [the forge is resolved](#forge) from the workspace's settings and
+remote URL alone (no credential is read and nothing is sent; a target
+whose forge cannot be resolved is passed over), then every other
+registered forge in registration order (GitHub, GitLab, then the rest).
+The first whose scheme recognises the headers takes the delivery and
+proves it by its own rules; none is the `401`. Asking the workspace's
+forges first matters when several forges send the same header: Gitea and
+Forgejo, for example, sign as GitHub does, and a workspace whose
+`forge_kind` names such a forge has its deliveries taken by it. The
+delivery is recorded under the forge's registered name. GitHub and GitLab
+deliveries are proven by:
+
 | Forge | Proof | Delivery id | Event name |
 |---|---|---|---|
 | GitHub | `X-Hub-Signature-256`: `sha256=` and the HMAC-SHA256 of the raw body under the secret | `X-GitHub-Delivery` | `X-GitHub-Event` |
 | GitLab | `X-Gitlab-Token` equal to the secret | `Idempotency-Key`, else `X-Gitlab-Event-UUID` | `X-Gitlab-Event` |
+
+A forge whose proof is a header alone, such as GitLab's token, is checked
+before the body is read, so an unproven caller is answered `401` whatever
+it sends; a signature over the body is checked once the body is read.
 
 | Answer | When |
 |---|---|
@@ -6707,7 +6727,7 @@ signature is its authentication. A body may be up to 1 MiB.
 | `202` `{"outcome":"repository_mismatch"}` | recorded; the payload's repository is neither the workspace's origin nor its upstream |
 | `202` `{"outcome":"duplicate"}` | the workspace already has a delivery with this id; nothing happens |
 | `400` `invalid_request` | the id or event name header is missing, or the payload is not the JSON its event has (recorded as `malformed`; a form-encoded payload is one) |
-| `401` `unauthenticated` | the signature or token is missing or wrong; nothing is recorded |
+| `401` `unauthenticated` | no registered forge recognises the headers, or the signature or token is missing, repeated or wrong; the message is always `delivery signature missing or invalid`, and nothing is recorded |
 | `404` `not_found` | no such workspace, a task fork, or no webhook secret: the three are indistinguishable |
 | `413` `payload_too_large` | the body is over 1 MiB |
 
@@ -6716,7 +6736,13 @@ the `202`: a delivery is relayed exactly once, however often the forge
 sends it, and one that failed with `500` is processed as new when the
 forge redelivers. An archived workspace still relays.
 
-What is relayed:
+What is relayed: the forge reduces the payload to forge-neutral events of
+a kind (issue, comment, pull request, push) and an action, and each
+becomes the hub event of the same kind and action. An event of a kind or
+an action the hub has no name for is dropped, and a delivery left with no
+event is `ignored`; an issue, comment or pull request event without its
+number, a push without its ref, or a label event without its label makes
+the delivery `malformed`. For GitHub and GitLab:
 
 | Hub event | GitHub event and action | GitLab hook and action |
 |---|---|---|
@@ -6725,13 +6751,15 @@ What is relayed:
 | `parley.forge.issue.labeled`, `.unlabeled` | `issues`: `labeled`, `unlabeled` | Issue Hook: `update` that changes the labels, one event per label |
 | `parley.forge.comment.created` | `issue_comment`: `created` | Note Hook on an issue or merge request |
 | `parley.forge.pull_request.opened`, `.reopened` | `pull_request`: `opened`, `reopened` | Merge Request Hook: `open`, `reopen` |
-| `parley.forge.pull_request.synchronize` | `pull_request`: `synchronize` | Merge Request Hook: `update` with new commits |
+| `parley.forge.pull_request.synchronize` | `pull_request`: `synchronize` | Merge Request Hook: `update` that carries `oldrev`, the previous head (new commits) |
 | `parley.forge.pull_request.closed`, `.merged` | `pull_request`: `closed` (merged or not) | Merge Request Hook: `close`, `merge` |
 | `parley.forge.push` | `push` | Push Hook, Tag Push Hook |
 
 Everything else is `ignored`. Each relayed event has the actor type
-`forge` and carries the `forge`, the `target` (`origin` or `upstream`),
-the `delivery_id` and the forge login that caused it (`actor`). Issue
+`forge` and carries the `forge` (the registered name of the forge that
+took the delivery), the `target` (`origin` or `upstream`), the
+`delivery_id` and the forge login that caused it (`actor`: GitHub's
+`sender.login`; GitLab's `user.username`, else `user_username`). Issue
 events add the `number`, `title`, `url` and `labels` (and `label` for a
 label event); comment events the `number`, the `comment_url` and whether
 it is on a pull request; pull request events the `number`, `url`, `head`,
@@ -6754,8 +6782,8 @@ received at or after it.
 | Member | Meaning |
 |---|---|
 | `delivery_id` | the forge's id of the delivery, unique per workspace |
-| `forge` | `github` or `gitlab` |
-| `event`, `action` | the forge's event name and the payload's action (`""` when it has none) |
+| `forge` | the registered name of the forge that took the delivery: `github`, `gitlab` or another registered forge's |
+| `event`, `action` | the forge's event name, and the action of the first forge-neutral event the forge reduced the payload to, such as `opened` for a GitLab `open` or `merged` for a merged GitHub pull request (`""` when there is none: a ping, an unmapped action, a malformed payload) |
 | `target` | `origin`, `upstream`, or `null` when no repository matched |
 | `outcome` | `relayed`, `ignored`, `repository_mismatch` or `malformed` |
 | `relayed` | the event types written, in order |

@@ -162,28 +162,27 @@ A fifth outcome, `duplicate`, is only ever answered to the forge. It is never re
 - **FRG-FR-035** `POST /hooks/forge/:slug` is public: it takes no bearer credential, and the delivery's signature or token is its authentication. It never contacts the forge. An archived workspace still relays.
 - **FRG-FR-036** The ingress decides in this order:
   1. Unknown slug, a task fork's slug, or a workspace without a webhook secret → `404 not_found`, with one identical body for all three.
-  2. Scheme: a request with `X-Hub-Signature-256` is a GitHub delivery; otherwise one with `X-Gitlab-Token` is a GitLab delivery; otherwise `401`.
-  3. GitLab: the token header must appear exactly once and equal the secret, else `401`.
+  2. Forge: the forges registered in `issuex` are asked whether the delivery's headers are theirs, in this order: the forge resolved for the workspace's origin; for a carry-patch workspace, the forge resolved for its upstream; then every registered forge not asked yet, in registration order (GitHub, GitLab, then the rest). The first that recognises the headers takes the delivery, and the steps below follow its webhook scheme; none → `401`. A target is resolved as FRG-FR-005 resolves it, from the workspace record and its settings alone: no credential is read and nothing is sent, and a target whose forge cannot be resolved is passed over.
+  3. A forge whose proof is a header alone (GitLab: `X-Gitlab-Token`): the header must appear exactly once and equal the secret, else `401`.
   4. Body larger than 1 MiB → `413 payload_too_large`.
-  5. GitHub: the signature header must appear exactly once and equal `sha256=` followed by the lower-case hex HMAC-SHA256 of the raw body under the secret, else `401`.
-  6. Identity: the delivery id is `X-GitHub-Delivery` on GitHub, and `Idempotency-Key` or else `X-Gitlab-Event-UUID` on GitLab. The event name is `X-GitHub-Event` or `X-Gitlab-Event`. A missing id, a missing event name, or an id that is not 1 to 255 printable ASCII characters → `400 invalid_request`; nothing is recorded.
-  7. The delivery is reduced (FRG-FR-037) and recorded. If the workspace already has a delivery with this id, the answer is `202 {"outcome":"duplicate"}` and nothing else happens.
+  5. A forge that signs the body (GitHub: `X-Hub-Signature-256`, `sha256=` followed by the lower-case hex HMAC-SHA256 of the raw body under the secret): the header must appear exactly once and match, else `401`.
+  6. Identity, from the headers the forge names: the delivery id (GitHub `X-GitHub-Delivery`; GitLab `Idempotency-Key`, else `X-Gitlab-Event-UUID`) and the event name (`X-GitHub-Event`, `X-Gitlab-Event`). A missing id, a missing event name, or an id that is not 1 to 255 printable ASCII characters → `400 invalid_request`; nothing is recorded.
+  7. The delivery is reduced (FRG-FR-037) and recorded under the registered name of the forge that took it. If the workspace already has a delivery with this id, the answer is `202 {"outcome":"duplicate"}` and nothing else happens.
   8. Outcome `malformed` → `400 invalid_request`. The delivery stays recorded.
   9. Otherwise `202 {"outcome": …}`.
 - **FRG-FR-037** Secrets are compared in constant time. Every `401` has the same message, `delivery signature missing or invalid`, with `error_type: unauthenticated`, and records nothing.
-- **FRG-FR-038** **Reduction.** The body must be one JSON object, else `malformed`. The hub reads the action (GitHub `action`; GitLab `object_attributes.action`) and the repository path (GitHub `repository.full_name`; GitLab `project.path_with_namespace`). The path is compared, ignoring case, with the origin repository and then, for a carry-patch workspace, with the upstream repository; this gives `target`. Then:
+- **FRG-FR-038** **Reduction.** The body must be one JSON object, else `malformed`. The forge's webhook scheme reduces it to the repository path (GitHub `repository.full_name`; GitLab `project.path_with_namespace`), the sender and forge-neutral events; the recorded action is the action of the first of those events, `""` when there is none. The path is compared, ignoring case, with the origin repository and then, for a carry-patch workspace, with the upstream repository; this gives `target`. Then:
 
 | Situation | Outcome |
 |---|---|
-| no mapping for the event and action (FRG-FR-040) | `ignored` |
-| a field the mapping requires is missing or of the wrong type | `malformed` |
-| the mapping yields no events | `ignored` |
+| a field the forge's mapping requires is missing or of the wrong type, or an event the hub names lacks its number, ref or label | `malformed` |
+| no event the hub names (FRG-FR-040) | `ignored` |
 | events, but the payload names no repository | `malformed` |
 | events, but the repository is neither origin nor upstream | `repository_mismatch` |
 | otherwise | `relayed` |
 
 - **FRG-FR-039** Recording a delivery and appending its relayed events to the event log (§14) is one atomic step, completed before the `202`. A delivery recorded as `relayed` therefore always has its events, even if the forge closed the connection early. Of several concurrent copies of one delivery, exactly one is recorded; the others are answered `duplicate`.
-- **FRG-FR-040** **Mapping.** Anything not listed is ignored, for example GitHub `ping` and edited comments.
+- **FRG-FR-040** **Mapping.** Each registered forge maps its own events to forge-neutral events of a kind (issue, comment, pull request, push) and an action; each becomes the hub event of the same kind and action: `parley.forge.issue.` `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`; `parley.forge.comment.created`; `parley.forge.pull_request.` `opened`, `reopened`, `synchronize`, `closed`, `merged`; `parley.forge.push`. An event of another kind or action is dropped. GitHub's and GitLab's mappings are below; anything not listed is ignored, for example GitHub `ping` and edited comments.
 
 | Forge | Event and action | Hub event | Required |
 |---|---|---|---|
@@ -197,7 +196,7 @@ A fifth outcome, `duplicate`, is only ever answered to the forge. It is never re
 | GitLab | `Issue Hook`: `update` | `.edited` when the title or description changed; then one `.unlabeled` per removed label and one `.labeled` per added label, each group in name order | `object_attributes.iid` |
 | GitLab | `Note Hook` on an issue or a merge request | `parley.forge.comment.created` | the `iid` of the issue or merge request |
 | GitLab | `Merge Request Hook`: `open`, `close`, `reopen`, `merge` | `parley.forge.pull_request.opened`, `.closed`, `.reopened`, `.merged` | `object_attributes.iid` |
-| GitLab | `Merge Request Hook`: `update` | `.synchronize` when new commits were pushed (`oldrev` present), else ignored | `object_attributes.iid` |
+| GitLab | `Merge Request Hook`: `update` | `.synchronize` when new commits were pushed (`oldrev` present and not null), else ignored | `object_attributes.iid` |
 | GitLab | `Push Hook`, `Tag Push Hook` | `parley.forge.push` | `ref` |
 
 One delivery relays at most 100 label events.
