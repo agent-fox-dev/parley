@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
@@ -127,7 +128,7 @@ type commitAnswer struct {
 // the changes whose source is the fork.
 func (c *Component) byCommit(w http.ResponseWriter, r *http.Request) error {
 	slug, sha := server.Param(r, "slug"), strings.ToLower(server.Param(r, "sha"))
-	if len(sha) != 40 || strings.Trim(sha, "0123456789abcdef") != "" {
+	if !gitrepo.IsCommitID(sha) {
 		return server.InvalidRequest("sha must be a full commit id of 40 hexadecimal characters")
 	}
 	lookup := slug
