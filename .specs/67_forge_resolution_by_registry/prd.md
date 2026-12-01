@@ -6,8 +6,8 @@ status: "active"
 created_at: "2026-11-30T17:42:25Z"
 intent_hash: "d6cbea80d6e97ad00bbaa98d267f754c8ab4e7a698d8f40ef833bdfc3e907dc4"
 contract_hash:
-  requirements.json: "3831757a9b12994546fdd5d481605cd8b7613f1b27dba446035b47fb2307e6c4"
-  tasks.json: "e57fb10b11dbb72ffeed119b87dbe4ce36dce1ce7731a0f90af628c89a42792e"
+  requirements.json: "c7cdc27b5b8d51b71d2a27ccc2792e0d9b5403edc87d8917f5e8017b70b86fee"
+  tasks.json: "da48c286bd7fb81b47a4c522dbe997adbcdcb669abac2efa480fd04ed8c94936"
 schema_version: 3
 source: "docs/prd/24_forge_client_from_aflib.md"
 ---
@@ -148,7 +148,8 @@ an aflib downgrade) resolves to `422 forge_unknown` naming it.
   change; FRG-FR-005 is generalised from two forges to the registered ones.
 - Package 11 `workspace_read_update_settings` (active): the settings table and
   the rule of an enum key.
-- aflib v0.10.0 (aflib PRD 03), for the registry's metadata.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the registry's metadata.
 - PRD §12 (`docs/prd/12_forge.md`) and §4
   (`docs/prd/04_workspaces_and_forks.md`): updated with this package.
 
@@ -161,8 +162,8 @@ an aflib downgrade) resolves to `422 forge_unknown` naming it.
 - **Unverified**: the registry's metadata (the list of registered forges in
   registration order, detection from an API URL and from a host, the default
   API URL of a host) and the registration that carries it. They are aflib PRD
-  03's and do not exist at v0.9.0; their signatures are taken from v0.10.0
-  when it is tagged.
+  03's and do not exist at v0.9.0; their signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 

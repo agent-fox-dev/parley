@@ -129,7 +129,8 @@ What depends on the forge comes from its registration:
 - Package 42 `forge_writes` (active): its text limits and its assignees rule
   change; FRG-FR-017 and FRG-FR-024 are generalised from two forges to the
   registered ones.
-- aflib v0.10.0 (aflib PRD 03), for the registry's metadata.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the registry's metadata.
 - PRD §12 (`docs/prd/12_forge.md`): updated with this package.
 
 ## Verified External API
@@ -138,8 +139,8 @@ What depends on the forge comes from its registration:
   at `9156b8c`: `ErrUnsupportedForge`, `type ForgeType string`.
 - **Unverified**: the registry's metadata of a forge (the body limit, whether
   assignees are given by name, the operations it supports). They are aflib PRD
-  03's and do not exist at v0.9.0; their signatures are taken from v0.10.0
-  when it is tagged.
+  03's and do not exist at v0.9.0; their signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 
@@ -264,7 +265,7 @@ in internal/forge/route_test.go, a new end-to-end test: assert GET /issues statu
 
 ## External APIs
 
-### `github.com/agent-fox-dev/aflib/issuex` (v0.10.0) — UNVERIFIED — confirm these signatures before use
+### `github.com/agent-fox-dev/aflib/issuex` (v0.11.0) — UNVERIFIED — confirm these signatures before use
 
 | Symbol | Import Path | Signature | Notes |
 |--------|-------------|-----------|-------|
@@ -301,7 +302,7 @@ in internal/forge/route_test.go, a new end-to-end test: assert GET /issues statu
 
 **Steps:**
 
-- 1.1 Read in aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex) how a registration gives the body limit, whether assignees are given by name and the supported operations; where a name or signature differs from this package's external_apis, the tagged API is right
+- 1.1 Read in aflib v0.11.0 (go doc github.com/agent-fox-dev/aflib/issuex) how a registration gives the body limit, whether assignees are given by name and the supported operations; where a name or signature differs from this package's external_apis, the tagged API is right
 - 1.2 Give testforge in internal/forge/forgetest a body limit of 1,000, assignees not by name, and every operation except the reviews of a pull request and opening a pull request; let the helper that registers a further forge take the operations it lacks
 - 1.3 Add the testforge rows to TestWriteRoute_RefusesATextOverTheForgesLimit, TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet, TestUpdateIssue_SendsOnlyTheSetFields and TestUpdateIssue_RefusesAnUpdateWithNothingToSend, and confirm they fail; the GitHub and GitLab rows stay as they are
 - 1.4 Measure the texts of a write against the body limit the resolved forge registers, keeping the message '<field> is <n> characters long; the forge takes at most <limit>'

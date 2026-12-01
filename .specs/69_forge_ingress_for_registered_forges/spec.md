@@ -147,7 +147,8 @@ events a delivery). The delivery is recorded under the forge's registered name.
 - Package 43 `forge_webhook_ingress` (active): its ingress, reduction and
   mappings change; FRG-FR-036 step 2 and FRG-FR-040 are generalised from two
   forges to the registered ones.
-- aflib v0.10.0 (aflib PRD 03), for the webhook scheme of a forge.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the webhook scheme of a forge.
 - PRD §12 (`docs/prd/12_forge.md`): updated with this package.
 
 ## Verified External API
@@ -159,7 +160,8 @@ events a delivery). The delivery is recorded under the forge's registered name.
   delivery by its headers, whether it authenticates by headers alone, verify,
   the id and the event name, reduce to the repository path, the sender and the
   forge-neutral events). It is aflib PRD 03's and does not exist at v0.9.0;
-  its signatures are taken from v0.10.0 when it is tagged.
+  its signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 
@@ -387,7 +389,7 @@ in internal/forge/ingress_test.go, a new end-to-end test: PATCH settings {forge_
 
 ## External APIs
 
-### `github.com/agent-fox-dev/aflib/issuex` (v0.10.0) — UNVERIFIED — confirm these signatures before use
+### `github.com/agent-fox-dev/aflib/issuex` (v0.11.0) — UNVERIFIED — confirm these signatures before use
 
 | Symbol | Import Path | Signature | Notes |
 |--------|-------------|-----------|-------|
@@ -426,7 +428,7 @@ in internal/forge/ingress_test.go, a new end-to-end test: PATCH settings {forge_
 
 **Steps:**
 
-- 1.1 Read the webhook scheme of aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge recognises a delivery by its headers, says whether it authenticates by headers alone, verifies, gives the id and the event name, and reduces; where a name or signature differs from this package's external_apis, the tagged API is right
+- 1.1 Read the webhook scheme of aflib v0.11.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge recognises a delivery by its headers, says whether it authenticates by headers alone, verifies, gives the id and the event name, and reduces; where a name or signature differs from this package's external_apis, the tagged API is right
 - 1.2 Give testforge in internal/forge/forgetest its webhook scheme: recognised by X-Testforge-Token, which must appear once and equal the secret and authenticates by headers alone; the id from X-Testforge-Delivery, the event name from X-Testforge-Event; a small JSON payload of its own reduced to the repository path, the sender and forge-neutral events. Add helpers that build its headers and payloads, and let the helper that registers a further forge take a scheme that recognises GitHub's signature header
 - 1.3 Add TestIngress_AsksTheWorkspacesForgesFirst, the testforge rows of the credential, body-limit and id tests, and the test that the ingress reads the webhook secret alone and sends nothing, and confirm they fail; the GitHub and GitLab rows stay as they are
 - 1.4 Resolve the forges of a workspace for the ingress from its record and settings alone, with the order of package 67 (the kind setting, the API URL setting, the host) and without its credential: origin, then upstream for a carry-patch workspace; a target that does not resolve gives none

@@ -27,7 +27,7 @@
         "REQ-2"
       ],
       "steps": [
-        "Read in aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex) how a registration gives the body limit, whether assignees are given by name and the supported operations; where a name or signature differs from this package's external_apis, the tagged API is right",
+        "Read in aflib v0.11.0 (go doc github.com/agent-fox-dev/aflib/issuex) how a registration gives the body limit, whether assignees are given by name and the supported operations; where a name or signature differs from this package's external_apis, the tagged API is right",
         "Give testforge in internal/forge/forgetest a body limit of 1,000, assignees not by name, and every operation except the reviews of a pull request and opening a pull request; let the helper that registers a further forge take the operations it lacks",
         "Add the testforge rows to TestWriteRoute_RefusesATextOverTheForgesLimit, TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet, TestUpdateIssue_SendsOnlyTheSetFields and TestUpdateIssue_RefusesAnUpdateWithNothingToSend, and confirm they fail; the GitHub and GitLab rows stay as they are",
         "Measure the texts of a write against the body limit the resolved forge registers, keeping the message '<field> is <n> characters long; the forge takes at most <limit>'",

@@ -147,7 +147,8 @@ an aflib downgrade) resolves to `422 forge_unknown` naming it.
   change; FRG-FR-005 is generalised from two forges to the registered ones.
 - Package 11 `workspace_read_update_settings` (active): the settings table and
   the rule of an enum key.
-- aflib v0.10.0 (aflib PRD 03), for the registry's metadata.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the registry's metadata.
 - PRD §12 (`docs/prd/12_forge.md`) and §4
   (`docs/prd/04_workspaces_and_forks.md`): updated with this package.
 
@@ -160,8 +161,8 @@ an aflib downgrade) resolves to `422 forge_unknown` naming it.
 - **Unverified**: the registry's metadata (the list of registered forges in
   registration order, detection from an API URL and from a host, the default
   API URL of a host) and the registration that carries it. They are aflib PRD
-  03's and do not exist at v0.9.0; their signatures are taken from v0.10.0
-  when it is tagged.
+  03's and do not exist at v0.9.0; their signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 
@@ -371,7 +372,7 @@ in internal/forge/route_test.go, a new end-to-end test: r1 = GET /issues; assert
 
 ## External APIs
 
-### `github.com/agent-fox-dev/aflib/issuex` (v0.10.0) — UNVERIFIED — confirm these signatures before use
+### `github.com/agent-fox-dev/aflib/issuex` (v0.11.0) — UNVERIFIED — confirm these signatures before use
 
 | Symbol | Import Path | Signature | Notes |
 |--------|-------------|-----------|-------|
@@ -414,7 +415,7 @@ in internal/forge/route_test.go, a new end-to-end test: r1 = GET /issues; assert
 
 **Steps:**
 
-- 1.1 Read the registry API of aflib v0.10.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge is registered and listed, how an API URL and a host are detected, and the default API URL of a host; where a name or signature differs from this package's external_apis, the tagged API is right
+- 1.1 Read the registry API of aflib v0.11.0 (go doc github.com/agent-fox-dev/aflib/issuex): how a forge is registered and listed, how an API URL and a host are detected, and the default API URL of a host; where a name or signature differs from this package's external_apis, the tagged API is right
 - 1.2 Register testforge in internal/forge/forgetest: a forge named testforge whose registration detects hosts and API URLs that hold the word testforge, gives https://<host>/testforge/api as its default API URL, and whose operations are served by the fake forge under a testforge path prefix; add a helper that registers a further forge under a name a test gives. Only test code imports the package
 - 1.3 Add the two keys' behaviours to internal/workspace/settings_test.go and internal/workspace/update_test.go (shown with default "", a registered name stored, any other value refused naming the key and listing the names, a forge registered later accepted) and confirm they fail
 - 1.4 Add forge_kind and upstream_forge_kind to the settings table after the two API URL keys, as enum keys with default "" whose accepted values are "" and the names of the forges registered in issuex, read from the registry each time a value is checked
