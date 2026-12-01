@@ -1,7 +1,9 @@
-// Package forge is the hub's client of the forge, GitHub or GitLab, that
+// Package forge is the hub's access to the forge, GitHub or GitLab, that
 // hosts a workspace's remote repository: it works out which forge a remote
-// target uses, where its API is and which stored credential to send, so that
-// a caller reads the forge through the hub and never holds a forge token.
+// target uses, where its API is and which stored credential to send, and
+// for each call builds an issuex client of them over one transport the
+// hub's forge requests share, so that a caller reads the forge through the
+// hub and never holds a forge token.
 package forge
 
 import (

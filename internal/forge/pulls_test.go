@@ -225,19 +225,28 @@ func TestPullRequest(t *testing.T) {
 			}
 		}
 
+		// The head a pull request moves to has check runs of other names,
+		// so that a page of them is told from one of the first head's.
+		renamed := func(runs []any) []any {
+			out := make([]any, len(runs))
+			for i, r := range runs {
+				out[i] = with(r.(map[string]any), "name", fmt.Sprintf("moved%d", i))
+			}
+			return out
+		}
 		w.fake.SetListIn(ghRepo+"/commits/"+headSHA+"/check-runs", "check_runs", ghRuns...)
-		w.fake.SetListIn(ghRepo+"/commits/"+movedSHA+"/check-runs", "check_runs", ghRuns...)
-		w.fake.SetList(glProject+"/pipelines/600/jobs", glJobs...)
+		w.fake.SetListIn(ghRepo+"/commits/"+movedSHA+"/check-runs", "check_runs", renamed(ghRuns)...)
+		w.fake.SetList(glProject+"/pipelines/600/jobs", renamed(glJobs)...)
 		for slug, c := range map[string]struct {
-			move func()
-			path string
+			move       func()
+			path, want string
 		}{
 			"gh": {func() {
 				w.fake.SetObject(ghPull, githubPull(12, map[string]any{"head": map[string]any{"sha": movedSHA}}))
 			},
-				ghRepo + "/commits/" + headSHA + "/check-runs"},
+				ghRepo + "/commits/" + headSHA + "/check-runs", ghWant},
 			"gl": {func() { w.fake.SetList(glMR+"/pipelines", map[string]any{"id": 600}, map[string]any{"id": 501}) },
-				glProject + "/pipelines/501/jobs"},
+				glProject + "/pipelines/501/jobs", glWant},
 		} {
 			w.fake.SetObject(ghPull, githubPull(12, nil))
 			w.fake.SetList(glMR+"/pipelines", map[string]any{"id": 501})
@@ -246,10 +255,17 @@ func TestPullRequest(t *testing.T) {
 				t.Fatalf("GET %s/pulls/12/checks?limit=1 has next_cursor null", slug)
 			}
 			c.move()
-			w.list(t, slug, "/pulls/12/checks?cursor="+url.QueryEscape(*p1.NextCursor))
+			p2, _ := w.list(t, slug, "/pulls/12/checks?cursor="+url.QueryEscape(*p1.NextCursor))
 			if last, q := w.fake.Last(t), w.lastQuery(t); last.RawPath != c.path || q.Get("page") != "2" {
 				t.Errorf("%s: the second page after the head moved asked the forge for %s?%s, want %s page 2",
 					slug, last.RawPath, last.RawQuery, c.path)
+			}
+			var runs []json.RawMessage
+			if err := json.Unmarshal([]byte(c.want), &runs); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := json.Marshal(p2.Items); !sameJSON(got, "["+string(runs[1])+"]") {
+				t.Errorf("%s: the second page after the head moved = %s, want the first head's second check run %s", slug, got, runs[1])
 			}
 		}
 	})

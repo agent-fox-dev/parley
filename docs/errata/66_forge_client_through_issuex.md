@@ -63,6 +63,13 @@ hub answers now.
   the hub's own route patterns, its response types and `resolve.go`, which
   appends `/api/v4` to a GitLab API URL as forge resolution has always done.
 
+- `readCredential` (`resolve.go`) trims white space around each forge
+  secret it reads (the PAT, the user name and the password). issuex trims
+  the token it sends, and the hub scrubs error messages with the
+  resolution's token, so the two must be the same value: a token stored
+  with a newline was otherwise sent trimmed and echoed back unscrubbed
+  (the `padded` workspace of `TestForgeRoute_LetsNoForgeCredentialOut`).
+
 ## Rate limits follow issuex
 
 - issuex waits one second past the forge's stated wait. `Retry-After: 2`
@@ -123,9 +130,11 @@ hub answers now.
 
 - `forge.Position` is `{at, size}`: issuex's position and the page size it
   was read with. A forge page holds at most 100 items, and a first page
-  reads `min(limit, 100)`. A limit over 100 is refused with a cursor, like
-  any other limit that differs from the cursor's size. Without `limit`, the
-  cursor continues.
+  reads `min(limit, 100)`. With a cursor, a limit is compared by the page
+  size it reads, `min(limit, 100)`: a limit over 100 repeated with the
+  cursor of its first page continues the list, as before this package
+  (Design Decision 7), and a limit whose page size differs from the
+  cursor's is refused. Without `limit`, the cursor continues.
 - A cursor in the hub's old form (`{"page":…,"size":…}`) has no position
   and is refused by `ReadPaging`. A position that issuex cannot continue,
   for example one byte changed, a check-run head or pipeline, or a review

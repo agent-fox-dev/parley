@@ -6341,8 +6341,9 @@ from the hub's own lists, because the forge pages by page number:
   over 100 answers 100 entries and a `next_cursor` to the rest.
 - An entry added or removed on the forge between two requests can make the
   next page repeat or skip an entry.
-- A `limit` sent together with a `cursor` must equal the page size the
-  cursor was made with (at most 100); leave it out. A page may hold fewer
+- A `limit` sent together with a `cursor` must give the page size the
+  cursor was made with: the same `limit`, or any `limit` of 100 or more for
+  a cursor of 100. Leave it out. A page may hold fewer
   than `limit` items and still have a `next_cursor`.
 
 #### `GET /api/v1/workspaces/{slug}/forge`

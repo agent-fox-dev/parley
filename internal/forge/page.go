@@ -46,8 +46,10 @@ func cursorRefused() error {
 // server.ReadPage does (a limit from 1 to 200, by default 50, and a cursor
 // issued for the same route, path parameters and query parameters other
 // than cursor and limit). A cursor must carry a forge position and a page
-// size from 1 to 100, and a limit given with it must equal that size. A
-// refusal is 400 invalid_request.
+// size from 1 to 100, and a limit given with it must read a page of that
+// size: equal it, or exceed 100 when it is 100, so that a client that
+// repeats its limit with every cursor reads on. A refusal is 400
+// invalid_request.
 func ReadPaging(r *http.Request) (Paging, error) {
 	page, err := server.ReadPage(r)
 	if err != nil {
@@ -62,7 +64,7 @@ func ReadPaging(r *http.Request) (Paging, error) {
 	if pos.At == "" || pos.Size < 1 || pos.Size > maxForgePage {
 		return Paging{}, cursorRefused()
 	}
-	if r.URL.Query().Has("limit") && page.Limit != pos.Size {
+	if r.URL.Query().Has("limit") && min(page.Limit, maxForgePage) != pos.Size {
 		return Paging{}, server.InvalidRequest(fmt.Sprintf("limit must be left out or equal the cursor's page size, %d", pos.Size))
 	}
 	p.Position, p.Continued = pos, true

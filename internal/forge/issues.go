@@ -13,7 +13,8 @@ import (
 )
 
 // IssueFilter is what an issue list asks the forge for, in the hub's terms,
-// which each forge's API translates into its own.
+// which the route hands to issuex as its IssueFilter, labels split at the
+// commas.
 type IssueFilter struct {
 	// State is open, closed or all.
 	State string

@@ -45,11 +45,12 @@ type EventEmitter interface {
 
 // Deps are what the forge component reads: the workspace records, their
 // settings and secrets, the access rule it asks about a fork's parent, the
-// options of the client it sends forge requests with, the event log a write
-// is recorded in, the hub's scrubber, logger and clock, and the hub's
-// external URL; and what the webhook routes change: the store, in whose
-// transaction a webhook secret and its event are written together, the
-// secret writer and the event log's transactional emitter.
+// options of the issuex clients it builds for its calls and of the one
+// transport they share, the event log a write is recorded in, the hub's
+// scrubber, logger and clock, and the hub's external URL; and what the
+// webhook routes change: the store, in whose transaction a webhook secret
+// and its event are written together, the secret writer and the event
+// log's transactional emitter.
 type Deps struct {
 	// Workspaces reads the workspace record of a slug.
 	Workspaces func(ctx context.Context, slug string) (workspace.Workspace, bool, error)
@@ -76,7 +77,9 @@ type Deps struct {
 	Log TxEmitter
 }
 
-// Component is the hub's forge client and the shared checks of its routes.
+// Component serves the hub's forge routes: their shared checks, and for
+// each call an issuex client built over the one transport every forge
+// request goes through.
 // The hub creates its zero value when it is composed, builds the routes
 // with it then, and binds it in a start hook, before the first request.
 type Component struct {
