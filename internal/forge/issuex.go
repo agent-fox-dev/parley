@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -153,6 +154,10 @@ func repoOf(r Repository) issuex.Repo {
 	return issuex.Repo{Owner: r.Owner, Name: r.Name, Host: r.Host}
 }
 
+// errClientBuild marks the failure to build a call's issuex client, which
+// is the hub's own error even where issuex says the forge is not supported.
+var errClientBuild = errors.New("build the forge client")
+
 // Forge is the issuex client of the call's resolution, built anew so that
 // it holds the credential the secrets hold now, and the context to call it
 // with: ctx's values without its cancellation, so that a request is not cut
@@ -162,7 +167,7 @@ func repoOf(r Repository) issuex.Repo {
 func (c *Call) Forge(ctx context.Context) (context.Context, issuex.Client, error) {
 	client, err := c.forge.newClient(c.Resolution)
 	if err != nil {
-		return nil, nil, fmt.Errorf("build the forge client: %w", err)
+		return nil, nil, fmt.Errorf("%w: %w", errClientBuild, err)
 	}
 	return c.sending(ctx), client, nil
 }

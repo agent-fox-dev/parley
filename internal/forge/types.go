@@ -128,10 +128,13 @@ type Resolution struct {
 	Credential Credential
 }
 
-// The error types of a resolution that fails.
+// The error types of the forge configuration a request cannot succeed
+// with: a resolution that fails, and an operation the resolved forge does
+// not support.
 const (
 	ErrorTypeAPIURLInvalid = "forge_api_url_invalid"
 	ErrorTypeUnknown       = "forge_unknown"
+	ErrorTypeUnsupported   = "forge_unsupported"
 )
 
 // ResolveError is a resolution the caller's request cannot succeed with:

@@ -118,16 +118,19 @@ func (c *Component) Bind(d Deps) {
 // webhook's and the delivery log's, which the hub registers. They may be built before the
 // component is bound.
 func (c *Component) Routes() []server.Route {
-	read := func(pattern string, params func(*http.Request, *Call) error, serve func(http.ResponseWriter, *http.Request, *Call) error) server.Route {
-		return c.Route(Route{Method: http.MethodGet, Pattern: pattern, Scope: ScopeRead, Need: access.NeedRead, Params: params, Serve: serve})
+	read := func(pattern string, params func(*http.Request, *Call) error, ops []Operation,
+		serve func(http.ResponseWriter, *http.Request, *Call) error) server.Route {
+		return c.Route(Route{Method: http.MethodGet, Pattern: pattern, Scope: ScopeRead, Need: access.NeedRead, Params: params,
+			Operations: sends(ops...), Serve: serve})
 	}
 	return append([]server.Route{
 		c.Route(Route{Method: http.MethodGet, Pattern: "/workspaces/:slug/forge", Scope: ScopeRead, Need: access.NeedRead,
 			NoTarget: true, Serve: c.serveStatus}),
-		read("/workspaces/:slug/forge/repository", nil, serveRepository),
-		read("/workspaces/:slug/issues", readIssueList, serveIssues),
-		read("/workspaces/:slug/issues/:number", readIssueNumber, c.serveIssueThread),
-		read(commentsPattern, readComments, serveComments),
+		read("/workspaces/:slug/forge/repository", nil, []Operation{opGetRepository}, serveRepository),
+		read("/workspaces/:slug/issues", readIssueList, []Operation{opListIssues}, serveIssues),
+		// The thread reads the issue and then its comments.
+		read("/workspaces/:slug/issues/:number", readIssueNumber, []Operation{opReadIssue, opListComments}, c.serveIssueThread),
+		read(commentsPattern, readComments, []Operation{opListComments}, serveComments),
 	}, slices.Concat(c.pullRoutes(), c.writeRoutes(), c.webhookRoutes(), c.deliveryRoutes())...)
 }
 

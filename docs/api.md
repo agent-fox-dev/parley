@@ -6480,10 +6480,14 @@ Rules for every body:
   ignored. A required string must not be blank. A list of names holds at
   most 100 non-blank entries.
 - The `body` of an issue, a comment or a pull request, and the `comment`
-  of a close, may be 65,536 characters on GitHub and 1,000,000 on GitLab;
-  longer is `413` `payload_too_large`.
-- On GitLab `assignees` is never sent: GitLab takes user ids, which the
-  hub does not resolve.
+  of a close, may be as long as the forge's registration says, counted in
+  Unicode characters: 65,536 on GitHub, 1,000,000 on GitLab, and on
+  another registered forge the limit it registers (65,536 when it
+  registers none). Longer is `413` `payload_too_large`, with the message
+  `<field> is <n> characters long; the forge takes at most <limit>`.
+- On a forge that does not take assignees by name, as its registration
+  says (GitLab, which takes user ids the hub does not resolve),
+  `assignees` is never sent.
 
 **Retries.** The routes that create something (create issue, both comment
 routes, ensure label, open pull request) accept `Idempotency-Key`: a
@@ -6514,8 +6518,9 @@ Answers `201` with the issue.
 
 Body with at least one of `title`, `body` (`""` clears it), `state` (`open`
 or `closed`), `labels` and `assignees` (each replaces the whole set; `[]`
-clears it). Only the fields you set are sent. On GitLab an update that sets
-only `assignees` is `400` `invalid_request`. Answers `200` with the issue.
+clears it). Only the fields you set are sent. On a forge that does not
+take assignees by name (GitLab) an update that sets only `assignees` is
+`400` `invalid_request`. Answers `200` with the issue.
 
 #### `POST /api/v1/workspaces/{slug}/issues/{number}/close`
 
@@ -6574,7 +6579,21 @@ A request the hub refuses itself sends nothing to the forge:
 | `workspace_mode_mismatch` | `400` | `target=upstream` on a workspace without an upstream |
 | `forge_unknown` | `422` | the remote names no repository, or the forge cannot be told: set `forge_kind` to the forge's name or `forge_api_url` to its API URL (`upstream_forge_kind`, `upstream_forge_api_url` for the upstream); or `forge_kind` names no registered forge: correct it |
 | `forge_api_url_invalid` | `422` | correct the setting, or set it when the forge gives no default API URL |
+| `forge_unsupported` | `422` | the workspace's forge does not support what the route does, as its registration says; the message is `the forge <name> does not support <operation>`, such as `listing reviews` or `opening a pull request`. Nothing can make the request succeed on that forge. GitHub and GitLab support every route |
 | `forge_credential_missing` | `422` | a write without a stored credential: store `GIT_PAT` in the workspace's secrets |
+
+The forge's support is decided once the forge is known, before the text
+limits, the assignees rule and the credential check: a write the forge
+cannot do is `forge_unsupported` also when its text is too long or no
+credential is stored. A route that does several things on the forge
+(closing an issue with a comment comments and then updates the issue;
+reading an issue reads it and then its comments) is refused before the
+first of them is sent when the forge lacks any one, naming the first it
+lacks. Should `issuex` refuse an operation at the call although the
+registration lists it, the answer is the same `422` `forge_unsupported`,
+with the message `the forge <name> does not support this operation`.
+`GET /api/v1/workspaces/{slug}/forge` does not list what a forge
+supports.
 
 When the forge was asked, its answer comes back under one of these, with
 the forge's own status and message in `message`. The stored token is

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
@@ -56,6 +57,8 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 			`{"title":"t","description":"b","labels":"bug,p1"}`, answer(glURL, "b", `["bug","p1"]`)},
 		{"a registered forge other than GitHub and GitLab, a title", "tf", tfRepo, "Authorization", "Bearer tf-token", map[string]any{"title": "t"},
 			`{"title":"t","body":""}`, answer(tfURL, "", "[]")},
+		{"testforge, a title and assignees", "tf", tfRepo, "Authorization", "Bearer tf-token",
+			map[string]any{"title": "t", "assignees": []string{"ann"}}, `{"title":"t","body":""}`, answer(tfURL, "", "[]")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -73,8 +76,15 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 				t.Errorf("the forge got %s with %s %q, want %s with %q",
 					last.Body, c.header, last.Header.Get(c.header), c.sent, c.credential)
 			}
-			if issue, ok := w.fake.Issue(c.repo, 7); !ok || issue.Title != "t" {
-				t.Errorf("the forge's repository %s holds issue 7 %v (%+v), want the issue t", c.repo, ok, issue)
+			// The issue is assigned to those the forge was sent by name, and
+			// to no one on a forge that does not take them.
+			var assigned struct{ Assignees []string }
+			if err := json.Unmarshal([]byte(c.sent), &assigned); err != nil {
+				t.Fatal(err)
+			}
+			if issue, ok := w.fake.Issue(c.repo, 7); !ok || issue.Title != "t" || !slices.Equal(issue.Assignees, assigned.Assignees) {
+				t.Errorf("the forge's repository %s holds issue 7 %v (%+v), want the issue t assigned to %v",
+					c.repo, ok, issue, assigned.Assignees)
 			}
 			if got := w.rec.since(events); len(got) != 1 || got[0].Type != "parley.forge.issue.create" {
 				t.Errorf("the hub recorded %d events, want one parley.forge.issue.create", len(got))
@@ -133,7 +143,10 @@ func TestUpdateIssue_SendsOnlyTheSetFields(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "demo", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
 	w.putSecret(t, "demo", workspace.SecretGitPAT, "demo-token")
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
 	w.putSecret(t, "gl", workspace.SecretGitPAT, "gl-token")
+	w.putSecret(t, "tf", workspace.SecretGitPAT, "tf-token")
 	every := map[string]any{"title": "new", "body": "b", "state": "closed", "labels": []string{"a"}, "assignees": []string{"ann"}}
 
 	cases := []struct {
@@ -163,6 +176,9 @@ func TestUpdateIssue_SendsOnlyTheSetFields(t *testing.T) {
 		}{
 			{"GitHub", "demo", ghRepo, http.MethodPatch, "https://github.com/acme/widgets/issues/7", c.ghFields, true},
 			{"GitLab", "gl", glSubWidgets, http.MethodPut, w.fake.URL + "/group/sub/widgets/-/issues/7", c.glFields, false},
+			// testforge speaks GitHub's API and, like GitLab, does not take
+			// assignees by name.
+			{"testforge", "tf", tfRepo, http.MethodPatch, w.fake.URL + "/acme/widgets/issues/7", c.glFields, false},
 		}
 		for _, f := range forges {
 			if f.fields == nil {
@@ -240,9 +256,13 @@ func TestUpdateIssue_RefusesAnUpdateWithNothingToSend(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "demo", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
 	w.putSecret(t, "demo", workspace.SecretGitPAT, "demo-token")
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
 	w.putSecret(t, "gl", workspace.SecretGitPAT, "gl-token")
+	w.putSecret(t, "tf", workspace.SecretGitPAT, "tf-token")
 	w.seedIssue(ghRepo)
 	w.seedIssue(glSubWidgets)
+	w.seedIssue(tfRepo)
 
 	assignees := []map[string]any{{"assignees": []string{"ann"}}, {"assignees": []string{}}, {"assignees": []string{"ann"}, "title": nil}}
 	cases := []struct {
@@ -257,6 +277,9 @@ func TestUpdateIssue_RefusesAnUpdateWithNothingToSend(t *testing.T) {
 		{"GitLab, assignees only", "gl", assignees[0], http.StatusBadRequest},
 		{"GitLab, no assignees only", "gl", assignees[1], http.StatusBadRequest},
 		{"GitLab, assignees and a null title", "gl", assignees[2], http.StatusBadRequest},
+		{"testforge, assignees only", "tf", assignees[0], http.StatusBadRequest},
+		{"testforge, no assignees only", "tf", assignees[1], http.StatusBadRequest},
+		{"testforge, assignees and a null title", "tf", assignees[2], http.StatusBadRequest},
 		{"GitHub, assignees only", "demo", assignees[0], http.StatusOK},
 		{"GitHub, no assignees only", "demo", assignees[1], http.StatusOK},
 		{"GitHub, assignees and a null title", "demo", assignees[2], http.StatusOK},

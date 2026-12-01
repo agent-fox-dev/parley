@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/forge"
@@ -371,6 +374,71 @@ func TestForgeRoute_ServesASelfHostedForgeOnceItsKindIsSet(t *testing.T) {
 	}
 }
 
+// quietForge is a forge that speaks TestForge's API but neither comments
+// nor lists comments, registered once in the process by
+// registerQuietForge.
+const quietForge = "quietfrg"
+
+var registerQuietForge = sync.OnceFunc(func() {
+	forgetest.Register(quietForge, issuex.OperationAddComment, issuex.OperationListComments)
+})
+
+func TestForgeRoute_RefusesAnOperationTheForgeDoesNotSupport(t *testing.T) {
+	t.Parallel()
+	registerQuietForge()
+	w := newWorld(t)
+	tf := new("https://code.example.com/acme/widgets.git")
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: tf,
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	w.addWorkspace(t, workspace.Workspace{Slug: "q", GitURL: tf,
+		Settings: settings(forge.SettingKind, quietForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	for _, slug := range []string{"tf", "q"} {
+		w.putSecret(t, slug, workspace.SecretGitPAT, slug+"-token")
+	}
+	w.fake.AddIssue(tfRepo, forgetest.Issue{Number: 1, Title: "t", State: "open"})
+	w.fake.SetList(tfRepo + "/issues")
+
+	cases := []struct {
+		name, slug, method, path string
+		body                     any
+		// forge and operation are what the refusal names; "" for a
+		// request the forge supports, answered 200.
+		forge, operation string
+	}{
+		{"the reviews of a pull request", "tf", http.MethodGet, "/pulls/1/reviews", nil, forgetest.TestForge, "listing reviews"},
+		{"opening a pull request", "tf", http.MethodPost, "/pulls", map[string]any{"title": "t", "head": "feature", "base": "main"},
+			forgetest.TestForge, "opening a pull request"},
+		{"listing issues, which the forge supports", "tf", http.MethodGet, "/issues", nil, "", ""},
+		{"a close with a comment, before the comment is posted", "q", http.MethodPost, "/issues/1/close", map[string]any{"comment": "done"},
+			quietForge, "commenting"},
+		{"an issue thread, before the issue is read", "q", http.MethodGet, "/issues/1", nil, quietForge, "listing comments"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			n := w.rec.count()
+			status, body, sent := w.send(t, c.method, c.slug, c.path, w.ownerKey, c.body)
+			if c.operation == "" {
+				if status != http.StatusOK {
+					t.Errorf("%s %s%s = %d %s, want 200", c.method, c.slug, c.path, status, body)
+				}
+				return
+			}
+			e := errorOf(t, body)
+			if status != http.StatusUnprocessableEntity || e.Type != "forge_unsupported" || sent != 0 ||
+				!strings.Contains(e.Message, c.forge) || !strings.Contains(e.Message, c.operation) {
+				t.Errorf("%s %s%s = %d %s after %d forge requests, want 422 forge_unsupported naming %s and %q after none",
+					c.method, c.slug, c.path, status, body, sent, c.forge, c.operation)
+			}
+			if got := w.rec.count(); got != n {
+				t.Errorf("%s %s%s recorded %d events, want none", c.method, c.slug, c.path, got-n)
+			}
+		})
+	}
+	if issue, ok := w.fake.Issue(tfRepo, 1); !ok || issue.State != "open" || len(issue.Comments) != 0 {
+		t.Errorf("the forge's issue 1 is %+v, want it open without a comment", issue)
+	}
+}
+
 func TestParseNumber_AcceptsOnlyAPositiveDecimalInt32(t *testing.T) {
 	t.Parallel()
 	for s, want := range map[string]int64{"1": 1, "42": 42, "2147483647": 2147483647} {
@@ -382,5 +450,35 @@ func TestParseNumber_AcceptsOnlyAPositiveDecimalInt32(t *testing.T) {
 		if n, err := forge.ParseNumber(s); err == nil || err.Error() != numberMessage {
 			t.Errorf("ParseNumber(%q) = %d, %v, want the error %q", s, n, err, numberMessage)
 		}
+	}
+}
+
+func TestForgeRoute_ServesARegisteredForgeByItsOwnRulesEndToEnd(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "w-token")
+	w.fake.AddIssue(tfRepo, forgetest.Issue{Number: 1, Title: "t", State: "open"})
+	w.fake.SetList(tfRepo + "/issues")
+
+	if status, body, _ := w.get(t, "w", "/issues", w.ownerKey); status != http.StatusOK {
+		t.Fatalf("GET w/issues = %d %s, want 200", status, body)
+	}
+	status, body, _ := w.get(t, "w", "/pulls/1/reviews", w.ownerKey)
+	if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != forge.ErrorTypeUnsupported ||
+		!strings.Contains(e.Message, forgetest.TestForge) {
+		t.Errorf("GET w/pulls/1/reviews = %d %s, want 422 %s naming %s", status, body, forge.ErrorTypeUnsupported, forgetest.TestForge)
+	}
+	status, body, _ = w.send(t, http.MethodPost, "w", "/issues", w.ownerKey,
+		map[string]any{"title": "t", "body": strings.Repeat("x", 1001)})
+	if e := errorOf(t, body); status != http.StatusRequestEntityTooLarge || !strings.Contains(e.Message, "1000") {
+		t.Errorf("POST w/issues with a body of 1,001 characters = %d %s, want 413 naming the limit 1000", status, body)
+	}
+	if reqs := w.fake.Requests(); len(reqs) != 1 || reqs[0].Method != http.MethodGet || !strings.HasSuffix(reqs[0].Path, "/issues") {
+		t.Errorf("the forge received %+v, want the issue list's request alone", reqs)
+	}
+	if n := w.forgeEvents(t); n != 0 {
+		t.Errorf("the event log holds %d forge events, want none", n)
 	}
 }

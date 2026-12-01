@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -148,7 +149,9 @@ const (
 // Its Check refuses a request with the query parameter refuse, 409
 // probe_refused, and gives the call's resolution the forge the query
 // parameter forge names; its Serve fails with an error that is no forge
-// failure on the query parameter fail, before it reads anything.
+// failure on the query parameter fail, and with issuex's refusal of an
+// operation the forge does not support on the query parameter unsupported,
+// before it reads anything.
 func probe(pattern string) forge.Route {
 	numbered := pattern == probeNumber
 	return forge.Route{
@@ -180,6 +183,9 @@ func probe(pattern string) forge.Route {
 		Serve: func(w http.ResponseWriter, r *http.Request, call *forge.Call) error {
 			if r.URL.Query().Has("fail") {
 				return errProbe
+			}
+			if r.URL.Query().Has("unsupported") {
+				return fmt.Errorf("%w: %s does not support %s", issuex.ErrUnsupportedForge, call.Resolution.Kind, issuex.OperationGetRepository)
 			}
 			ctx, client, err := call.Forge(r.Context())
 			if err != nil {

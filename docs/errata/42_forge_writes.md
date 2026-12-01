@@ -17,7 +17,10 @@ resolved, and `Check`, after. A write route (`writeRoute` in
 `internal/forge/write.go`) runs its path and body rules and then the
 archived checks in `Params`, and the text limits, its forge-kind rules and
 the credential check in `Check`, which gives the package's order with no
-change to the helper's own steps.
+change to the helper's own steps. Since package 68 the helper checks, between
+the forge's resolution and `Check`, that the forge supports every operation
+the route sends, and the text limit and the assignees rule in `Check` are the
+forge registration's (`docs/errata/68_forge_capabilities.md`).
 
 ## Handlers return their answer; the frame records, then writes
 

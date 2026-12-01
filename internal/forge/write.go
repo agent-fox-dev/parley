@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/identity"
@@ -38,9 +40,13 @@ const ErrorTypeCredentialMissing = "forge_credential_missing"
 //     task fork's parent is (409 parent_archived);
 //  4. the resolution of the target's forge (forge_api_url_invalid,
 //     forge_unknown);
-//  5. the length of the texts the route measures, against the forge's
-//     limit (413 payload_too_large), then after, the route's rules that
-//     depend on the forge's kind;
+//  5. the rules of the forge's registration: the operations the route
+//     sends, which it must support (422 forge_unsupported), then the length
+//     of the texts the route measures, against the limit the forge
+//     registers (413 payload_too_large), then after, the route's own rules
+//     that depend on the registration; a forge that cannot make the write
+//     is refused so whatever the texts and the credential, since neither
+//     would help;
 //  6. the target has no stored credential (422 forge_credential_missing):
 //     the hub never writes to a forge anonymously.
 //
@@ -66,9 +72,12 @@ type writeRoute struct {
 	// the members' rules. When what it keeps is measured, its texts are
 	// held to the forge's limit before after runs.
 	before func(r *http.Request, call *Call) error
-	// after refuses a request by a rule of the target's forge kind; nil
-	// for none.
-	after func(r *http.Request, call *Call) error
+	// operations are the operations of issuex the write sends, in their
+	// order, which may depend on what before kept.
+	operations func(call *Call) []Operation
+	// after refuses a request by a rule of f, the registration of the
+	// target's forge; nil for none.
+	after func(call *Call, f issuex.Forge) error
 	// serve makes the write on the forge and returns the answer. Its
 	// context is not ended by the caller leaving, so that a write is
 	// carried out to its end. With an error it still returns what its
@@ -125,24 +134,32 @@ func (e writeEvent) resourceID() string {
 func (c *Component) writeRoutes() []server.Route {
 	return []server.Route{
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/issues", create: true,
-			event: eventKind{"parley.forge.issue.create", "issue"}, before: readIssueCreate, serve: createIssue}),
+			event: eventKind{"parley.forge.issue.create", "issue"}, before: readIssueCreate, operations: sends(opCreateIssue),
+			serve: createIssue}),
 		c.writeRoute(writeRoute{method: http.MethodPatch, pattern: "/workspaces/:slug/issues/:number",
-			event: eventKind{"parley.forge.issue.update", "issue"}, before: readIssueUpdate, after: refuseAssigneesAlone,
-			serve: updateIssue}),
+			event: eventKind{"parley.forge.issue.update", "issue"}, before: readIssueUpdate, operations: sends(opUpdateIssue),
+			after: refuseAssigneesAlone, serve: updateIssue}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/issues/:number/close",
-			event: eventKind{"parley.forge.issue.close", "issue"}, before: readIssueClose, serve: closeIssue}),
+			event: eventKind{"parley.forge.issue.close", "issue"}, before: readIssueClose, operations: closeOperations,
+			serve: closeIssue}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/issues/:number/comments", create: true,
-			event: eventKind{"parley.forge.comment.create", "comment"}, before: readComment, serve: commentOnIssue}),
+			event: eventKind{"parley.forge.comment.create", "comment"}, before: readComment, operations: sends(opAddComment),
+			serve: commentOnIssue}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/pulls/:number/comments", create: true,
-			event: eventKind{"parley.forge.pull_request.comment", "pull_request"}, before: readComment, serve: commentOnPull}),
+			event: eventKind{"parley.forge.pull_request.comment", "pull_request"}, before: readComment,
+			operations: sends(opAddComment), serve: commentOnPull}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/issues/:number/labels",
-			event: eventKind{"parley.forge.label.add", "label"}, before: readLabelsAdd, serve: addLabels}),
+			event: eventKind{"parley.forge.label.add", "label"}, before: readLabelsAdd, operations: sends(opAddLabels),
+			serve: addLabels}),
 		c.writeRoute(writeRoute{method: http.MethodDelete, pattern: "/workspaces/:slug/issues/:number/labels/:name",
-			event: eventKind{"parley.forge.label.remove", "label"}, before: readLabelRemove, serve: removeLabel}),
+			event: eventKind{"parley.forge.label.remove", "label"}, before: readLabelRemove, operations: sends(opRemoveLabel),
+			serve: removeLabel}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/labels", create: true,
-			event: eventKind{"parley.forge.label.create", "label"}, before: readLabelEnsure, serve: ensureLabel}),
+			event: eventKind{"parley.forge.label.create", "label"}, before: readLabelEnsure, operations: sends(opEnsureLabel),
+			serve: ensureLabel}),
 		c.writeRoute(writeRoute{method: http.MethodPost, pattern: "/workspaces/:slug/pulls", create: true,
-			event: eventKind{"parley.forge.pull_request.create", "pull_request"}, before: readPullOpen, serve: openPull}),
+			event: eventKind{"parley.forge.pull_request.create", "pull_request"}, before: readPullOpen,
+			operations: sends(opCreatePull), serve: openPull}),
 	}
 }
 
@@ -166,14 +183,19 @@ func (c *Component) writeRoute(wr writeRoute) server.Route {
 			}
 			return archived(call)
 		},
+		Operations: wr.operations,
 		Check: func(r *http.Request, call *Call) error {
+			f, ok := registration(call.Resolution.Kind)
+			if !ok {
+				return fmt.Errorf("the resolved forge %s is not registered", call.Resolution.Kind)
+			}
 			if m, ok := call.Params.(measured); ok {
-				if err := limitTexts(call.Resolution.Kind, m.texts()); err != nil {
+				if err := limitTexts(bodyLimit(f), m.texts()); err != nil {
 					return err
 				}
 			}
 			if wr.after != nil {
-				if err := wr.after(r, call); err != nil {
+				if err := wr.after(call, f); err != nil {
 					return err
 				}
 			}
@@ -201,6 +223,9 @@ func (c *Component) serveWrite(w http.ResponseWriter, r *http.Request, call *Cal
 	// leaves, so that a write the forge made is never left unrecorded.
 	ctx := context.WithoutCancel(r.Context())
 	out, err := wr.serve(ctx, call)
+	if e, ok := refusedAsUnsupported(call, err); ok {
+		err = e
+	}
 	if call.sent.Load() == 0 {
 		if err != nil {
 			return err
@@ -450,19 +475,19 @@ type text struct {
 	value *string
 }
 
-// textLimit is the most Unicode code points a forge of kind takes in a
-// text.
-func textLimit(kind ForgeKind) int {
-	if kind == KindGitLab {
-		return 1_000_000
+// bodyLimit is the most Unicode code points the forge f takes in a text,
+// as it registers it; a registration that gives none has GitHub's, the
+// smallest known, as issuex reads it too.
+func bodyLimit(f issuex.Forge) int {
+	if f.MaxBodyLength <= 0 {
+		return issuex.GitHubMaxBodyLength
 	}
-	return 65_536
+	return f.MaxBodyLength
 }
 
-// limitTexts refuses a text longer than the forge of kind takes, before it
-// is sent, so that it is not refused or cut short by the forge.
-func limitTexts(kind ForgeKind, texts []text) error {
-	limit := textLimit(kind)
+// limitTexts refuses a text longer than limit, the forge's, before it is
+// sent, so that it is not refused or cut short by the forge.
+func limitTexts(limit int, texts []text) error {
 	for _, t := range texts {
 		if t.value == nil {
 			continue

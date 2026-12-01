@@ -17,17 +17,19 @@ const pullPattern = "/workspaces/:slug/pulls/:number"
 // pullRoutes are the routes of a pull request: each checks the :number,
 // and a list its page, and reads the forge anew.
 func (c *Component) pullRoutes() []server.Route {
-	read := func(pattern string, params func(*http.Request, *Call) error, serve func(http.ResponseWriter, *http.Request, *Call) error) server.Route {
-		return c.Route(Route{Method: http.MethodGet, Pattern: pullPattern + pattern, Scope: ScopeRead, Need: access.NeedRead, Params: params, Serve: serve})
+	read := func(pattern string, params func(*http.Request, *Call) error, op Operation,
+		serve func(http.ResponseWriter, *http.Request, *Call) error) server.Route {
+		return c.Route(Route{Method: http.MethodGet, Pattern: pullPattern + pattern, Scope: ScopeRead, Need: access.NeedRead,
+			Params: params, Operations: sends(op), Serve: serve})
 	}
 	return []server.Route{
-		read("", readIssueNumber, servePull),
-		read("/state", readIssueNumber, servePullState),
-		read("/files", readComments, servePullList(issuex.Client.ListChangedFiles, fileOf)),
+		read("", readIssueNumber, opReadPull, servePull),
+		read("/state", readIssueNumber, opReadPull, servePullState),
+		read("/files", readComments, opListChangedFiles, servePullList(issuex.Client.ListChangedFiles, fileOf)),
 		// The check runs of a later page are those of the head the first
 		// page read, which its position carries.
-		read("/checks", readComments, servePullList(issuex.Client.ListCheckRuns, checkRunOf)),
-		read("/reviews", readComments, servePullList(issuex.Client.ListReviews, reviewOf)),
+		read("/checks", readComments, opListCheckRuns, servePullList(issuex.Client.ListCheckRuns, checkRunOf)),
+		read("/reviews", readComments, opListReviews, servePullList(issuex.Client.ListReviews, reviewOf)),
 	}
 }
 
