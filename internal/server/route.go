@@ -115,6 +115,22 @@ func Positive(s string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
+// BoolParam is the boolean query parameter name of q, def when q has none.
+// Only true and false are booleans; any other value is 400
+// invalid_request, so that a mistyped value is not read as either.
+func BoolParam(q url.Values, name string, def bool) (bool, error) {
+	if !q.Has(name) {
+		return def, nil
+	}
+	switch q.Get(name) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, InvalidRequest(fmt.Sprintf("%s must be true or false", name))
+}
+
 // Register adds rt to the REST API under /api/v1. It panics when the route
 // is invalid or already registered, since both are programming errors. A
 // route that differs from a registered one only in its parameter names is
