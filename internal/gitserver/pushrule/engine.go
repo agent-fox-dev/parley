@@ -84,10 +84,10 @@ type View interface {
 	// parentDir is not "", of the repository at that git directory, oldest
 	// first with every commit after its parents.
 	NewCommits(ctx context.Context, tips []string, parentDir string) ([]string, error)
-	// ChangedPaths lists in byte order the paths commit changes against its
-	// first parent, every path of its tree for a root commit, and both
-	// paths of a rename.
-	ChangedPaths(ctx context.Context, commit string) ([]string, error)
+	// ChangedPathsOf lists, for each of commits in their order, in byte
+	// order the paths it changes against its first parent, every path of
+	// its tree for a root commit, and both paths of a rename.
+	ChangedPathsOf(ctx context.Context, commits []string) ([][]string, error)
 	// ObjectPaths peels id through any tags and reports what it reaches,
 	// "commit", "tree" or "blob", and for a tree every path in it, in byte
 	// order.

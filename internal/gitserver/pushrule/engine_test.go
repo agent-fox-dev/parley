@@ -134,7 +134,7 @@ func TestEvaluate_RefusesAsInternalWhatARuleCannotEvaluate(t *testing.T) {
 		{"no controller on a carry_patch workspace", demoCP, pushrule.EngineDeps{Settings: none}, nil, "", ownerKey, ff},
 		{"version-files lookup fails", demo, pushrule.EngineDeps{Settings: none, VersionFiles: &versionFiles{err: errInjected}}, nil, "", docsPAT, ff},
 		{"new-commits question fails", demo, pushrule.EngineDeps{Settings: none}, nil, "NewCommits", docsPAT, added},
-		{"changed-paths question fails", demo, pushrule.EngineDeps{Settings: none}, nil, "ChangedPaths", docsPAT, added},
+		{"changed-paths question fails", demo, pushrule.EngineDeps{Settings: none}, nil, "ChangedPathsOf", docsPAT, added},
 		{"object question fails", demo, pushrule.EngineDeps{Settings: none}, nil, "ObjectPaths", docsPAT, ff},
 	} {
 		e := engine(tc.deps)
