@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -90,6 +91,11 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "carry-no-upstream", Mode: carry, GitURL: gh})
 	w.addWorkspace(t, workspace.Workspace{Slug: "upstream-setting-unused", GitURL: gh,
 		Settings: settings(forge.SettingUpstreamAPIURL, "https://u:p@x.example.com")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "named", GitURL: new("https://tf.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge)})
+	w.addWorkspace(t, workspace.Workspace{Slug: "carry-named", Mode: carry, GitURL: gh, UpstreamURL: new("https://up.example.com/up/proj.git"),
+		Settings: settings(forge.SettingUpstreamKind, "gitlab")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "retired", GitURL: gh, Settings: settings(forge.SettingKind, "retired")})
 
 	t.Run("the document", func(t *testing.T) {
 		cases := []struct {
@@ -107,6 +113,12 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 				`"api_url":"https://gitlab.com/api/v4","repository":{"host":"gitlab.com","owner":"group/sub","name":"proj"},"credential":"pat"}}`},
 			{"a carry-patch workspace without upstream_url", "carry-no-upstream", "", `{` + githubWidgets + `,"credential":"none","upstream":null}`},
 			{"an upstream setting of a standard workspace", "upstream-setting-unused", "", `{` + githubWidgets + `,"credential":"none","upstream":null}`},
+			{"a forge its kind setting names", "named", "", `{"forge":"testforge","api_url":"https://tf.example.com/testforge/api",` +
+				`"repository":{"host":"tf.example.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
+			{"an upstream forge its kind setting names", "carry-named", "", `{` + githubWidgets + `,"credential":"none","upstream":{"forge":"gitlab",` +
+				`"api_url":"https://up.example.com/api/v4","repository":{"host":"up.example.com","owner":"up","name":"proj"},"credential":"none"}}`},
+			{"a kind setting naming no registered forge", "retired", "",
+				`{"forge":"unknown","api_url":null,"repository":{"host":"github.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
 		}
 		for _, c := range cases {
 			status, body, _ := w.get(t, c.slug, "/forge"+c.query, w.ownerKey)

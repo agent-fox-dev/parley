@@ -64,7 +64,7 @@ func (c *Component) serveStatus(w http.ResponseWriter, r *http.Request, call *Ca
 	}
 	var doc status
 	for _, t := range targets {
-		d, err := c.describe(ctx, ws, t, call.Settings.For(t))
+		d, err := c.describe(ctx, ws, t, call.Settings)
 		if err != nil {
 			return err
 		}
@@ -82,10 +82,12 @@ func (c *Component) serveStatus(w http.ResponseWriter, r *http.Request, call *Ca
 	return nil
 }
 
-// describe derives the forge of the target t of ws with its API URL
-// setting, whose check has passed. The credential is reported by its kind
+// describe derives the forge of the target t of ws from the settings, whose
+// API URL setting for t has passed its check, as a forge route would: a
+// forge that cannot be decided, a forge setting naming no registered forge
+// included, is reported as unknown. The credential is reported by its kind
 // alone.
-func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Target, setting string) (remoteStatus, error) {
+func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Target, settings Settings) (remoteStatus, error) {
 	d := remoteStatus{Forge: KindUnknown}
 	remote := ws.GitURL
 	if t == TargetUpstream {
@@ -94,8 +96,8 @@ func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Targ
 	if remote != nil {
 		if repo, ok := ParseRemote(*remote); ok {
 			d.Repository = &repositoryStatus{Host: repo.Host, Owner: repo.Owner, Name: repo.Name}
-			if kind := Kind(setting, repo.Host); kind != KindUnknown {
-				d.Forge, d.APIURL = kind, new(APIURL(kind, setting, repo.Host))
+			if kind, rerr := forgeOf(t, settings, repo.Host); rerr == nil {
+				d.Forge, d.APIURL = kind, new(APIURL(kind, settings.For(t), repo.Host))
 			}
 		}
 	}

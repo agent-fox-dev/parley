@@ -3,7 +3,7 @@
   "spec_id": "67",
   "spec_name": "forge_resolution_by_registry",
   "schema_version": 3,
-  "updated_at": "2026-12-01T11:20:32Z",
+  "updated_at": "2026-12-01T11:27:52Z",
   "tasks": [
     {
       "id": 1,
@@ -88,7 +88,182 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the existing rows of the GitHub and GitLab resolution are kept unchanged and run against the registry-backed forge.Kind; they hold before and after the change by design, since the registered GitHub and GitLab recognise exactly the words the old rule looked for",
+          "tests": [
+            {
+              "test": "./internal/forge:TestKind_PrefersASettingThatNamesOneForgeThenTheHost",
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestAPIURL_UsesTheSettingElseTheForgesDefault",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ServesASelfHostedForgeOnceItsKindIsSet",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestStatus_DescribesTheForgeWithoutCallingIt/the_document",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestStatus_DescribesTheForgeWithoutCallingIt/the_document",
+              "failed": {
+                "at": "2026-12-01T11:23:16Z",
+                "tree": "88de93f84d5f1a68b72d354bfc2e1776d2541dff"
+              },
+              "passed": {
+                "at": "2026-12-01T11:27:51Z",
+                "tree": "30b1852cbbf9436acc84e8ea58588d42063633d3"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,

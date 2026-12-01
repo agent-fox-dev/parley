@@ -131,7 +131,7 @@ func (c *Component) Routes() []server.Route {
 	}, slices.Concat(c.pullRoutes(), c.writeRoutes(), c.webhookRoutes(), c.deliveryRoutes())...)
 }
 
-// settings reads the two forge settings of w. A stored value that is not a
+// settings reads the forge settings of w. A stored value that is not a
 // string is its JSON text, which the check at use refuses.
 func (c *Component) settings(w workspace.Workspace) Settings {
 	effective := c.deps.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)
@@ -144,7 +144,8 @@ func (c *Component) settings(w workspace.Workspace) Settings {
 		}
 		return ""
 	}
-	return Settings{APIURL: read(SettingAPIURL), UpstreamAPIURL: read(SettingUpstreamAPIURL)}
+	return Settings{APIURL: read(SettingAPIURL), UpstreamAPIURL: read(SettingUpstreamAPIURL),
+		Kind: read(SettingKind), UpstreamKind: read(SettingUpstreamKind)}
 }
 
 // LastDeliveryProvider reports the time of the newest webhook delivery

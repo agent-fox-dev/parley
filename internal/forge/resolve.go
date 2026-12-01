@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -64,45 +67,103 @@ func ParseRemote(raw string) (Repository, bool) {
 	return Repository{Host: host, Owner: strings.Join(segments[:len(segments)-1], "/"), Name: name}, true
 }
 
-// Kind decides the forge of a remote target from its API URL setting and
-// its remote's host, in that order: the first of the two that contains
-// exactly one of the words github and gitlab, ignoring case, names the
-// forge.
+// Kind tells the forge of a remote target from its API URL setting and its
+// remote's host, in that order: the first of the two that exactly one
+// registered forge recognises names the forge. One that no registered forge
+// recognises, or more than one, decides nothing. It is KindUnknown when
+// neither decides.
 func Kind(setting, host string) ForgeKind {
-	for _, s := range []string{setting, host} {
-		s = strings.ToLower(s)
-		switch github, gitlab := strings.Contains(s, "github"), strings.Contains(s, "gitlab"); {
-		case github && !gitlab:
-			return KindGitHub
-		case gitlab && !github:
-			return KindGitLab
+	forges := issuex.Forges()
+	if setting != "" {
+		if kind, ok := recognisedBy(forges, func(f issuex.Forge) bool {
+			return f.RecognisesAPIURL != nil && f.RecognisesAPIURL(setting)
+		}); ok {
+			return kind
 		}
+	}
+	host = normHost(host)
+	if kind, ok := recognisedBy(forges, func(f issuex.Forge) bool { return f.RecognisesHost != nil && f.RecognisesHost(host) }); ok {
+		return kind
 	}
 	return KindUnknown
 }
 
-// APIURL is the API URL of a forge of the given kind: the setting without
-// one trailing "/" when it is set, otherwise the forge's default for the
-// remote's host. A GitLab API URL always ends in /api/v4. It is "" for an
-// unknown kind.
-func APIURL(kind ForgeKind, setting, host string) string {
-	var api string
-	switch {
-	case kind != KindGitHub && kind != KindGitLab:
-		return ""
-	case setting != "":
-		api = strings.TrimSuffix(setting, "/")
-	case kind == KindGitHub && host == "github.com":
-		return "https://api.github.com"
-	case kind == KindGitHub:
-		return "https://" + host + "/api/v3"
-	default:
-		api = "https://" + host
+// recognisedBy is the one forge of forges for which recognises holds;
+// false when it holds for none or for more than one.
+func recognisedBy(forges []issuex.Forge, recognises func(issuex.Forge) bool) (ForgeKind, bool) {
+	var found []ForgeKind
+	for _, f := range forges {
+		if recognises(f) {
+			found = append(found, ForgeKind(f.Name))
+		}
 	}
+	if len(found) != 1 {
+		return KindUnknown, false
+	}
+	return found[0], true
+}
+
+// registration is the registration of the forge kind in issuex; false when
+// no forge is registered under its name.
+func registration(kind ForgeKind) (issuex.Forge, bool) {
+	forges := issuex.Forges()
+	i := slices.IndexFunc(forges, func(f issuex.Forge) bool { return ForgeKind(f.Name) == kind })
+	if i < 0 {
+		return issuex.Forge{}, false
+	}
+	return forges[i], true
+}
+
+// normHost is a host as a registered forge's host rule takes it: in lower
+// case, without a port and without a leading www.
+func normHost(host string) string {
+	host, _, _ = strings.Cut(strings.ToLower(host), ":")
+	return strings.TrimPrefix(host, "www.")
+}
+
+// APIURL is the API URL of the registered forge kind: the setting without
+// one trailing "/" when it is set, otherwise the default the forge's
+// registration gives for the remote's host. A GitLab API URL always ends in
+// /api/v4, as forge resolution has always made it. It is "" for a kind that
+// is not registered, and for a registration that gives no default.
+func APIURL(kind ForgeKind, setting, host string) string {
+	f, ok := registration(kind)
+	switch {
+	case !ok:
+		return ""
+	case setting == "" && f.DefaultAPIURL == nil:
+		return ""
+	case setting == "":
+		return f.DefaultAPIURL(normHost(host))
+	}
+	api := strings.TrimSuffix(setting, "/")
 	if kind == KindGitLab && !strings.HasSuffix(api, "/api/v4") {
 		api += "/api/v4"
 	}
 	return api
+}
+
+// forgeOf decides the forge of the target t on the remote host from the
+// workspace's settings: the target's forge setting when it is set, which
+// must name a registered forge and is never second-guessed; otherwise what
+// Kind tells from the target's API URL setting and the host. A forge that
+// cannot be decided is a forge_unknown *ResolveError saying which settings
+// decide it.
+func forgeOf(t Target, settings Settings, host string) (ForgeKind, *ResolveError) {
+	if named := settings.KindFor(t); named != "" {
+		if _, ok := registration(ForgeKind(named)); !ok {
+			return KindUnknown, &ResolveError{Type: ErrorTypeUnknown,
+				Message: fmt.Sprintf("the setting %s names %q, under which no forge is registered; set it to a registered forge's name or to \"\"",
+					t.KindSettingName(), named)}
+		}
+		return ForgeKind(named), nil
+	}
+	if kind := Kind(settings.For(t), host); kind != KindUnknown {
+		return kind, nil
+	}
+	return KindUnknown, &ResolveError{Type: ErrorTypeUnknown,
+		Message: fmt.Sprintf("cannot tell which registered forge serves %s; set %s to the forge's name, or %s to its API URL",
+			host, t.KindSettingName(), t.SettingName())}
 }
 
 // CheckAPIURL accepts "", which means the default, and an absolute https
@@ -161,10 +222,13 @@ func readCredential(ctx context.Context, secrets workspace.SecretReader, slug, p
 
 // Resolve derives everything a forge request for the target of the
 // workspace ws needs: the repository its remote URL names (git_url for
-// origin, upstream_url for upstream), the forge kind, the API URL and the
+// origin, upstream_url for upstream), the forge, the API URL and the
 // credential. A request that cannot succeed is a *ResolveError, checked in
-// this order: the target's setting is invalid (forge_api_url_invalid); the
-// URL names no repository, or the kind is unknown (forge_unknown). The
+// this order: the target's API URL setting is invalid
+// (forge_api_url_invalid); the URL names no repository, or the forge cannot
+// be decided, its forge setting naming no registered forge included
+// (forge_unknown), so that the forge setting rescues neither of the
+// failures before it. The
 // credential is read only then; a secret that cannot be read is another
 // error. Which workspace's record, settings and secrets apply, such as a
 // fork's parent's, is the caller's choice.
@@ -186,11 +250,9 @@ func Resolve(ctx context.Context, secrets workspace.SecretReader, ws workspace.W
 		return Resolution{}, &ResolveError{Type: ErrorTypeUnknown,
 			Message: fmt.Sprintf("the %s URL of the workspace names no forge repository", target)}
 	}
-	kind := Kind(setting, repo.Host)
-	if kind == KindUnknown {
-		return Resolution{}, &ResolveError{Type: ErrorTypeUnknown,
-			Message: fmt.Sprintf("cannot tell whether %s is GitHub or GitLab; set %s to the forge's API URL",
-				repo.Host, target.SettingName())}
+	kind, rerr := forgeOf(target, settings, repo.Host)
+	if rerr != nil {
+		return Resolution{}, rerr
 	}
 	cred, err := ResolveCredential(ctx, secrets, ws.Slug, target)
 	if err != nil {
