@@ -145,12 +145,8 @@ func ListByState(ctx context.Context, q access.Querier, states ...string) ([]Rec
 	if len(states) == 0 {
 		return nil, nil
 	}
-	args := make([]any, len(states))
-	for i, s := range states {
-		args[i] = s
-	}
 	in := store.Placeholders(len(states))
-	rows, err := q.QueryContext(ctx, `SELECT `+recordColumns+` FROM sandboxes WHERE state IN (`+in+`) ORDER BY created_at, id`, args...)
+	rows, err := q.QueryContext(ctx, `SELECT `+recordColumns+` FROM sandboxes WHERE state IN (`+in+`) ORDER BY created_at, id`, store.Args(states)...)
 	if err != nil {
 		return nil, fmt.Errorf("list sandboxes: %w", err)
 	}
