@@ -352,6 +352,7 @@ func TestReduce_AnswersAMissingOrMistypedRequiredFieldAsMalformed(t *testing.T) 
 		{gl, "Issue Hook", "close", attrs(map[string]any{"iid": "12"})},
 		{gl, "Issue Hook", "reopen", attrs(map[string]any{"iid": 0})},
 		{gl, "Issue Hook", "update", map[string]any{"changes": map[string]any{"title": map[string]any{}}}},
+		{gl, "Issue Hook", "update", map[string]any{"object_attributes": map[string]any{"iid": 12}, "changes": labelChanges(nil, []string{""})}},
 		{gl, "Note Hook", "", map[string]any{"object_attributes": map[string]any{"noteable_type": "Issue"}}},
 		{gl, "Note Hook", "", map[string]any{"object_attributes": map[string]any{"noteable_type": "Issue"}, "merge_request": map[string]any{"iid": 9}}},
 		{gl, "Note Hook", "", map[string]any{"object_attributes": map[string]any{"noteable_type": "MergeRequest"}, "merge_request": map[string]any{"iid": "9"}}},
@@ -485,6 +486,9 @@ func TestReduce_IgnoresAnUpdateWithoutARelayedChange(t *testing.T) {
 		{"Issue Hook", map[string]any{"object_attributes": map[string]any{"iid": 12}, "changes": map[string]any{}}},
 		{"Issue Hook", map[string]any{"object_attributes": map[string]any{"iid": 12}, "changes": map[string]any{"updated_at": map[string]any{"current": "2026-11-18"}}}},
 		{"Merge Request Hook", map[string]any{"object_attributes": map[string]any{"iid": 9}}},
+		{"Issue Hook", map[string]any{"object_attributes": map[string]any{"iid": 12}, "changes": map[string]any{"title": nil}}},
+		{"Issue Hook", map[string]any{"object_attributes": map[string]any{"iid": 12}, "changes": map[string]any{"description": nil}}},
+		{"Merge Request Hook", map[string]any{}},
 	}
 	for _, tc := range cases {
 		body := glPayload("update", "acme/widgets", tc.extra)

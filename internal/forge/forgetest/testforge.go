@@ -132,9 +132,9 @@ func testForgeEvents(_ string, body []byte) ([]issuex.Event, error) {
 func GitHubWebhook() *issuex.WebhookScheme { return gitHub().Webhook }
 
 // Register registers in issuex the forge Registration gives for name and
-// lacks, which has no webhook scheme. A name can be registered once in a process, and the registration
-// cannot be undone, so a test that registers a forge of its own gives it a
-// name no other test of the process gives.
+// lacks, which has no webhook scheme. A name can be registered once in a
+// process, and the registration cannot be undone, so a test that registers
+// a forge of its own gives it a name no other test of the process gives.
 func Register(name string, lacks ...issuex.Operation) { issuex.Register(Registration(name, lacks...)) }
 
 // maxBodyLength is the longest text, in code points, a forge of Registration

@@ -72,20 +72,20 @@ type Reduction struct {
 // I/O.
 func Reduce(kind ForgeKind, event string, body []byte, repos Repos) Reduction {
 	scheme := webhookOf(kind)
-	// The scheme drops the repository with the events when its events are
-	// malformed; read without them, a malformed delivery keeps its target.
-	bare := *scheme
-	bare.Events = nil
-	base, err := bare.Reduce(event, body)
-	if err != nil {
-		return Reduction{Outcome: OutcomeMalformed}
-	}
-	red := Reduction{Target: repos.match(base.Repository)}
 	full, err := scheme.Reduce(event, body)
 	if err != nil {
-		red.Outcome = OutcomeMalformed
-		return red
+		// The scheme drops the repository with the events when its events
+		// are malformed; read without them, a malformed delivery keeps its
+		// target.
+		bare := *scheme
+		bare.Events = nil
+		base, err := bare.Reduce(event, body)
+		if err != nil {
+			return Reduction{Outcome: OutcomeMalformed}
+		}
+		return Reduction{Target: repos.match(base.Repository), Outcome: OutcomeMalformed}
 	}
+	red := Reduction{Target: repos.match(full.Repository)}
 	if len(full.Events) > 0 {
 		red.Action = textcut.Bytes(full.Events[0].Action, maxActionBytes)
 	}
@@ -96,7 +96,7 @@ func Reduce(kind ForgeKind, event string, body []byte, repos Repos) Reduction {
 		red.Outcome = OutcomeMalformed
 	case len(events) == 0:
 		red.Outcome = OutcomeIgnored
-	case base.Repository == "":
+	case full.Repository == "":
 		red.Outcome = OutcomeMalformed
 	case red.Target == nil:
 		red.Outcome = OutcomeRepositoryMismatch

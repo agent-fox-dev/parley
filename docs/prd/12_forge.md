@@ -79,9 +79,9 @@ On GitLab, a number is the project-level `iid`; check runs are the jobs of the m
 | Field | Type | Meaning |
 |---|---|---|
 | `delivery_id` | string | the forge's id for the delivery; unique per workspace |
-| `forge` | string | `github` or `gitlab` |
+| `forge` | string | the registered name of the forge that took the delivery: `github`, `gitlab` or another registered forge's |
 | `event` | string | the forge's event name, cut to 64 bytes |
-| `action` | string | the payload's action, `""` when it has none |
+| `action` | string | the action of the first forge-neutral event the forge reduced the payload to (FRG-FR-038), `""` when there is none |
 | `target` | string or null | `origin`, `upstream`, or `null` when no repository matched |
 | `outcome` | string | `relayed`, `ignored`, `repository_mismatch` or `malformed` |
 | `relayed` | array of strings | the event types relayed; `[]` unless `outcome` is `relayed` |
@@ -167,10 +167,10 @@ A fifth outcome, `duplicate`, is only ever answered to the forge. It is never re
   4. Body larger than 1 MiB → `413 payload_too_large`.
   5. A forge that signs the body (GitHub: `X-Hub-Signature-256`, `sha256=` followed by the lower-case hex HMAC-SHA256 of the raw body under the secret): the header must appear exactly once and match, else `401`.
   6. Identity, from the headers the forge names: the delivery id (GitHub `X-GitHub-Delivery`; GitLab `Idempotency-Key`, else `X-Gitlab-Event-UUID`) and the event name (`X-GitHub-Event`, `X-Gitlab-Event`). A missing id, a missing event name, or an id that is not 1 to 255 printable ASCII characters → `400 invalid_request`; nothing is recorded.
-  7. The delivery is reduced (FRG-FR-037) and recorded under the registered name of the forge that took it. If the workspace already has a delivery with this id, the answer is `202 {"outcome":"duplicate"}` and nothing else happens.
+  7. The delivery is reduced (FRG-FR-038) and recorded under the registered name of the forge that took it. If the workspace already has a delivery with this id, the answer is `202 {"outcome":"duplicate"}` and nothing else happens.
   8. Outcome `malformed` → `400 invalid_request`. The delivery stays recorded.
   9. Otherwise `202 {"outcome": …}`.
-- **FRG-FR-037** Secrets are compared in constant time. Every `401` has the same message, `delivery signature missing or invalid`, with `error_type: unauthenticated`, and records nothing.
+- **FRG-FR-037** Secrets are compared in constant time (a GitLab token by `issuex`, whose comparison takes longer for a token of the secret's length; see errata 69). Every `401` has the same message, `delivery signature missing or invalid`, with `error_type: unauthenticated`, and records nothing.
 - **FRG-FR-038** **Reduction.** The body must be one JSON object, else `malformed`. The forge's webhook scheme reduces it to the repository path (GitHub `repository.full_name`; GitLab `project.path_with_namespace`), the sender and forge-neutral events; the recorded action is the action of the first of those events, `""` when there is none. The path is compared, ignoring case, with the origin repository and then, for a carry-patch workspace, with the upstream repository; this gives `target`. Then:
 
 | Situation | Outcome |
@@ -298,7 +298,7 @@ Lists recorded deliveries (§12.3), newest first. Needs `forge:read` and read ac
 ```
 
 #### `POST /hooks/forge/:slug`
-Webhook ingress for the forge (FRG-FR-035 to FRG-FR-040). No bearer credential; the delivery's signature (GitHub) or token (GitLab) authenticates it. Body: the forge's payload, at most 1 MiB. Answers `202` with `{"outcome": "relayed"|"ignored"|"repository_mismatch"|"duplicate"}`. Errors: `404 not_found`, `401 unauthenticated`, `413 payload_too_large`, `400 invalid_request` (no delivery id, no event name, malformed payload). Side effects: a delivery record and the relayed events.
+Webhook ingress for the forge (FRG-FR-035 to FRG-FR-040). No bearer credential; the delivery authenticates itself by the rules of the registered forge that takes it (FRG-FR-036 step 2): GitHub's signature, GitLab's token. Body: the forge's payload, at most 1 MiB. Answers `202` with `{"outcome": "relayed"|"ignored"|"repository_mismatch"|"duplicate"}`. Errors: `404 not_found`, `401 unauthenticated`, `413 payload_too_large`, `400 invalid_request` (no delivery id, no event name, malformed payload). Side effects: a delivery record and the relayed events.
 
 ### 12.6 CLI
 
@@ -437,7 +437,7 @@ The limits stated in §12.4 (deadlines, redirects, sizes, lengths, retention) ar
 
 - A token without the forge scope gets `403` even for a slug that does not exist, because the scope check comes first (§3). A read-only member's write is `403` even on an archived workspace, because access comes before state.
 - Malformed JSON is `400` even when the forge cannot be detected. An oversized body on a workspace with an unknown forge is `422`, because the limit depends on the forge kind.
-- Ingress with both scheme headers is treated as GitHub; a wrong GitLab token is then irrelevant. A scheme header given twice is `401`.
+- Ingress with both GitHub's and GitLab's headers is taken by the workspace's own forge when it is one of the two, else by GitHub (registration order); the other forge's header is then irrelevant. A scheme header given twice is `401`. Since a forge whose proof is a header is checked before the body and one that signs the body after it, such a request with a body over 1 MiB and a wrong token is answered `413` on a GitHub workspace and `401` on a GitLab one.
 - An oversized GitHub delivery answers `413` whatever its signature, because the signature covers the body and the body is not read past the limit.
 - A correctly signed GitHub delivery in the legacy form encoding is recorded as `malformed` and answered `400`. A delivery with only the legacy SHA-1 signature header is `401`.
 - A redelivery of a `malformed` delivery is answered `202` with `duplicate`.

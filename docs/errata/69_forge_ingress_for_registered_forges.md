@@ -61,16 +61,23 @@ asserts the new answer.
   and not null, `""` included, is `synchronize`
   (`TestReduce_RelaysTheEventOfAListedEventAndAction`, moved there from the
   ignored updates). An `update` without `oldrev` is ignored even without an
-  `iid`, where it was `malformed`; this is not tested.
+  `iid`, where it was `malformed` (`TestReduce_IgnoresAnUpdateWithoutARelayedChange`).
 - **The GitLab sender.** `user.username`, else `user_username`, for every
   hook; before, push hooks read `user_username` only and the others
   `user.username` only (`TestHookEvent_NamesTheForgeLoginAsTheActor`).
 - **A GitLab title or description change of `null`** is no longer an
-  edit. Not tested.
+  edit (`TestReduce_IgnoresAnUpdateWithoutARelayedChange`).
 - **The GitLab token** is compared by `issuex` with
   `subtle.ConstantTimeCompare` on the raw values, which returns early when
   the lengths differ; the hub compared SHA-256 digests. The secret's length
   can now be told by timing; its content cannot.
+- **Which forge a workspace is on** can be told by an unauthenticated
+  caller that sends both GitHub's signature and GitLab's token with a body
+  over 1 MiB: a workspace on GitHub answers `413` (GitHub's signature is
+  checked after the body), one on GitLab `401` (its token before). Before,
+  GitHub's header always won and both answered `413`. It follows from
+  asking the workspace's forge first and checking a header-only proof
+  before the body, both of which the package asks.
 
 ## Rules the hub keeps
 
@@ -78,7 +85,8 @@ asserts the new answer.
   with an empty ref, and a label event with an empty label make the
   delivery `malformed`, as before: `issuex` accepts them, but a hub event's
   resource must not be empty. As a consequence, a GitLab label change with
-  an empty title is now `malformed`, where the hub skipped the label.
+  an empty title is now `malformed`, where the hub skipped the label
+  (`TestReduce_AnswersAMissingOrMistypedRequiredFieldAsMalformed`).
 - An event the hub names is checked even when it falls past the 100 label
   events one delivery relays: a label event without its label after the
   hundredth still makes the delivery `malformed`.
