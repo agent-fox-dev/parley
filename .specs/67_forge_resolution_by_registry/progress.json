@@ -3,7 +3,7 @@
   "spec_id": "67",
   "spec_name": "forge_resolution_by_registry",
   "schema_version": 3,
-  "updated_at": "2026-12-01T11:34:59Z",
+  "updated_at": "2026-12-01T11:38:15Z",
   "tasks": [
     {
       "id": 1,
@@ -312,7 +312,35 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "a smoke check of the finished path, written after the tasks that built it; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestStatus_NamesARegisteredForgeTheRoutesThenWorkThrough",
+              "passed": {
+                "at": "2026-12-01T11:38:13Z",
+                "tree": "d9e9ae717e27d3fcb8bc946cb1d5cc432ab7e07d"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "a smoke check of the finished path, written by task 2 as REQ-3.2's check (same_as PATH-2) after the resolution existed; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ServesASelfHostedForgeOnceItsKindIsSet",
+              "passed": {
+                "at": "2026-12-01T11:38:13Z",
+                "tree": "d9e9ae717e27d3fcb8bc946cb1d5cc432ab7e07d"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

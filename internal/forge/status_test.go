@@ -187,6 +187,46 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 	})
 }
 
+// A developer names a forge registered beside GitHub and GitLab for a
+// workspace whose host names no forge; the diagnostic route then names it
+// and an agent reads and writes through it, none of it reaching GitHub's or
+// GitLab's API.
+func TestStatus_NamesARegisteredForgeTheRoutesThenWorkThrough(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git")})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "tf-token")
+	repo := forgetest.TestForgePrefix + "/repos/acme/widgets"
+	w.fake.SetList(repo+"/issues", githubIssue(4, "on a registered forge", map[string]any{"html_url": w.fake.URL + "/acme/widgets/issues/4"}))
+
+	if status, body := w.Call(t, http.MethodPatch, "/api/v1/workspaces/w", w.ownerKey, map[string]any{"settings": map[string]any{
+		forge.SettingKind: forgetest.TestForge, forge.SettingAPIURL: w.fake.TestForgeURL()}}); status != http.StatusOK {
+		t.Fatalf("PATCH w settings = %d %s, want 200", status, body)
+	}
+	status, body, sent := w.get(t, "w", "/forge", w.ownerKey)
+	if doc := members(t, body); status != http.StatusOK || doc["forge"] != forgetest.TestForge || doc["api_url"] != w.fake.TestForgeURL() || sent != 0 {
+		t.Fatalf("GET w/forge = %d %s with %d forge requests, want 200 naming %s at %s and none", status, body, sent, forgetest.TestForge, w.fake.TestForgeURL())
+	}
+	if l, _ := w.list(t, "w", "/issues"); len(l.Items) != 1 || l.Items[0]["title"] != "on a registered forge" {
+		t.Errorf("GET w/issues = %v, want the forge's one issue", l.Items)
+	}
+	w.fake.SetNext(repo, 5)
+	if status, body, _ := w.send(t, http.MethodPost, "w", "/issues", w.ownerKey, map[string]any{"title": "t"}); status != http.StatusCreated {
+		t.Errorf("POST w/issues = %d %s, want 201", status, body)
+	}
+	if issue, ok := w.fake.Issue(repo, 5); !ok || issue.Title != "t" {
+		t.Errorf("the forge holds issue 5 %v (%+v), want the issue t", ok, issue)
+	}
+	if events := w.eventsOf(t, "parley.forge.", "w"); len(events) != 1 || events[0].Type != "parley.forge.issue.create" {
+		t.Errorf("the event log holds %d forge events of w, want one parley.forge.issue.create", len(events))
+	}
+	for _, r := range w.fake.Requests() {
+		if !strings.HasPrefix(r.Path, forgetest.TestForgePrefix+"/") {
+			t.Errorf("the fake got %s %s, want every request below %s", r.Method, r.Path, forgetest.TestForgePrefix)
+		}
+	}
+}
+
 func TestStatus_ReportsTheWebhook(t *testing.T) {
 	t.Parallel()
 	reportsNone := func(context.Context, string) (time.Time, bool, error) { return time.Time{}, false, nil }
