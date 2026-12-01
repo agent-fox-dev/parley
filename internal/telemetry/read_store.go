@@ -215,7 +215,7 @@ func (c *Component) NewestRunEvents(ctx context.Context, q RunEventQuery) ([]Run
 	for _, m := range q.matches() {
 		conds, args = append(conds, m.column+" = ?"), append(args, m.value)
 	}
-	if cond, targs := typesCondition("event_type", q.Types); cond != "" {
+	if cond, targs := store.PrefixCondition("event_type", q.Types); cond != "" {
 		conds, args = append(conds, cond), append(args, targs...)
 	}
 	if q.Since != nil {
@@ -245,27 +245,4 @@ func (c *Component) NewestRunEvents(ctx context.Context, q RunEventQuery) ([]Run
 		}
 	}
 	return out, nil
-}
-
-// typesCondition is the condition that column matches one of the entries
-// of types, and its arguments; "" when every value matches. A prefix is
-// compared as text, not with LIKE, whose _ and % a type may hold.
-func typesCondition(column string, types []string) (string, []any) {
-	var ors []string
-	var args []any
-	for _, entry := range types {
-		prefix, ok := strings.CutSuffix(entry, "*")
-		switch {
-		case !ok:
-			ors, args = append(ors, column+" = ?"), append(args, entry)
-		case prefix == "":
-			return "", nil
-		default:
-			ors, args = append(ors, "substr("+column+", 1, length(?)) = ?"), append(args, prefix, prefix)
-		}
-	}
-	if len(ors) == 0 {
-		return "", nil
-	}
-	return "(" + strings.Join(ors, " OR ") + ")", args
 }
