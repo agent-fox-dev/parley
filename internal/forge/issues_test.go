@@ -88,7 +88,7 @@ func TestIssueList(t *testing.T) {
 			fmt.Sprintf(closed, "https://gitlab.example.com/group/sub/proj/-/issues/8")},
 			[3]string{
 				"state=opened&order_by=created_at&sort=desc&per_page=50&page=1",
-				"order_by=updated_at&sort=asc&labels=bug,ui&assignee_username=kim&per_page=50&page=1",
+				"state=all&order_by=updated_at&sort=asc&labels=bug,ui&assignee_username=kim&per_page=50&page=1",
 				"state=closed&order_by=created_at&sort=desc&per_page=50&page=1",
 			}},
 	}

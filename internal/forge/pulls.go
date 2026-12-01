@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/server"
 )
@@ -21,38 +23,30 @@ func (c *Component) pullRoutes() []server.Route {
 	return []server.Route{
 		read("", readIssueNumber, servePull),
 		read("/state", readIssueNumber, servePullState),
-		read("/files", readComments, servePullList(api.files)),
-		c.Route(Route{Method: http.MethodGet, Pattern: pullPattern + "/checks", Scope: ScopeRead, Need: access.NeedRead,
-			Params: readComments, Check: checkAnchor, Serve: servePullList(api.checks)}),
-		read("/reviews", readReviews, servePullList(api.reviews)),
+		read("/files", readComments, servePullList(issuex.Client.ListChangedFiles, fileOf)),
+		// The check runs of a later page are those of the head the first
+		// page read, which its position carries.
+		read("/checks", readComments, servePullList(issuex.Client.ListCheckRuns, checkRunOf)),
+		read("/reviews", readComments, servePullList(issuex.Client.ListReviews, reviewOf)),
 	}
 }
 
-// readReviews checks the :number and the page of a request for a pull
-// request's reviews, whose cursor may name the phase of GitLab's notes.
-func readReviews(r *http.Request, call *Call) error {
-	if err := readComments(r, call); err != nil {
-		return err
+// readPull reads the pull request :number.
+func readPull(r *http.Request, call *Call) (PullRequest, error) {
+	ctx, client, err := call.Forge(r.Context())
+	if err != nil {
+		return PullRequest{}, err
 	}
-	if phase := call.Params.(issueRequest).paging.Phase; phase != "" && phase != phaseNotes {
-		return server.InvalidRequest("cursor is malformed or belongs to another query")
+	pull, err := client.ReadPullRequest(ctx, call.issueRef(true))
+	if err != nil {
+		return PullRequest{}, err
 	}
-	return nil
-}
-
-// checkAnchor refuses a check run cursor whose anchor is not what the
-// forge's first page can have found: the anchor goes into the path of the
-// forge request, so a forged one must not steer it elsewhere.
-func checkAnchor(_ *http.Request, call *Call) error {
-	if p := call.Params.(issueRequest).paging; p.Continued && !apiOf(call.Resolution.Kind).checkAnchor(p.Anchor) {
-		return server.InvalidRequest("cursor is malformed or belongs to another query")
-	}
-	return nil
+	return pullOf(pull), nil
 }
 
 // servePull answers the pull request :number.
 func servePull(w http.ResponseWriter, r *http.Request, call *Call) error {
-	pull, err := apiOf(call.Resolution.Kind).pull(r.Context(), call, call.Params.(issueRequest).number)
+	pull, err := readPull(r, call)
 	if err != nil {
 		return err
 	}
@@ -63,7 +57,7 @@ func servePull(w http.ResponseWriter, r *http.Request, call *Call) error {
 // servePullState answers where the pull request :number stands, as its
 // read gives it.
 func servePullState(w http.ResponseWriter, r *http.Request, call *Call) error {
-	pull, err := apiOf(call.Resolution.Kind).pull(r.Context(), call, call.Params.(issueRequest).number)
+	pull, err := readPull(r, call)
 	if err != nil {
 		return err
 	}
@@ -72,14 +66,16 @@ func servePullState(w http.ResponseWriter, r *http.Request, call *Call) error {
 }
 
 // servePullList is the handler of a list of the pull request :number that
-// read reads a page of.
-func servePullList[T any](read func(api, context.Context, *Call, int64, Paging) ([]T, *Position, error)) func(http.ResponseWriter, *http.Request, *Call) error {
+// read reads a page of from issuex, each item as item maps it.
+func servePullList[T, U any](read func(issuex.Client, context.Context, issuex.IssueRef, issuex.Page) (issuex.List[T], error),
+	item func(T) U) func(http.ResponseWriter, *http.Request, *Call) error {
 	return func(w http.ResponseWriter, r *http.Request, call *Call) error {
-		req := call.Params.(issueRequest)
-		items, next, err := read(apiOf(call.Resolution.Kind), r.Context(), call, req.number, req.paging)
+		ctx, client, err := call.Forge(r.Context())
 		if err != nil {
 			return err
 		}
-		return WriteList(w, req.paging, items, next)
+		return serveList(w, call.Params.(issueRequest).paging, func(p issuex.Page) (issuex.List[T], error) {
+			return read(client, ctx, call.issueRef(true), p)
+		}, item)
 	}
 }

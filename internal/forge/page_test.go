@@ -162,6 +162,21 @@ func TestForgeList(t *testing.T) {
 		}
 	})
 
+	t.Run("reads one forge page of at most a hundred entries", func(t *testing.T) {
+		for _, c := range []struct{ entries, limit, items int }{{3, 2, 2}, {150, 150, 100}} {
+			for _, route := range listRoutes {
+				for kind, slug := range slugs {
+					route.seed(w, kind, c.entries)
+					l, _ := w.list(t, slug, fmt.Sprintf("%s?limit=%d", route.path, c.limit))
+					if q := w.lastQuery(t); len(l.Items) != c.items || l.NextCursor == nil || q.Get("per_page") != fmt.Sprint(c.items) {
+						t.Errorf("%s%s?limit=%d of %d entries: %d items with next_cursor %v after per_page=%s, want %d with a cursor after per_page=%d",
+							slug, route.path, c.limit, c.entries, len(l.Items), l.NextCursor, q.Get("per_page"), c.items, c.items)
+					}
+				}
+			}
+		}
+	})
+
 	t.Run("refuses a limit out of bounds or a cursor of another query or page size", func(t *testing.T) {
 		for _, route := range listRoutes[:2] {
 			route.seed(w, forge.KindGitHub, 5)
@@ -205,6 +220,8 @@ func TestForgeList(t *testing.T) {
 				withPosition(t, *first.NextCursor, `{"page":2,"size":2,"phase":"notes","phase_size":3}`)},
 			{"a page past the forge's reach", "carry", "/issues?state=open&cursor=" + withPosition(t, *first.NextCursor, farPage)},
 			{"GitLab's approvals past the forge's reach", "gl", "/pulls/1/reviews?cursor=" + withPosition(t, *glReviews.NextCursor, farPage)},
+			{"a cursor of the hub's own forge pages", "carry", "/issues?state=open&cursor=" + withPosition(t, *first.NextCursor, `{"page":2,"size":2}`)},
+			{"one byte of the forge's position changed", "carry", "/issues?state=open&cursor=" + withChangedForgePosition(t, *first.NextCursor)},
 		}
 		for _, anchor := range []string{"", "..", "../../../user", "0123456789abcdef", headSHA + "0", strings.ToUpper(headSHA), "g" + headSHA[1:]} {
 			cases = append(cases, struct{ name, slug, path string }{"a GitHub check run anchor " + anchor, "gh",
@@ -236,4 +253,30 @@ func withPosition(t *testing.T, c, pos string) string {
 	members["p"] = json.RawMessage(pos)
 	doc, _ = json.Marshal(members)
 	return url.QueryEscape(base64.RawURLEncoding.EncodeToString(doc))
+}
+
+// withChangedForgePosition is the cursor c with one byte of the forge's
+// position it carries changed, escaped for a query.
+func withChangedForgePosition(t *testing.T, c string) string {
+	t.Helper()
+	doc, err := base64.RawURLEncoding.DecodeString(c)
+	var members map[string]json.RawMessage
+	var pos map[string]any
+	if err != nil || json.Unmarshal(doc, &members) != nil || json.Unmarshal(members["p"], &pos) != nil {
+		t.Fatalf("the cursor %q does not decode", c)
+	}
+	at, _ := pos["at"].(string)
+	if len(at) < 2 {
+		t.Errorf("the cursor %q carries no forge position", c)
+		return url.QueryEscape(c)
+	}
+	b := []byte(at)
+	if i := len(b) / 2; b[i] == 'A' {
+		b[i] = 'B'
+	} else {
+		b[i] = 'A'
+	}
+	pos["at"] = string(b)
+	changed, _ := json.Marshal(pos)
+	return withPosition(t, c, string(changed))
 }

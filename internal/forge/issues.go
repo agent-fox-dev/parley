@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
@@ -84,11 +86,17 @@ func readIssueList(r *http.Request, call *Call) error {
 // match the request's filters, read from the forge anew.
 func serveIssues(w http.ResponseWriter, r *http.Request, call *Call) error {
 	l := call.Params.(issueList)
-	issues, next, err := apiOf(call.Resolution.Kind).issues(r.Context(), call, l.filter, l.paging)
+	ctx, client, err := call.Forge(r.Context())
 	if err != nil {
 		return err
 	}
-	return WriteList(w, l.paging, issues, next)
+	filter := issuex.IssueFilter{State: l.filter.State, Sort: l.filter.Sort, Direction: l.filter.Direction, Assignee: l.filter.Assignee}
+	if l.filter.Labels != "" {
+		filter.Labels = strings.Split(l.filter.Labels, ",")
+	}
+	return serveList(w, l.paging, func(p issuex.Page) (issuex.List[issuex.Issue], error) {
+		return client.ListIssues(ctx, call.Repo(), filter, p)
+	}, issueOf)
 }
 
 // serveRepository answers the target's repository, read from the forge
@@ -156,24 +164,25 @@ func readComments(r *http.Request, call *Call) error {
 // comments and the failure, mapped and scrubbed, in comments_error, so that
 // a caller gets the issue when only its discussion cannot be read.
 func (c *Component) serveIssueThread(w http.ResponseWriter, r *http.Request, call *Call) error {
-	ctx, n, f := r.Context(), call.Params.(issueRequest).number, apiOf(call.Resolution.Kind)
-	issue, err := f.issue(ctx, call, n)
+	ctx, client, err := call.Forge(r.Context())
 	if err != nil {
 		return err
 	}
-	thread := IssueThread{Issue: issue, Comments: []Comment{}}
-	first := Paging{Position: Position{Page: 1, Size: threadComments}}
-	comments, next, err := f.comments(ctx, call, n, first)
-	switch e, failed := MapError(err, c.deps.Scrubber, call.Resolution.Credential.Token); {
+	read, err := client.ReadIssue(ctx, call.issueRef(false))
+	if err != nil {
+		return err
+	}
+	thread := IssueThread{Issue: issueOf(read.Issue), Comments: []Comment{}}
+	switch e, failed := MapError(read.CommentsErr, c.deps.Scrubber, call.Resolution.Credential.Token); {
 	case failed:
 		c.logFailure(r, call, e)
 		thread.CommentsError = &CommentsError{Type: e.Type, Message: e.Message}
-	case err != nil:
-		return err
+	case read.CommentsErr != nil:
+		return read.CommentsErr
 	default:
-		thread.Comments = comments
-		if next != nil {
-			cursor, err := commentsCursor(r, call, *next)
+		thread.Comments = mapItems(read.Comments, commentOf)
+		if read.CommentsNext != "" {
+			cursor, err := commentsCursor(r, call, Position{At: read.CommentsNext, Size: threadComments})
 			if err != nil {
 				return err
 			}
@@ -200,12 +209,19 @@ func commentsCursor(r *http.Request, call *Call, next Position) (string, error) 
 // serveComments answers a page of the comments of the issue :number,
 // oldest first, read from the forge anew.
 func serveComments(w http.ResponseWriter, r *http.Request, call *Call) error {
-	req := call.Params.(issueRequest)
-	comments, next, err := apiOf(call.Resolution.Kind).comments(r.Context(), call, req.number, req.paging)
+	ctx, client, err := call.Forge(r.Context())
 	if err != nil {
 		return err
 	}
-	return WriteList(w, req.paging, comments, next)
+	return serveList(w, call.Params.(issueRequest).paging, func(p issuex.Page) (issuex.List[issuex.Comment], error) {
+		return client.ListComments(ctx, call.issueRef(false), p)
+	}, commentOf)
+}
+
+// issueRef is the issue :number of the call's repository in issuex's
+// terms, a pull request when pull is true.
+func (c *Call) issueRef(pull bool) issuex.IssueRef {
+	return issuex.IssueRef{Repo: c.Repo(), Number: int(c.Params.(issueRequest).number), IsPullRequest: pull}
 }
 
 // getJSON reads the forge's answer to GET path into v.

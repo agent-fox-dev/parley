@@ -103,7 +103,8 @@ func TestIssueThread_AnswersGitLabsIssueAndNotes(t *testing.T) {
 			continue
 		}
 		author, _ := items[0]["author"].(map[string]any)
-		if url := w.fake.URL + "/group/sub/proj/-/issues/7#note_1"; author["login"] != "kim" || items[0]["url"] != url || items[0]["body"] != "first" {
+		// The note's page keeps the path the API URL has before /api/v4.
+		if url := w.fake.URL + "/gitlab/group/sub/proj/-/issues/7#note_1"; author["login"] != "kim" || items[0]["url"] != url || items[0]["body"] != "first" {
 			t.Errorf("%s: the first is %v, want the body first by kim at %s", name, items[0], url)
 		}
 	}
