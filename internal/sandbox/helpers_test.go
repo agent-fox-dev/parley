@@ -4661,14 +4661,23 @@ func (h *createHub) liveSandbox(t *testing.T, state string) string {
 }
 
 // liveSandboxIn is liveSandbox with the sandbox stored on the workspace ws
-// as edit changes it when edit is not nil.
+// as edit changes it when edit is not nil. The runtime holds the sandbox
+// before its record is stored, as after a provisioning: the hub's log
+// collector, which follows every ready sandbox, would otherwise ask the
+// runtime for the logs of one it does not hold and log that it stopped
+// reading them.
 func (h *createHub) liveSandboxIn(t *testing.T, ws, state string, edit func(*sandbox.Record)) string {
 	t.Helper()
-	id := h.seedRecord(t, ws, state, edit)
+	id := sandbox.NewID()
 	if _, err := h.rt.Client("parley", nil).CreateSandbox(context.Background(), runtime.SandboxSpec{Name: id, WorkDir: sandbox.WorkDir}); err != nil {
 		t.Fatalf("create the sandbox at the runtime: %v", err)
 	}
-	return id
+	return h.seedRecord(t, ws, state, func(r *sandbox.Record) {
+		r.ID = id
+		if edit != nil {
+			edit(r)
+		}
+	})
 }
 
 // addedRules returns the rules the runtime was asked to add to the policy
