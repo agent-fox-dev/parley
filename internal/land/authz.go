@@ -53,24 +53,13 @@ func mayLand(ctx context.Context, rule AccessRule, caller change.Caller, chain [
 	}), nil
 }
 
-// confinedTo is the fork a request's token is bound to when it calls on
-// the fork's parent, where it lands and reads only the changes whose source
-// is the fork; false for every other caller.
-func confinedTo(r *http.Request) (string, bool) {
-	b, ok := access.BindingOf(r)
-	if !ok || b.Relation != access.RelationParentOfBoundFork {
-		return "", false
-	}
-	return b.Workspace, true
-}
-
 // confine answers 403 token_bound to a token bound to a fork, calling on
 // the fork's parent, for changes of which one has another source: a land
 // or the attempts of a change it may not land. Unlike the change routes,
 // which answer such a change 404, the land routes tell the token why it
 // is refused; a number or id that names nothing keeps its 404.
 func confine(r *http.Request, changes ...change.Change) error {
-	fork, ok := confinedTo(r)
+	fork, ok := access.ConfinedFork(r)
 	if !ok {
 		return nil
 	}
@@ -86,7 +75,7 @@ func confine(r *http.Request, changes ...change.Change) error {
 // calling on the fork's parent, for an attempt none of whose changes comes
 // from the fork.
 func confineAttempt(r *http.Request, a Attempt) error {
-	fork, ok := confinedTo(r)
+	fork, ok := access.ConfinedFork(r)
 	if !ok || slices.ContainsFunc(a.Covered, func(c CoveredChange) bool { return c.SourceWorkspace == fork }) {
 		return nil
 	}

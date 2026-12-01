@@ -11,17 +11,6 @@ import (
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
-// confinedTo is the fork a request's token is bound to when it calls on the
-// fork's parent, where it reaches only the changes whose source is the
-// fork; false for every other caller.
-func confinedTo(r *http.Request) (string, bool) {
-	b, ok := access.BindingOf(r)
-	if !ok || b.Relation != access.RelationParentOfBoundFork {
-		return "", false
-	}
-	return b.Workspace, true
-}
-
 // changeOf is the change the request's :number names in the workspace
 // :slug, read through q. Every route under /changes/:number resolves its
 // change here, after the shared checks, so each refuses alike with 404
@@ -39,7 +28,7 @@ func (c *Component) changeOf(r *http.Request, q Querier) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	if fork, ok := confinedTo(r); ok && ch.Source.WorkspaceSlug != fork {
+	if fork, ok := access.ConfinedFork(r); ok && ch.Source.WorkspaceSlug != fork {
 		return Change{}, errChangeNotFound(slug, number)
 	}
 	return ch, nil
@@ -142,7 +131,7 @@ func (c *Component) byCommit(w http.ResponseWriter, r *http.Request) error {
 		return server.InvalidRequest("sha must be a full commit id of 40 hexadecimal characters")
 	}
 	lookup := slug
-	if fork, ok := confinedTo(r); ok {
+	if fork, ok := access.ConfinedFork(r); ok {
 		lookup = fork
 	}
 	q := c.deps.Store.Main()

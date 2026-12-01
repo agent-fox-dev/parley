@@ -49,6 +49,17 @@ func BindingOf(r *http.Request) (Binding, bool) {
 	return b, ok
 }
 
+// ConfinedFork is the fork the request r's token is bound to when it calls
+// on the fork's parent, where it reaches only the changes whose source is
+// the fork; false for every other caller.
+func ConfinedFork(r *http.Request) (string, bool) {
+	b, ok := BindingOf(r)
+	if !ok || b.Relation != RelationParentOfBoundFork {
+		return "", false
+	}
+	return b.Workspace, true
+}
+
 // attachBinding attaches b to the request r for its handler, where
 // BindingOf reads it.
 func attachBinding(r *http.Request, b Binding) {
