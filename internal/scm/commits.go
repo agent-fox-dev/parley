@@ -59,13 +59,13 @@ func (c *Component) listCommits(w http.ResponseWriter, r *http.Request) error {
 	if hq.Path, err = pathParam(q, false); err != nil {
 		return err
 	}
-	if hq.FirstParent, err = boolParam(q, "first_parent", true); err != nil {
+	if hq.FirstParent, err = server.BoolParam(q, "first_parent", true); err != nil {
 		return err
 	}
-	if hq.Follow, err = boolParam(q, "follow", false); err != nil {
+	if hq.Follow, err = server.BoolParam(q, "follow", false); err != nil {
 		return err
 	}
-	withStats, err := boolParam(q, "stats", false)
+	withStats, err := server.BoolParam(q, "stats", false)
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func listedCommit(r *http.Request, rd *read, continuing bool, pinned string) (Re
 // with its numbers, and with files=true its file changes, against its first
 // parent or, for a root commit, the empty tree.
 func (c *Component) getCommit(w http.ResponseWriter, r *http.Request) error {
-	withFiles, err := boolParam(r.URL.Query(), "files", false)
+	withFiles, err := server.BoolParam(r.URL.Query(), "files", false)
 	if err != nil {
 		return err
 	}

@@ -65,11 +65,11 @@ func (c *Component) search(w http.ResponseWriter, r *http.Request) error {
 	if strings.ContainsRune(pattern, 0) {
 		return server.InvalidRequest("q must not contain a NUL character")
 	}
-	regex, err := boolParam(q, "regex", false)
+	regex, err := server.BoolParam(q, "regex", false)
 	if err != nil {
 		return err
 	}
-	caseSensitive, err := boolParam(q, "case_sensitive", true)
+	caseSensitive, err := server.BoolParam(q, "case_sensitive", true)
 	if err != nil {
 		return err
 	}

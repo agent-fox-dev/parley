@@ -105,6 +105,36 @@ func checkContentType(header, routeType string) error {
 	return nil
 }
 
+// IsNull reports whether the body member raw is the JSON null, white space
+// around it aside. An absent member, empty raw, is not null.
+func IsNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// JSONString is the body member raw decoded as a JSON string; ok is false
+// for any other JSON value, null included, and for an absent member.
+func JSONString(raw json.RawMessage) (s string, ok bool) {
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// StringMember is the member name of the body members as a string: nil
+// when it is absent or null, and 400 invalid_request naming the member
+// when it is of another type.
+func StringMember(members map[string]json.RawMessage, name string) (*string, error) {
+	raw := members[name]
+	if len(raw) == 0 || IsNull(raw) {
+		return nil, nil
+	}
+	s, ok := JSONString(raw)
+	if !ok {
+		return nil, InvalidRequest(name + " must be a string")
+	}
+	return &s, nil
+}
+
 // DecodeOptionalJSON is DecodeJSON for a body that may be absent: no body,
 // or one of white space only, leaves v as it is.
 func DecodeOptionalJSON(r *http.Request, v any) error {

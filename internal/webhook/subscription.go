@@ -325,9 +325,11 @@ func (c *Component) create(w http.ResponseWriter, r *http.Request, q request) er
 		return err
 	}
 	now := c.deps.Clock.Now().UTC().Truncate(time.Second)
+	// The creator is the user the caller acts for, none for the admin token.
+	_, by := event.ActorOf(caller)
 	sub := Subscription{
 		ID: uuid.NewV4().String(), Workspace: slug, URL: in.rawURL, Types: in.types, IncludeForks: in.includeForks,
-		Description: in.description, State: StateActive, CreatedBy: createdBy(caller), CreatedAt: now, UpdatedAt: now,
+		Description: in.description, State: StateActive, CreatedBy: by, CreatedAt: now, UpdatedAt: now,
 	}
 	ctx := r.Context()
 	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
@@ -670,16 +672,6 @@ func newSecret() (string, error) {
 // binding is the binding string a subscription's signing secret is sealed
 // under, so that a ciphertext copied to another subscription does not open.
 func binding(id string) string { return "webhook:" + id }
-
-// createdBy is the created_by of a subscription the caller p creates: its
-// user's id, nil for the admin token.
-func createdBy(p identity.Principal) *string {
-	if p.Type == identity.TypeAdmin || p.User == nil {
-		return nil
-	}
-	id := p.User.ID
-	return &id
-}
 
 // querier is what the store functions read and write through: a
 // transaction or the store's database.

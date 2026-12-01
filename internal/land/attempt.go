@@ -254,14 +254,6 @@ func jsonOf(v any) (*string, error) {
 	return new(string(raw)), nil
 }
 
-// nanos is t in nanoseconds since the epoch, NULL for nil.
-func nanos(t *time.Time) *int64 {
-	if t == nil {
-		return nil
-	}
-	return new(t.UnixNano())
-}
-
 // insertAttempt stores the new attempt a, with the changes it covers, in
 // tx.
 func insertAttempt(ctx context.Context, tx *sql.Tx, a Attempt) error {
@@ -281,7 +273,7 @@ func insertAttempt(ctx context.Context, tx *sql.Tx, a Attempt) error {
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Workspace, a.TargetBranch, a.Status, a.Trigger, a.Strategy, a.Attempts, a.OntoSHA, a.LandedSHA, a.Noop,
 		commits, conflict, blocked, a.Error, override, requested, a.PolicyRevision, a.RequestedBy.ActorType,
-		a.RequestedBy.ActorID, a.RequestedBy.Username, a.CredentialID, a.SessionID, a.CreatedAt.UnixNano(), nanos(a.FinishedAt))
+		a.RequestedBy.ActorID, a.RequestedBy.Username, a.CredentialID, a.SessionID, a.CreatedAt.UnixNano(), store.Nanos(a.FinishedAt))
 	if err != nil {
 		return fmt.Errorf("store land attempt %s: %w", a.ID, err)
 	}
@@ -311,7 +303,7 @@ func finishAttempt(ctx context.Context, tx *sql.Tx, a Attempt) error {
 	noop = ?, commits = ?, conflict = ?, blocked = ?, error = ?, override = ?, policy_revision = ?, finished_at = ?
 WHERE id = ? AND workspace_slug = ? AND status = 'running'`,
 		a.Status, a.Attempts, a.OntoSHA, a.LandedSHA, a.Noop, commits, conflict, blocked, a.Error, override,
-		a.PolicyRevision, nanos(a.FinishedAt), a.ID, a.Workspace)
+		a.PolicyRevision, store.Nanos(a.FinishedAt), a.ID, a.Workspace)
 	if err != nil {
 		return fmt.Errorf("finish land attempt %s: %w", a.ID, err)
 	}
@@ -408,7 +400,7 @@ func scanAttempt(rows *sql.Rows) (Attempt, error) {
 	var commits string
 	var conflict, blocked, override, requested sql.NullString
 	var created int64
-	var finished *int64
+	var finished sql.NullInt64
 	if err := rows.Scan(&a.ID, &a.Workspace, &a.TargetBranch, &a.Status, &a.Trigger, &a.Strategy, &a.Attempts, &a.OntoSHA,
 		&a.LandedSHA, &a.Noop, &commits, &conflict, &blocked, &a.Error, &override, &requested, &a.PolicyRevision,
 		&a.RequestedBy.ActorType, &a.RequestedBy.ActorID, &a.RequestedBy.Username, &a.CredentialID, &a.SessionID,
@@ -416,9 +408,7 @@ func scanAttempt(rows *sql.Rows) (Attempt, error) {
 		return Attempt{}, fmt.Errorf("read a land attempt: %w", err)
 	}
 	a.CreatedAt = time.Unix(0, created).UTC()
-	if finished != nil {
-		a.FinishedAt = new(time.Unix(0, *finished).UTC())
-	}
+	a.FinishedAt = store.TimeOf(finished)
 	if err := json.Unmarshal([]byte(commits), &a.Commits); err != nil {
 		return Attempt{}, fmt.Errorf("read the commits of land attempt %s: %w", a.ID, err)
 	}

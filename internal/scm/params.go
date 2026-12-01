@@ -9,22 +9,6 @@ import (
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
-// boolParam is the boolean query parameter name of q, def when q has none.
-// Only true and false are booleans; any other value is 400
-// invalid_request, so that a mistyped value is not read as either.
-func boolParam(q url.Values, name string, def bool) (bool, error) {
-	if !q.Has(name) {
-		return def, nil
-	}
-	switch q.Get(name) {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	}
-	return false, server.InvalidRequest(fmt.Sprintf("%s must be true or false", name))
-}
-
 // timeParam is the query parameter name of q as an RFC 3339 timestamp, nil
 // when q has none; another value is 400 invalid_request.
 func timeParam(q url.Values, name string) (*time.Time, error) {

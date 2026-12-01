@@ -105,13 +105,9 @@ func insertClaim(ctx context.Context, tx *sql.Tx, cl Claim) error {
 	if err != nil {
 		return err
 	}
-	var ended *int64
-	if cl.EndedAt != nil {
-		ended = new(cl.EndedAt.UnixNano())
-	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO awareness_claims (`+claimColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		cl.ID, cl.Workspace, cl.TargetBranch, string(doc), cl.Intent, cl.By.ActorType, cl.By.ActorID, cl.By.Username,
-		cl.SessionID, cl.Change, cl.State, cl.CreatedAt.UnixNano(), cl.ExpiresAt.UnixNano(), ended)
+		cl.SessionID, cl.Change, cl.State, cl.CreatedAt.UnixNano(), cl.ExpiresAt.UnixNano(), store.Nanos(cl.EndedAt))
 	if err != nil {
 		return fmt.Errorf("store the claim %s of %s: %w", cl.ID, cl.Workspace, err)
 	}

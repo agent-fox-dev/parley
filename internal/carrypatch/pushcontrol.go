@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
@@ -150,12 +149,7 @@ func shownOriginURL(gitURL *string) string {
 	if gitURL == nil || *gitURL == "" {
 		return "origin"
 	}
-	u, err := url.Parse(*gitURL)
-	if err != nil || u.Host == "" {
-		return *gitURL
-	}
-	u.User = nil
-	return u.String()
+	return workspace.WithoutUserinfo(*gitURL)
 }
 
 // WorkspaceRecord reads the record of the workspace slug from the store.

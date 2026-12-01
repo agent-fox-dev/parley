@@ -475,7 +475,7 @@ func (run *push) readCommands(body *bufio.Reader) error {
 			break
 		}
 		if id, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "shallow "); ok {
-			if len(run.updates) > 0 || !isObjectID(id) {
+			if len(run.updates) > 0 || !gitrepo.IsCommitID(id) {
 				return fmt.Errorf("%w: %q", errBadCommand, line)
 			}
 			run.shallow = append(run.shallow, id)
@@ -507,25 +507,11 @@ func (run *push) readCommands(body *bufio.Reader) error {
 // parseCommand reads one command, "<old> <new> <ref>".
 func parseCommand(line string) (pushrule.Update, error) {
 	f := strings.Split(line, " ")
-	if len(f) != 3 || !isObjectID(f[0]) || !isObjectID(f[1]) || !strings.HasPrefix(f[2], "refs/") ||
+	if len(f) != 3 || !gitrepo.IsCommitID(f[0]) || !gitrepo.IsCommitID(f[1]) || !strings.HasPrefix(f[2], "refs/") ||
 		f[0] == pushrule.ZeroID && f[1] == pushrule.ZeroID {
 		return pushrule.Update{}, fmt.Errorf("%w: %q", errBadCommand, line)
 	}
 	return pushrule.Update{Ref: f[2], Before: f[0], After: f[1]}, nil
-}
-
-// isObjectID reports whether s is an object id as the hub's repositories
-// name them: forty lower-case hexadecimal digits.
-func isObjectID(s string) bool {
-	if len(s) != len(pushrule.ZeroID) {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // readPkt reads one pkt-line from r: its payload, or flush true for a

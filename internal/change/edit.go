@@ -1,7 +1,6 @@
 package change
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -95,7 +94,7 @@ func (c *Component) parseEdit(r *http.Request) (operation, error) {
 	co := c.collaborators()
 	if raw, ok := body["depends_on"]; ok && co.stack != nil {
 		e.hasDependsOn = true
-		if !isNull(raw) {
+		if !server.IsNull(raw) {
 			var n int64
 			if err := json.Unmarshal(raw, &n); err != nil {
 				return nil, server.InvalidRequest("depends_on: must be a change number or null")
@@ -117,15 +116,10 @@ func member[T any](body map[string]json.RawMessage, name, want string) (*T, erro
 		return nil, nil
 	}
 	var v T
-	if isNull(raw) || json.Unmarshal(raw, &v) != nil {
+	if server.IsNull(raw) || json.Unmarshal(raw, &v) != nil {
 		return nil, server.InvalidRequest(fmt.Sprintf("%s: must be %s", name, want))
 	}
 	return &v, nil
-}
-
-// isNull says whether raw is the JSON null.
-func isNull(raw json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 // validate checks every member e names against its limits, as an open

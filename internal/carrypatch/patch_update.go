@@ -74,7 +74,7 @@ func decodeUpdateBody(r *http.Request) (updateRequest, error) {
 	}
 	var req updateRequest
 	var err error
-	if req.status, err = stringMember(members, "status"); err != nil {
+	if req.status, err = server.StringMember(members, "status"); err != nil {
 		return updateRequest{}, err
 	}
 	if req.status != nil && !slices.Contains(updatableStatuses, *req.status) {
@@ -85,10 +85,10 @@ func decodeUpdateBody(r *http.Request) (updateRequest, error) {
 	if req.position, err = positionMember(members); err != nil {
 		return updateRequest{}, err
 	}
-	if req.description, err = stringMember(members, "description"); err != nil {
+	if req.description, err = server.StringMember(members, "description"); err != nil {
 		return updateRequest{}, err
 	}
-	if req.upstreamPR, err = stringMember(members, "upstream_pr_url"); err != nil {
+	if req.upstreamPR, err = server.StringMember(members, "upstream_pr_url"); err != nil {
 		return updateRequest{}, err
 	}
 	return req, nil

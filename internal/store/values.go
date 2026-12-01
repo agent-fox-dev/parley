@@ -51,6 +51,31 @@ func Placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
+// PrefixCondition is the condition that column matches one of patterns, and
+// its arguments: a pattern ending in * matches the values that start with
+// what comes before it, any other only itself. It is "" when every value
+// matches, as with a lone * or no patterns. A prefix is compared as text,
+// not with LIKE, whose _ and % a value may hold.
+func PrefixCondition(column string, patterns []string) (string, []any) {
+	var ors []string
+	var args []any
+	for _, entry := range patterns {
+		prefix, ok := strings.CutSuffix(entry, "*")
+		switch {
+		case !ok:
+			ors, args = append(ors, column+" = ?"), append(args, entry)
+		case prefix == "":
+			return "", nil
+		default:
+			ors, args = append(ors, "substr("+column+", 1, length(?)) = ?"), append(args, prefix, prefix)
+		}
+	}
+	if len(ors) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(ors, " OR ") + ")", args
+}
+
 // IsUniqueViolation reports whether err is a write refused by a unique
 // index or a primary key.
 func IsUniqueViolation(err error) bool {

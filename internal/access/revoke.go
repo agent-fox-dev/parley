@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
-	"strings"
+
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // RevokeBoundTo revokes, in tx, which it does not commit, every live PAT
@@ -27,14 +28,9 @@ func (s *Service) RevokeBoundTo(ctx context.Context, tx *sql.Tx, slugs []string)
 	// revoked_at holds the instant, as identity's revocations write it; the
 	// Token object shows it to the whole second.
 	at := s.now().UTC().UnixNano()
-	args := make([]any, 0, len(slugs)+2)
-	args = append(args, at)
-	for _, slug := range slugs {
-		args = append(args, slug)
-	}
-	args = append(args, at)
+	args := append(append([]any{at}, store.Args(slugs)...), at)
 	rows, err := tx.QueryContext(ctx, `UPDATE pats SET revoked_at = ?
-WHERE workspace IN (?`+strings.Repeat(", ?", len(slugs)-1)+`)
+WHERE workspace IN (`+store.Placeholders(len(slugs))+`)
 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
 RETURNING token_id`, args...)
 	if err != nil {

@@ -28,11 +28,11 @@ func readResolutions(body map[string]json.RawMessage) (map[string]gitrepo.Resolu
 	for i, raw := range *list {
 		name := fmt.Sprintf("resolutions[%d]", i)
 		var entry map[string]json.RawMessage
-		if isNull(raw) || json.Unmarshal(raw, &entry) != nil {
+		if server.IsNull(raw) || json.Unmarshal(raw, &entry) != nil {
 			return nil, server.InvalidRequest(name + ": must be an object")
 		}
 		var path string
-		if raw, ok := entry["path"]; ok && (isNull(raw) || json.Unmarshal(raw, &path) != nil) {
+		if raw, ok := entry["path"]; ok && (server.IsNull(raw) || json.Unmarshal(raw, &path) != nil) {
 			return nil, server.InvalidRequest(name + ".path: must be a string")
 		}
 		switch {

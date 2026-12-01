@@ -22,24 +22,10 @@ func isNull(raw json.RawMessage) bool {
 	return len(raw) == 0 || string(raw) == "null"
 }
 
-// optionalString reads the member name of body as a string: nil when it is
-// absent or null, and 400 naming the member when it is not a string.
-func optionalString(body map[string]json.RawMessage, name string) (*string, error) {
-	raw := body[name]
-	if isNull(raw) {
-		return nil, nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, server.InvalidRequest(name + " must be a string")
-	}
-	return &s, nil
-}
-
 // label reads the label name of body (node_id, archetype or model): a
 // string of at most maxLabel characters, or nil when absent.
 func label(body map[string]json.RawMessage, name string) (*string, error) {
-	s, err := optionalString(body, name)
+	s, err := server.StringMember(body, name)
 	if err != nil || s == nil {
 		return s, err
 	}
@@ -52,7 +38,7 @@ func label(body map[string]json.RawMessage, name string) (*string, error) {
 // sessionIDOf reads the member name of body as a session id: a UUID in any
 // letter case, returned in lower case, or "" when absent.
 func sessionIDOf(body map[string]json.RawMessage, name string) (string, error) {
-	s, err := optionalString(body, name)
+	s, err := server.StringMember(body, name)
 	if err != nil || s == nil {
 		return "", err
 	}
@@ -64,7 +50,7 @@ func sessionIDOf(body map[string]json.RawMessage, name string) (string, error) {
 
 // runIDOf reads the run_id of body, nil when absent.
 func runIDOf(body map[string]json.RawMessage) (*string, error) {
-	s, err := optionalString(body, "run_id")
+	s, err := server.StringMember(body, "run_id")
 	if err != nil || s == nil {
 		return s, err
 	}

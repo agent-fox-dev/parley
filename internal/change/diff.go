@@ -71,16 +71,9 @@ func readDiffQuery(q url.Values) (diffQuery, error) {
 	default:
 		return d, server.InvalidRequest("format must be json or patch")
 	}
-	if q.Has("patches") {
-		switch q.Get("patches") {
-		case "true":
-		case "false":
-			d.patches = false
-		default:
-			return d, server.InvalidRequest("patches must be true or false")
-		}
-	}
-	return d, nil
+	var err error
+	d.patches, err = server.BoolParam(q, "patches", true)
+	return d, err
 }
 
 // getDiff answers the diff of a version of the change, from its base_sha

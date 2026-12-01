@@ -286,11 +286,11 @@ func (spec settingSpec) validate(raw json.RawMessage) error {
 		if spec.valuesOf != nil {
 			values = spec.valuesOf()
 		}
-		if s, ok := jsonString(raw); !ok || !slices.Contains(values, s) {
+		if s, ok := server.JSONString(raw); !ok || !slices.Contains(values, s) {
 			return fmt.Errorf("must be one of %q", values)
 		}
 	case kindURL:
-		s, ok := jsonString(raw)
+		s, ok := server.JSONString(raw)
 		if !ok {
 			return errors.New("must be a string")
 		}
@@ -301,19 +301,10 @@ func (spec settingSpec) validate(raw json.RawMessage) error {
 	return nil
 }
 
-// jsonString is raw decoded as a JSON string; ok is false for any other
-// JSON value.
-func jsonString(raw json.RawMessage) (s string, ok bool) {
-	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
-		return "", false
-	}
-	return s, true
-}
-
 // trimString is the JSON string raw without its surrounding white space, so
 // that a URL key stores the URL its rule judged; raw is a JSON string.
 func trimString(raw json.RawMessage) json.RawMessage {
-	s, _ := jsonString(bytes.TrimSpace(raw))
+	s, _ := server.JSONString(bytes.TrimSpace(raw))
 	b, _ := json.Marshal(strings.TrimSpace(s)) // a string always marshals
 	return b
 }
@@ -377,7 +368,7 @@ func validateGlobs(raw json.RawMessage) error {
 	}
 	seen := make(map[string]bool, len(items))
 	for i, item := range items {
-		g, ok := jsonString(item)
+		g, ok := server.JSONString(item)
 		if !ok {
 			return fmt.Errorf("item %d: must be a string", i)
 		}

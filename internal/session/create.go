@@ -75,7 +75,7 @@ func (c *Component) createRoute(w http.ResponseWriter, r *http.Request) error {
 	if err := server.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	slug, err := optionalString(body, "workspace_slug")
+	slug, err := server.StringMember(body, "workspace_slug")
 	if err != nil || slug == nil || *slug == "" {
 		return server.InvalidRequest("workspace_slug is required and must be a non-empty string")
 	}
