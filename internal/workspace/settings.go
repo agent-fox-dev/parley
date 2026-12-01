@@ -14,6 +14,8 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
@@ -159,13 +161,15 @@ const (
 )
 
 // settingSpec is one row of the settings table: a key, its kind, the strings
-// an enum key accepts and the default of every kind but kindGlobs, whose
-// default follows the workspace's default branch.
+// an enum key accepts, listed or read by valuesOf each time a value is
+// judged, and the default of every kind but kindGlobs, whose default
+// follows the workspace's default branch.
 type settingSpec struct {
-	name   string
-	kind   settingKind
-	values []string
-	def    any
+	name     string
+	kind     settingKind
+	values   []string
+	valuesOf func() []string
+	def      any
 }
 
 // maxProtectedBranches is the most globs protected_branches may hold.
@@ -187,6 +191,8 @@ var settingsTable = []settingSpec{
 	{name: "audit_fetches", kind: kindBool, def: false},
 	{name: "forge_api_url", kind: kindURL, def: ""},
 	{name: "upstream_forge_api_url", kind: kindURL, def: ""},
+	{name: "forge_kind", kind: kindEnum, valuesOf: forgeNames, def: ""},
+	{name: "upstream_forge_kind", kind: kindEnum, valuesOf: forgeNames, def: ""},
 	{name: "patch_branch_source", kind: kindEnum, values: []string{"hub", "origin"}, def: "hub"},
 	{name: "patch_divergence_policy", kind: kindEnum, values: []string{"replace", "report"}, def: "replace"},
 	{name: "push_patches_to_origin", kind: kindBool, def: false},
@@ -197,6 +203,18 @@ var settingsTable = []settingSpec{
 	{name: "rebuild_push_integration_branch", kind: kindBool, def: false},
 	{name: "squash_merge_detection", kind: kindEnum, values: []string{"ancestry_only", "content_based", "both"}, def: "both"},
 	{name: "code_index", kind: kindBool, def: true},
+}
+
+// forgeNames is "", which names no forge, and the names of the forges
+// registered in issuex in registration order. It is read each time a value
+// is judged, not when the keys are registered, so that a forge registered
+// later in the process is accepted.
+func forgeNames() []string {
+	names := []string{""}
+	for _, f := range issuex.Forges() {
+		names = append(names, string(f.Name))
+	}
+	return names
 }
 
 // RegisterSettingKeys registers every key of the settings table on r, in
@@ -240,8 +258,12 @@ func (spec settingSpec) validate(raw json.RawMessage) error {
 			return errors.New("must be a boolean")
 		}
 	case kindEnum:
-		if s, ok := jsonString(raw); !ok || !slices.Contains(spec.values, s) {
-			return fmt.Errorf("must be one of %q", spec.values)
+		values := spec.values
+		if spec.valuesOf != nil {
+			values = spec.valuesOf()
+		}
+		if s, ok := jsonString(raw); !ok || !slices.Contains(values, s) {
+			return fmt.Errorf("must be one of %q", values)
 		}
 	case kindURL:
 		s, ok := jsonString(raw)

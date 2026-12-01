@@ -130,6 +130,8 @@ Settings are a flat document of named keys. A key that was never set has its def
 | `audit_fetches` | bool | | `false` | §5 |
 | `forge_api_url` | URL string | `""` or an absolute `https://` URL | `""` | §12 |
 | `upstream_forge_api_url` | URL string | same | `""` | §12 |
+| `forge_kind` | enum | `""` and the names of the forges registered in aflib's `issuex`, read when a value is checked | `""` | §12 |
+| `upstream_forge_kind` | enum | same | `""` | §12 |
 | `patch_branch_source` | enum | `hub`, `origin` | `hub` | §10 |
 | `patch_divergence_policy` | enum | `replace`, `report` | `replace` | §10 |
 | `push_patches_to_origin` | bool | | `false` | §10 |

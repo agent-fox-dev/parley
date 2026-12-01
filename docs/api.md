@@ -27,7 +27,7 @@ same operations from a terminal, see the [CLI guide](cli.md).
 | [Landing](#landing) | Landing a change or a stack, conflict reports, automatic landing, revert |
 | [Landing policy, approvals and checks](#landing-policy-approvals-and-checks) | Rules by path, what blocks a land, approving a version, reporting a check |
 | [Awareness](#awareness) | Who else touches these paths: activity, overlaps and claims |
-| [Forge](#forge) | Issues and pull requests on GitHub or GitLab through the hub, and the forge's webhooks as hub events |
+| [Forge](#forge) | Issues and pull requests on GitHub, GitLab or another registered forge through the hub, and the forge's webhooks as hub events |
 | [Secrets and variables](#secrets-and-variables) | Values per user, organization and workspace; secrets that can be written but never read back |
 | [Sandboxes](#sandboxes) | Isolated environments attached to a fork: life cycle, exec, files, logs, tools, network policy |
 | [Sessions and telemetry](#sessions-and-telemetry) | What an agent run did and cost, and the run telemetry an agent may send |
@@ -1905,6 +1905,8 @@ has no settings of its own: it shows, and is governed by, its parent's.
 | `audit_fetches` | bool | `false` | writes a `parley.git.fetch` event for every fetch that sends a pack |
 | `forge_api_url` | `""` or an `https://` URL | `""` | the API endpoint of origin's forge when it cannot be derived from `git_url`; see [Forge](#forge) |
 | `upstream_forge_api_url` | the same | `""` | the same for the upstream of a carry-patch workspace |
+| `forge_kind` | `""` or the name of a registered forge (`github`, `gitlab`, …) | `""` | names origin's forge, whatever `forge_api_url` and the host of `git_url` say; `""` leaves it to them. Any other value is refused with `must be one of` and the registered names; see [Forge](#forge) |
+| `upstream_forge_kind` | the same | `""` | the same for the upstream of a carry-patch workspace |
 | `code_index` | bool | `true` | builds the code index for search and symbols; see [Source control](#source-control) |
 | `patch_branch_source`, `patch_divergence_policy`, `push_patches_to_origin`, `auto_rebuild_after_push`, `auto_rebuild_after_sync`, `rebuild_strategy`, `rebuild_fail_mode`, `rebuild_push_integration_branch`, `squash_merge_detection` | | | carry-patch only; see [Carry-patch workspaces](#carry-patch-workspaces) |
 
@@ -6192,13 +6194,13 @@ else who can read it gets `403` `forbidden`.
 
 ## Forge
 
-A workspace's repository usually lives on GitHub or GitLab, and so do its
-issues and pull requests. An agent that triages issues, comments on them or
+A workspace's repository usually lives on a forge, such as GitHub or
+GitLab, and so do its issues and pull requests. An agent that triages issues, comments on them or
 opens a pull request would normally need a forge token of its own. With
 these routes it does not: the hub calls the forge with the credential it
 already stores for the workspace, so the token stays in the hub and a
 caller holds only a hub credential with the scope `forge:read` or
-`forge:write`. The routes also answer GitHub and GitLab in one shape, so a
+`forge:write`. The routes also answer every forge in one shape, so a
 client is written once. On GitLab a "pull request" is a merge request and a
 number is the project-level `iid`.
 
@@ -6215,15 +6217,32 @@ The hub works it out from the workspace's remote URL at every request:
 - **Repository.** The host, owner and name are taken from the remote URL
   (`https://`, `http://`, `ssh://`, `git://` or `user@host:owner/name`). A
   GitLab subgroup stays part of the owner (`group/subgroup`).
-- **Kind.** `github` or `gitlab`, whichever of the two words the host
-  contains. A self-hosted forge whose host names neither (or both) is
-  unknown until you set the workspace setting `forge_api_url` (see
-  [Workspaces](#workspaces)) to its API URL; the kind is then read from
-  that URL.
-- **API URL.** The setting when set, else `https://api.github.com` for
+- **Forge.** One of the forges registered in aflib's forge client,
+  `issuex`, known by its registered name: `github` and `gitlab`, and any
+  forge a later aflib registers. It is decided in this order, the first
+  that decides winning:
+  1. the workspace setting `forge_kind` (see [Workspaces](#workspaces)),
+     when it is not `""`: it names the forge, whatever the API URL and the
+     host say. A stored name under which no forge is registered (after an
+     aflib downgrade, say) is refused with `422` `forge_unknown` naming the
+     setting and the value, and nothing else is asked;
+  2. the setting `forge_api_url`, when exactly one registered forge
+     recognises it (GitHub and GitLab recognise a URL that holds their
+     name);
+  3. the remote's host, when exactly one registered forge recognises it.
+
+  A URL or host that no forge, or more than one, recognises decides
+  nothing. A self-hosted forge whose host names no forge, such as
+  `code.example.com`, is unknown until you set `forge_kind` to its name or
+  `forge_api_url` to an API URL that names it.
+- **API URL.** The setting `forge_api_url` without one trailing `/` when
+  set, else the forge's default for the host: `https://api.github.com` for
   `github.com`, `https://<host>/api/v3` for another GitHub host and
-  `https://<host>/api/v4` for GitLab. The setting must be an absolute
-  `https://` URL without user information, query or fragment.
+  `https://<host>/api/v4` for GitLab. A GitLab setting without `/api/v4`
+  gets it appended. The setting must be an absolute `https://` URL without
+  user information, query or fragment, and it is checked before the forge
+  is decided: `forge_kind` does not rescue an invalid setting or a remote
+  that names no repository.
 - **Credential.** Read from the workspace's own
   [secrets](#secrets-and-variables) at every request, so a rotated secret
   applies to the next call: `GIT_PAT` (kind `pat`), else `GIT_USERNAME`
@@ -6239,8 +6258,8 @@ fails.
 **`target`.** Every read and write takes the query parameter `target`.
 Absent or `origin`, the route works on the workspace's `git_url`.
 `upstream` works on the upstream repository of a
-[carry-patch workspace](#carry-patch-workspaces), with the setting
-`upstream_forge_api_url` and the secrets `UPSTREAM_GIT_PAT` or
+[carry-patch workspace](#carry-patch-workspaces), with the settings
+`upstream_forge_kind` and `upstream_forge_api_url` and the secrets `UPSTREAM_GIT_PAT` or
 `UPSTREAM_GIT_USERNAME` with `UPSTREAM_GIT_PASSWORD`, falling back to the
 origin credential when neither is stored. On a workspace without an
 upstream it is `400` `workspace_mode_mismatch`.
@@ -6352,7 +6371,7 @@ The diagnostic document. It contacts no forge and ignores `target`.
 
 | Member | Value |
 |---|---|
-| `forge` | `github`, `gitlab` or `unknown` |
+| `forge` | the registered name of the forge, such as `github` or `gitlab`, or `unknown` when it cannot be decided, a `forge_kind` naming no registered forge included |
 | `api_url` | the API URL; `null` when `forge` is `unknown` |
 | `repository` | `{host, owner, name}`; `null` when the remote names no repository |
 | `credential` | `pat`, `basic` or `none`; never the token |
@@ -6549,7 +6568,7 @@ A request the hub refuses itself sends nothing to the forge:
 |---|---|---|
 | `invalid_request` | `400` | fix the parameter, `target` or body the message names |
 | `workspace_mode_mismatch` | `400` | `target=upstream` on a workspace without an upstream |
-| `forge_unknown` | `422` | the remote names no repository, or the kind cannot be told: set `forge_api_url` (or `upstream_forge_api_url`) |
+| `forge_unknown` | `422` | the remote names no repository, or the forge cannot be told: set `forge_kind` to the forge's name or `forge_api_url` to its API URL (`upstream_forge_kind`, `upstream_forge_api_url` for the upstream); or `forge_kind` names no registered forge: correct it |
 | `forge_api_url_invalid` | `422` | correct the setting |
 | `forge_credential_missing` | `422` | a write without a stored credential: store `GIT_PAT` in the workspace's secrets |
 

@@ -29,7 +29,7 @@ helps you find.
 | [Awareness](#awareness) | How do agents find out what the others are working on? |
 | [Carry-patch workspaces](#carry-patch-workspaces) | How is a patch set kept on top of an upstream that moves? |
 | [Secrets and variables](#secrets-and-variables) | How are values stored, resolved and protected at rest? |
-| [Forge integration](#forge-integration) | Why do agents reach GitHub and GitLab through the hub? |
+| [Forge integration](#forge-integration) | Why do agents reach GitHub, GitLab and other registered forges through the hub? |
 | [Sandboxes](#sandboxes) | Where does an agent run, and what do the hub and OpenShell each do? |
 | [Sessions, telemetry and audit](#sessions-telemetry-and-audit) | How is what an agent did, and what it cost, recorded? |
 | [Events and event webhooks](#events-and-event-webhooks) | How does everything the hub does become an ordered, durable record that others can follow? |
@@ -1300,7 +1300,7 @@ in [the API reference](api.md#secrets-and-variables).
 
 ## Forge integration
 
-A workspace's repository usually lives on GitHub or GitLab, and the issues
+A workspace's repository usually lives on a forge such as GitHub or GitLab, and the issues
 and pull requests an agent works from live there too. The hub is the forge
 client of each workspace: callers read and write issues, comments, labels
 and pull requests through the hub. There are two reasons for putting the
@@ -1309,7 +1309,7 @@ hub in between.
 - **The credential stays in the hub.** An agent holds a Parley token with
   `forge:read` or `forge:write` and never a forge token. What it may do is
   decided by its access to the workspace, and you revoke it in one place.
-- **One shape for two forges.** An issue, a comment, a pull request, a
+- **One shape for every forge.** An issue, a comment, a pull request, a
   check run, a review and a label look the same whichever forge answers. A
   GitLab merge request is a pull request, its project-level number is the
   number, and the jobs of its latest pipeline are its check runs.
@@ -1321,8 +1321,13 @@ reports opens, approves or lands a change.
 ### How a call is made
 
 The hub derives the repository from the workspace's remote URL and the
-forge kind from the host name, or from the workspace's forge API URL
-setting, which is how a self-hosted forge under another name is made known.
+forge from the forges registered in aflib's `issuex`, in a fixed order: the
+workspace setting `forge_kind`, else the one registered forge that
+recognises the forge API URL setting, else the one that recognises the
+remote's host. The API URL is the setting or the forge registration's
+default for the host. A forge added to aflib is therefore reachable through
+the hub with no change to Parley, and a self-hosted forge under another
+name is made known by naming its kind.
 The token is the workspace's git credential, read from its secrets on each
 call (see [Secrets and variables](#secrets-and-variables)). The hub never
 takes a forge token from its own environment.
@@ -2182,7 +2187,7 @@ All packages are under `internal/` except the two programs.
 | `land` | Land requests, the land queue, auto-land and reverts |
 | `policy` | Landing policy by path, approvals and checks |
 | `awareness` | Activity, overlaps and claims: who works on which files |
-| `forge` | The forge routes, which reach GitHub or GitLab through aflib's `issuex` client, and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
+| `forge` | The forge routes, which reach the forges registered in aflib's `issuex` client (GitHub, GitLab, …), and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
 | **Agents and observation** | |
 | `sandbox` | Sandbox records, provisioning and lifecycle (`sandbox/runtime`: the boundary to the runtime; `runtime/openshell`: the OpenShell implementation; `runtime/runtimetest`, `openshell/openshelltest`: fakes) |
 | `session` | Agent sessions, usage and links |

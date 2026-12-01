@@ -18,11 +18,12 @@ import (
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
-// The fake forges' issue lists of acme/widgets on GitHub and of
-// group/sub/proj on GitLab.
+// The fake forges' issue lists of acme/widgets on GitHub and on TestForge,
+// and of group/sub/proj on GitLab.
 const (
 	ghIssues = ghRepo + "/issues"
 	glIssues = glProject + "/issues"
+	tfIssues = forgetest.TestForgePrefix + "/repos/acme/widgets/issues"
 )
 
 // githubIssue is GitHub's issue number, with the members of more added.
@@ -54,6 +55,11 @@ func TestIssueList(t *testing.T) {
 	w := newWorld(t)
 	w.addWorkspace(t, workspace.Workspace{Slug: "gh", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl", GitURL: new("https://gitlab.example.com/group/sub/proj.git"), Settings: w.gitlab()})
+	// A forge registered beside GitHub and GitLab, named by the kind setting
+	// on a host that names no forge.
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	tfWeb := w.fake.URL + "/acme/widgets/issues/%d"
 	// Issue 7 was created at 10:00:00.123 two hours east of UTC, has no
 	// body, the labels bug and ui and the assignee kim; issue 8 is closed.
 	crash := map[string]any{"body": nil, "created_at": "2026-10-01T10:00:00.123+02:00", "updated_at": "2026-10-02T11:30:00+02:00"}
@@ -91,6 +97,16 @@ func TestIssueList(t *testing.T) {
 				"state=opened&order_by=created_at&sort=desc&per_page=50&page=1",
 				"state=all&order_by=updated_at&sort=asc&labels=bug,ui&assignee_username=kim&per_page=50&page=1",
 				"state=closed&order_by=created_at&sort=desc&per_page=50&page=1",
+			}},
+		{"tf", tfIssues, []any{
+			githubIssue(7, "Crash", with(crash, "labels", []any{map[string]any{"name": "bug"}, map[string]any{"name": "ui"}},
+				"assignee", map[string]any{"login": "kim"}, "html_url", fmt.Sprintf(tfWeb, 7))),
+			githubIssue(8, "Old", map[string]any{"state": "closed", "closed_at": "2026-10-03T14:00:00+02:00", "html_url": fmt.Sprintf(tfWeb, 8)}),
+		}, []string{answer(fmt.Sprintf(tfWeb, 7)), fmt.Sprintf(closed, fmt.Sprintf(tfWeb, 8))},
+			[3]string{
+				"state=open&sort=created&direction=desc&per_page=50&page=1",
+				"state=all&sort=updated&direction=asc&labels=bug,ui&assignee=kim&per_page=50&page=1",
+				"state=closed&sort=created&direction=desc&per_page=50&page=1",
 			}},
 	}
 

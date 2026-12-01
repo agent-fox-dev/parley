@@ -1,6 +1,6 @@
-// Package forge is the hub's access to the forge, GitHub or GitLab, that
-// hosts a workspace's remote repository: it works out which forge a remote
-// target uses, where its API is and which stored credential to send, and
+// Package forge is the hub's access to the forge that hosts a workspace's
+// remote repository, one of the forges registered in aflib's issuex: it
+// works out which forge a remote target uses, where its API is and which stored credential to send, and
 // for each call builds an issuex client of them over one transport the
 // hub's forge requests share, so that a caller reads the forge through the
 // hub and never holds a forge token.
@@ -24,10 +24,13 @@ type Repository struct {
 	Name  string
 }
 
-// ForgeKind is the forge a remote target uses.
+// ForgeKind is the forge a remote target uses: the name of a forge
+// registered in issuex, or KindUnknown when none can be told. No forge is
+// registered under KindUnknown's name.
 type ForgeKind string
 
-// The forge kinds.
+// The forges the hub has rules of its own for, and the word for a forge that
+// cannot be told.
 const (
 	KindGitHub  ForgeKind = "github"
 	KindGitLab  ForgeKind = "gitlab"
@@ -44,10 +47,13 @@ const (
 	TargetUpstream Target = "upstream"
 )
 
-// The workspace settings that name a target's forge API URL.
+// The workspace settings that name a target's forge API URL, and those
+// that name its forge.
 const (
 	SettingAPIURL         = "forge_api_url"
 	SettingUpstreamAPIURL = "upstream_forge_api_url"
+	SettingKind           = "forge_kind"
+	SettingUpstreamKind   = "upstream_forge_kind"
 )
 
 // SettingName is the name of the workspace setting that names the API URL
@@ -57,6 +63,15 @@ func (t Target) SettingName() string {
 		return SettingUpstreamAPIURL
 	}
 	return SettingAPIURL
+}
+
+// KindSettingName is the name of the workspace setting that names the forge
+// of the target t.
+func (t Target) KindSettingName() string {
+	if t == TargetUpstream {
+		return SettingUpstreamKind
+	}
+	return SettingKind
 }
 
 // CredentialKind is what the hub sends to the forge for a target.
@@ -78,19 +93,30 @@ type Credential struct {
 	Token string
 }
 
-// Settings are a workspace's two forge settings, as stored; "" means the
-// default derived from the remote's host.
+// Settings are a workspace's forge settings, as stored: the API URL and the
+// forge of each target. "" means the default: the API URL derived from the
+// forge and the remote's host, the forge told from the API URL or the host.
 type Settings struct {
 	APIURL         string
 	UpstreamAPIURL string
+	Kind           string
+	UpstreamKind   string
 }
 
-// For is the setting of the target t.
+// For is the API URL setting of the target t.
 func (s Settings) For(t Target) string {
 	if t == TargetUpstream {
 		return s.UpstreamAPIURL
 	}
 	return s.APIURL
+}
+
+// KindFor is the forge setting of the target t.
+func (s Settings) KindFor(t Target) string {
+	if t == TargetUpstream {
+		return s.UpstreamKind
+	}
+	return s.Kind
 }
 
 // Resolution is everything a forge request for a remote target needs.

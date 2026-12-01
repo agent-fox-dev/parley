@@ -784,6 +784,11 @@ The hub reads no forge token or API URL from its environment:
 workspace's settings and secrets alone, so a workspace without a stored
 credential reads anonymously even when the process environment holds a
 token. Forge credentials are stored as secrets (see [api.md](api.md#forge)).
+Which forge a workspace's remote lives on is decided per workspace, among
+the forges registered in `issuex`, by the workspace settings `forge_kind`
+and `forge_api_url` and the remote's host (see
+[api.md](api.md#which-forge-a-workspace-has)); nothing in the hub's
+configuration names a forge.
 
 ## Configuring the client
 

@@ -88,6 +88,7 @@ func TestUpdate_RefusesAnInvalidSettingsValueChangingNothing(t *testing.T) {
 		{map[string]any{"description": "new", "settings": map[string]any{"sync_enabled": false, "land.strategy": "merge"}}, "land.strategy"},
 		{map[string]any{"settings": []any{}}, "settings"},
 		{map[string]any{"settings": map[string]any{"nope": 1}}, `unknown setting "nope"`},
+		{map[string]any{"settings": map[string]any{"forge_kind": "gitea"}}, "settings.forge_kind: must be one of"},
 	} {
 		if msg := w.refused(t, w.uKey, "demo", c.body, http.StatusBadRequest, "invalid_request"); !strings.Contains(msg, c.want) {
 			t.Errorf("%v: message %q, want it to name %s", c.body, msg, c.want)

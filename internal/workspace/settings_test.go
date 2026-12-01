@@ -9,8 +9,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -21,7 +23,7 @@ var settingDefaults = map[string]any{
 	"sync_enabled": true, "protected_branches": []string{"main"}, "protect.owner_push": true,
 	"land.strategy": "rebase", "land.by_author": true, "land.delete_source": true, "land.allow_override": true,
 	"changes.require_intent": true, "changes.auto_restack": true, "audit_fetches": false,
-	"forge_api_url": "", "upstream_forge_api_url": "", "patch_branch_source": "hub",
+	"forge_api_url": "", "upstream_forge_api_url": "", "forge_kind": "", "upstream_forge_kind": "", "patch_branch_source": "hub",
 	"patch_divergence_policy": "replace", "push_patches_to_origin": false, "auto_rebuild_after_push": true,
 	"auto_rebuild_after_sync": true, "rebuild_strategy": "rebase", "rebuild_fail_mode": "fail_fast",
 	"rebuild_push_integration_branch": false, "squash_merge_detection": "both", "code_index": true,
@@ -41,16 +43,18 @@ func TestSettings_ShowsEveryKeyWithItsStoredValueOrItsDefault(t *testing.T) {
 	t.Parallel()
 	r := settingKeys(t)
 	main := "main"
-	stored := map[string]json.RawMessage{"land.strategy": json.RawMessage(`"squash"`), "audit_fetches": json.RawMessage(`true`)}
+	stored := map[string]json.RawMessage{"land.strategy": json.RawMessage(`"squash"`), "audit_fetches": json.RawMessage(`true`),
+		"forge_kind": json.RawMessage(`"gitlab"`), "upstream_forge_kind": json.RawMessage(`"testforge"`)}
 	for _, c := range []struct {
 		name   string
 		stored map[string]json.RawMessage
 		want   map[string]any
 	}{
 		{"nothing stored", map[string]json.RawMessage{}, settingDefaults},
-		{"two keys stored", stored, func() map[string]any {
+		{"four keys stored", stored, func() map[string]any {
 			want := maps.Clone(settingDefaults)
 			want["land.strategy"], want["audit_fetches"] = "squash", true
+			want["forge_kind"], want["upstream_forge_kind"] = "gitlab", "testforge"
 			return want
 		}()},
 	} {
@@ -165,6 +169,17 @@ func TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther(t *testing.T) {
 			rows = append(rows, row{key, bad, ""})
 		}
 	}
+	// The forge kinds accept "" and the name of a registered forge, exactly:
+	// testforge is registered by importing forgetest.
+	forgeKinds := []string{"forge_kind", "upstream_forge_kind"}
+	for _, key := range forgeKinds {
+		for _, v := range []string{`""`, `"github"`, `"gitlab"`, `"testforge"`} {
+			rows = append(rows, row{key, v, v})
+		}
+		for _, bad := range []string{`"gitea"`, `"GitHub"`, `true`, `3`, `["github"]`} {
+			rows = append(rows, row{key, bad, ""})
+		}
+	}
 	long := "release/" + strings.Repeat("x", 246) + "*" // 255 characters
 	for _, list := range []string{`[]`, `["main"]`, `["main","release/*","feature/**","*"]`, globList(50), `["` + long + `"]`} {
 		rows = append(rows, row{"protected_branches", list, list})
@@ -177,8 +192,13 @@ func TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther(t *testing.T) {
 	for _, c := range rows {
 		got, err := applied(r, `{"`+c.key+`":`+c.value+`}`)
 		if c.want == "" {
-			if msg := invalidRequest(t, err); !strings.Contains(msg, c.key) || strings.Contains(msg, "pw") {
+			msg := invalidRequest(t, err)
+			if !strings.Contains(msg, c.key) || strings.Contains(msg, "pw") {
 				t.Errorf("%s = %s: message %q, want one naming the key and not repeating the value", c.key, c.value, msg)
+			}
+			if slices.Contains(forgeKinds, c.key) && (!strings.Contains(msg, `must be one of [""`) ||
+				!strings.Contains(msg, `"github" "gitlab"`) || !strings.Contains(msg, `"testforge"`)) {
+				t.Errorf("%s = %s: message %q, want it to list \"\" and the registered forges in order", c.key, c.value, msg)
 			}
 			continue
 		}
@@ -188,6 +208,30 @@ func TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther(t *testing.T) {
 		}
 		if b, _ := json.Marshal(got[c.key]); string(b) != c.want {
 			t.Errorf("%s = %s: effective value %s, want %s", c.key, c.value, b, c.want)
+		}
+	}
+}
+
+// latecomers numbers the forges a test registers late, since a forge's
+// name can be registered only once in a process.
+var latecomers atomic.Int64
+
+func TestSettings_AcceptsAForgeRegisteredAfterTheKeys(t *testing.T) {
+	t.Parallel()
+	r := settingKeys(t)
+	name := fmt.Sprintf("latecomer-%d", latecomers.Add(1))
+	for _, key := range []string{"forge_kind", "upstream_forge_kind"} {
+		value := `{"` + key + `":"` + name + `"}`
+		_, err := applied(r, value)
+		if msg := invalidRequest(t, err); !strings.Contains(msg, "must be one of") {
+			t.Errorf("%s before the forge is registered: message %q, want the values it may take", value, msg)
+		}
+	}
+	forgetest.Register(name)
+	for _, key := range []string{"forge_kind", "upstream_forge_kind"} {
+		got, err := applied(r, `{"`+key+`":"`+name+`"}`)
+		if err != nil || got[key] != name {
+			t.Errorf("%s = %q once the forge is registered: %v (%v), want it stored", key, name, got[key], err)
 		}
 	}
 }

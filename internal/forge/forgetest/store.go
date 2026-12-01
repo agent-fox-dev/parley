@@ -48,8 +48,9 @@ type Label struct {
 	Name, Color, Description string
 }
 
-// repository is an in-memory GitHub repository or GitLab project. On both
-// forges its issues and pull requests share one sequence of numbers.
+// repository is an in-memory GitHub repository or GitLab project, or a
+// repository of TestForge, which is served as GitHub's. On every forge its
+// issues and pull requests share one sequence of numbers.
 type repository struct {
 	gitlab bool
 	// web is the URL of the repository's web page.
@@ -62,10 +63,11 @@ type repository struct {
 // The in-memory repositories serve the writes a forge route sends, and the
 // reads of what they hold, below the API path of a repository, which the
 // methods below name as it is sent: GitHubPrefix+"/repos/<owner>/<name>",
-// or GitLabPrefix+"/projects/<owner%2Fname>". A repository exists from its
-// first request or method call on, empty, its first number 1. A request
-// that a scripted answer fits, or a GET of a path SetObject or SetList set,
-// never reaches them.
+// TestForgePrefix+"/repos/<owner>/<name>", which answers as GitHub does
+// with web URLs on the fake, or GitLabPrefix+"/projects/<owner%2Fname>". A
+// repository exists from its first request or method call on, empty, its
+// first number 1. A request that a scripted answer fits, or a GET of a path
+// SetObject or SetList set, never reaches them.
 //
 // GitHub: POST /issues, GET and PATCH /issues/<n>, POST /issues/<n>/comments,
 // POST /issues/<n>/labels, DELETE /issues/<n>/labels/<name>, GET
@@ -134,6 +136,8 @@ func (f *Fake) repository(repo string) *repository {
 	if project, ok := strings.CutPrefix(repo, GitLabPrefix+"/projects/"); ok {
 		path, _ := url.PathUnescape(project)
 		r.gitlab, r.web = true, f.URL+"/"+path
+	} else if path, ok := strings.CutPrefix(repo, TestForgePrefix+"/repos/"); ok {
+		r.web = f.URL + "/" + path
 	} else {
 		r.web = "https://github.com/" + strings.TrimPrefix(repo, GitHubPrefix+"/repos/")
 	}
@@ -149,12 +153,12 @@ func (f *Fake) repository(repo string) *repository {
 func (f *Fake) serveRepository(w http.ResponseWriter, r *http.Request, body []byte) bool {
 	path := r.URL.EscapedPath()
 	var repo, rest string
-	if p, ok := strings.CutPrefix(path, GitHubPrefix+"/repos/"); ok {
+	if prefix, p, ok := cutRepos(path); ok {
 		parts := strings.SplitN(p, "/", 3)
 		if len(parts) < 3 {
 			return false
 		}
-		repo, rest = GitHubPrefix+"/repos/"+parts[0]+"/"+parts[1], parts[2]
+		repo, rest = prefix+parts[0]+"/"+parts[1], parts[2]
 	} else if p, ok := strings.CutPrefix(path, GitLabPrefix+"/projects/"); ok {
 		project, more, found := strings.Cut(p, "/")
 		if !found {
@@ -174,6 +178,17 @@ func (f *Fake) serveRepository(w http.ResponseWriter, r *http.Request, body []by
 	f.mu.Unlock()
 	writeAnswer(w, Answer{Status: status, Body: string(mustJSON(answer))})
 	return true
+}
+
+// cutRepos is path without the API path below which the repositories of
+// GitHub or TestForge are, and that API path; false for any other path.
+func cutRepos(path string) (prefix, rest string, ok bool) {
+	for _, p := range []string{GitHubPrefix + "/repos/", TestForgePrefix + "/repos/"} {
+		if r, found := strings.CutPrefix(path, p); found {
+			return p, r, true
+		}
+	}
+	return "", "", false
 }
 
 // notFound is a forge's answer to a request for what does not exist.

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -61,6 +62,8 @@ func TestKind_PrefersASettingThatNamesOneForgeThenTheHost(t *testing.T) {
 		{"https://gitlab.example.com/github-mirror", "github.com", forge.KindGitHub},
 		{"", "code.example.com", forge.KindUnknown},
 		{"https://api.example.com", "github-gitlab.example.com", forge.KindUnknown},
+		{"https://gitlab.example.com/api/v4", "github.internal", forge.KindGitLab},
+		{"https://git.example.com", "GitHub.example.com", forge.KindGitHub},
 	}
 	for _, c := range cases {
 		if got := forge.Kind(c.setting, c.host); got != c.want {
@@ -83,6 +86,11 @@ func TestAPIURL_UsesTheSettingElseTheForgesDefault(t *testing.T) {
 		{forge.KindGitLab, "https://gitlab.example.com", "any", "https://gitlab.example.com/api/v4"},
 		{forge.KindGitLab, "https://gitlab.example.com/api/v4/", "any", "https://gitlab.example.com/api/v4"},
 		{forge.KindGitLab, "https://code.example.com/gitlab", "any", "https://code.example.com/gitlab/api/v4"},
+		{forgetest.TestForge, "https://tf.example.com/api/", "any", "https://tf.example.com/api"},
+		{forgetest.TestForge, "", "tf.example.com", "https://tf.example.com/testforge/api"},
+		// An IPv6 literal, as a remote URL's host gives it, stays whole.
+		{forge.KindGitHub, "", "::1", "https://[::1]/api/v3"},
+		{forge.KindGitLab, "", "2001:db8::1", "https://[2001:db8::1]/api/v4"},
 	}
 	for _, c := range cases {
 		if got := forge.APIURL(c.kind, c.setting, c.host); got != c.want {
@@ -184,6 +192,38 @@ func TestResolve_DerivesTheTargetsRepositoryForgeAPIURLAndCredential(t *testing.
 	for _, c := range cases {
 		if got, err := forge.Resolve(t.Context(), reader, ws, c.target, c.settings); err != nil || got != c.want {
 			t.Errorf("%s: Resolve = %+v, %v, want %+v", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost(t *testing.T) {
+	t.Parallel()
+	reader := secretMap{}
+	cases := []struct {
+		name, kind, apiURL, host string
+		want                     forge.ForgeKind
+	}{
+		{"the kind setting on a host naming no forge", "gitlab", "", "code.example.com", forge.KindGitLab},
+		{"the kind setting over the API URL and the host", "gitlab", "https://api.github.com", "github.com", forge.KindGitLab},
+		{"the kind setting naming a forge registered beside GitHub and GitLab", forgetest.TestForge, "", "github.com", forgetest.TestForge},
+		{"an API URL naming one forge over the host", "", "https://gitlab.example.com/api/v4", "github.internal", forge.KindGitLab},
+		{"an API URL naming a forge registered beside GitHub and GitLab", "", "https://tf.example.com/testforge/api", "github.com", forgetest.TestForge},
+		{"the host when the API URL names none", "", "https://api.example.com", "gitlab.com", forge.KindGitLab},
+		{"the host when the API URL names two", "", "https://gitlab.example.com/github-mirror", "github.com", forge.KindGitHub},
+		{"a host naming a forge registered beside GitHub and GitLab", "", "", "testforge.example.com", forgetest.TestForge},
+	}
+	for _, c := range cases {
+		remote := new("https://" + c.host + "/acme/widgets.git")
+		ws := workspace.Workspace{Slug: "w", GitURL: remote, UpstreamURL: remote}
+		// The other target's settings name another forge, or none that is
+		// registered, and are not asked.
+		for target, settings := range map[forge.Target]forge.Settings{
+			forge.TargetOrigin:   {Kind: c.kind, APIURL: c.apiURL, UpstreamKind: "retired", UpstreamAPIURL: "http://ignored"},
+			forge.TargetUpstream: {UpstreamKind: c.kind, UpstreamAPIURL: c.apiURL, Kind: "retired", APIURL: "http://ignored"},
+		} {
+			if got, err := forge.Resolve(t.Context(), reader, ws, target, settings); err != nil || got.Kind != c.want {
+				t.Errorf("%s: Resolve(%s) = %q, %v, want %q", c.name, target, got.Kind, err, c.want)
+			}
 		}
 	}
 }

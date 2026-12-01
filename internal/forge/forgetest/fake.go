@@ -1,9 +1,11 @@
 // Package forgetest is a fake forge for tests: an HTTP server, over TLS or
 // plain HTTP, that records every request it receives and answers what the
 // test scripts, or the objects and lists the test sets. It serves GitHub's
-// API below the prefix /github and GitLab's below /gitlab/api/v4, so a
-// workspace whose API URL setting points at GitHubURL or GitLabURL has its
-// forge kind detected from the setting. It is imported by test code only.
+// API below the prefix /github, GitLab's below /gitlab/api/v4 and that of
+// TestForge, the forge the package registers, below /testforge/api, so a
+// workspace whose API URL setting points at GitHubURL, GitLabURL or
+// TestForgeURL has its forge kind detected from the setting. It is
+// imported by test code only.
 package forgetest
 
 import (
@@ -19,10 +21,11 @@ import (
 	"time"
 )
 
-// The path prefixes the two forges' APIs are served below.
+// The path prefixes the forges' APIs are served below.
 const (
-	GitHubPrefix = "/github"
-	GitLabPrefix = "/gitlab/api/v4"
+	GitHubPrefix    = "/github"
+	GitLabPrefix    = "/gitlab/api/v4"
+	TestForgePrefix = "/" + TestForge + "/api"
 )
 
 // Request is a request the fake received.
@@ -121,6 +124,9 @@ func (f *Fake) GitHubURL() string { return f.URL + GitHubPrefix }
 
 // GitLabURL is the API URL of the fake's GitLab.
 func (f *Fake) GitLabURL() string { return f.URL + GitLabPrefix }
+
+// TestForgeURL is the API URL of the fake's TestForge.
+func (f *Fake) TestForgeURL() string { return f.URL + TestForgePrefix }
 
 // Script queues answers: each request takes the first queued answer whose
 // Path is empty or equal to its path. A request no queued answer fits gets

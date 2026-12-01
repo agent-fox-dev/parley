@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,6 +136,11 @@ func TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge(t *testing
 	w.addWorkspace(t, workspace.Workspace{Slug: "invalid-no-repo", GitURL: new("https://github.com/widgets"),
 		Settings: settings(forge.SettingAPIURL, "http://ghe.example.com")})
 	w.addWorkspace(t, workspace.Workspace{Slug: brokenSlug, GitURL: gh, Settings: w.github()})
+	w.addWorkspace(t, workspace.Workspace{Slug: "retired", GitURL: gh, Settings: w.github(forge.SettingKind, "retired")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "kind-invalid-api", GitURL: gh,
+		Settings: settings(forge.SettingKind, "github", forge.SettingAPIURL, "http://x")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "kind-one-segment", GitURL: new("https://github.com/widgets"),
+		Settings: settings(forge.SettingKind, "github")})
 
 	type refusal struct {
 		name, slug, path string
@@ -142,10 +148,11 @@ func TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge(t *testing
 		errorType        string
 		// message is the whole message wanted, when it is set; contains
 		// what it must hold and lacks what it must not.
-		message, contains, lacks string
+		message         string
+		contains, lacks []string
 	}
 	cases := []refusal{
-		{name: "an invalid target first", slug: "w", path: "/issues/abc?target=bad", status: 400, errorType: "invalid_request", lacks: numberMessage},
+		{name: "an invalid target first", slug: "w", path: "/issues/abc?target=bad", status: 400, errorType: "invalid_request", lacks: []string{numberMessage}},
 		{name: "a mode mismatch before the number", slug: "w", path: "/issues/abc?target=upstream", status: 400, errorType: "workspace_mode_mismatch"},
 		{name: "the number before an unknown forge", slug: "unknown", path: "/issues/abc", status: 400, errorType: "invalid_request", message: numberMessage},
 		{name: "a query parameter before an unknown forge", slug: "unknown", path: "/issues?state=bogus", status: 400, errorType: "invalid_request"},
@@ -153,9 +160,16 @@ func TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge(t *testing
 		{name: "an invalid API URL before the repository", slug: "invalid-no-repo", path: "/issues/1", status: 422, errorType: forge.ErrorTypeAPIURLInvalid},
 		{name: "a remote naming no repository", slug: "one-segment", path: "/forge/repository", status: 422, errorType: forge.ErrorTypeUnknown},
 		{name: "an unknown origin forge names its setting", slug: "unknown", path: "/forge/repository", status: 422, errorType: forge.ErrorTypeUnknown,
-			contains: forge.SettingAPIURL, lacks: forge.SettingUpstreamAPIURL},
+			contains: []string{"code.example.com", forge.SettingKind, forge.SettingAPIURL},
+			lacks:    []string{forge.SettingUpstreamKind, forge.SettingUpstreamAPIURL}},
 		{name: "an unknown upstream forge names its setting", slug: "upstream-unknown", path: "/forge/repository?target=upstream", status: 422,
-			errorType: forge.ErrorTypeUnknown, contains: forge.SettingUpstreamAPIURL},
+			errorType: forge.ErrorTypeUnknown, contains: []string{"code.example.com", forge.SettingUpstreamKind, forge.SettingUpstreamAPIURL}},
+		{name: "a kind setting naming no registered forge, whatever the API URL and the host", slug: "retired", path: "/issues", status: 422,
+			errorType: forge.ErrorTypeUnknown, contains: []string{forge.SettingKind, `"retired"`, "no forge is registered"}},
+		{name: "an invalid API URL before the kind setting", slug: "kind-invalid-api", path: "/issues", status: 422,
+			errorType: forge.ErrorTypeAPIURLInvalid, contains: []string{forge.SettingAPIURL}},
+		{name: "a remote naming no repository before the kind setting", slug: "kind-one-segment", path: "/issues", status: 422,
+			errorType: forge.ErrorTypeUnknown, contains: []string{"names no forge repository"}},
 		{name: "the forge's resolution before the route's check", slug: "one-segment", path: "/forge-probe?refuse", status: 422, errorType: forge.ErrorTypeUnknown},
 		{name: "the route's check", slug: "w", path: "/forge-probe?refuse", status: 409, errorType: "probe_refused"},
 		{name: "unreadable secrets", slug: brokenSlug, path: "/issues", status: 500, errorType: "internal"},
@@ -188,9 +202,9 @@ func TestForgeRoute_AnswersTheFirstFailingCheckWithoutCallingTheForge(t *testing
 		case status != c.status || e.Type != c.errorType:
 			t.Errorf("%s: %s%s = %d %s, want %d %s", c.name, c.slug, c.path, status, body, c.status, c.errorType)
 		case c.message != "" && e.Message != c.message,
-			c.contains != "" && !strings.Contains(e.Message, c.contains),
-			c.lacks != "" && strings.Contains(e.Message, c.lacks):
-			t.Errorf("%s: %s%s message %q, want %q, holding %q and not %q", c.name, c.slug, c.path, e.Message, c.message, c.contains, c.lacks)
+			slices.ContainsFunc(c.contains, func(want string) bool { return !strings.Contains(e.Message, want) }),
+			slices.ContainsFunc(c.lacks, func(unwanted string) bool { return strings.Contains(e.Message, unwanted) }):
+			t.Errorf("%s: %s%s message %q, want %q, holding %q and none of %q", c.name, c.slug, c.path, e.Message, c.message, c.contains, c.lacks)
 		}
 		if sent != 0 {
 			t.Errorf("%s: %s%s: the forge received %d requests, want none", c.name, c.slug, c.path, sent)
@@ -274,6 +288,13 @@ func TestForgeRoute_ActsOnAForksParent(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "f", ParentSlug: new("p")})
 	w.addWorkspace(t, workspace.Workspace{Slug: deniedParent, GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "fd", ParentSlug: new(deniedParent)})
+	// A parent on a host that names no forge, whose kind setting names a
+	// registered forge other than GitHub and GitLab, at that forge's default
+	// API URL for the host.
+	w.addWorkspace(t, workspace.Workspace{Slug: "tp", GitURL: new("https://tf.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge)})
+	w.putSecret(t, "tp", workspace.SecretGitPAT, "tp-token")
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf-f", ParentSlug: new("tp")})
 
 	t.Run("reads the parent's repository with the parent's credential", func(t *testing.T) {
 		for target, path := range map[string]string{"": "/github/repos/acme/widgets/issues/1", "?target=upstream": "/github/repos/up/proj/issues/1"} {
@@ -289,6 +310,19 @@ func TestForgeRoute_ActsOnAForksParent(t *testing.T) {
 						target, r.Path, r.Header.Get("Authorization"), want)
 				}
 			}
+		}
+	})
+
+	t.Run("reads through the forge the parent's kind setting names", func(t *testing.T) {
+		w.fake.Script(forgetest.Answer{Body: "[]"})
+		status, body, sent := w.get(t, "tf-f", "/issues", w.ownerKey)
+		if status != http.StatusOK || sent != 1 {
+			t.Fatalf("GET tf-f/issues = %d %s after %d forge requests, want 200 after 1", status, body, sent)
+		}
+		if last := w.fake.Last(t); last.Host != "tf.example.com" || last.Path != forgetest.TestForgePrefix+"/repos/acme/widgets/issues" ||
+			last.Header.Get("Authorization") != "Bearer tp-token" {
+			t.Errorf("the forge got %s%s with Authorization %q, want tf.example.com%s/repos/acme/widgets/issues with the parent's token",
+				last.Host, last.Path, last.Header.Get("Authorization"), forgetest.TestForgePrefix)
 		}
 	})
 
@@ -313,6 +347,28 @@ func TestForgeRoute_ActsOnAForksParent(t *testing.T) {
 			t.Errorf("GET fd/issues?target=bad = %d %s with %d forge requests, want 403 forbidden and none", status, body, sent)
 		}
 	})
+}
+
+func TestForgeRoute_ServesASelfHostedForgeOnceItsKindIsSet(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git")})
+	status, body, sent := w.get(t, "w", "/issues", w.ownerKey)
+	if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != forge.ErrorTypeUnknown || sent != 0 {
+		t.Fatalf("GET w/issues before forge_kind = %d %s with %d forge requests, want 422 %s and none", status, body, sent, forge.ErrorTypeUnknown)
+	}
+	if status, body := w.Call(t, http.MethodPatch, "/api/v1/workspaces/w", w.ownerKey,
+		map[string]any{"settings": map[string]any{forge.SettingKind: "gitlab"}}); status != http.StatusOK {
+		t.Fatalf("PATCH w settings forge_kind gitlab = %d %s, want 200", status, body)
+	}
+	w.fake.SetList("/api/v4/projects/acme%2Fwidgets/issues", gitlabIssue(3, "on the self-hosted forge", nil))
+	l, sent := w.list(t, "w", "/issues")
+	if len(l.Items) != 1 || l.Items[0]["title"] != "on the self-hosted forge" || sent != 1 {
+		t.Fatalf("GET w/issues after forge_kind = %v with %d forge requests, want the forge's one issue in one request", l.Items, sent)
+	}
+	if last := w.fake.Last(t); last.Host != "code.example.com" || !strings.HasPrefix(last.Path, "/api/v4/") {
+		t.Errorf("the forge was asked at %s%s, want code.example.com below /api/v4/", last.Host, last.Path)
+	}
 }
 
 func TestParseNumber_AcceptsOnlyAPositiveDecimalInt32(t *testing.T) {

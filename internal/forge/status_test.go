@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -90,6 +91,11 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "carry-no-upstream", Mode: carry, GitURL: gh})
 	w.addWorkspace(t, workspace.Workspace{Slug: "upstream-setting-unused", GitURL: gh,
 		Settings: settings(forge.SettingUpstreamAPIURL, "https://u:p@x.example.com")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "named", GitURL: new("https://tf.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge)})
+	w.addWorkspace(t, workspace.Workspace{Slug: "carry-named", Mode: carry, GitURL: gh, UpstreamURL: new("https://up.example.com/up/proj.git"),
+		Settings: settings(forge.SettingUpstreamKind, "gitlab")})
+	w.addWorkspace(t, workspace.Workspace{Slug: "retired", GitURL: gh, Settings: settings(forge.SettingKind, "retired")})
 
 	t.Run("the document", func(t *testing.T) {
 		cases := []struct {
@@ -107,6 +113,12 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 				`"api_url":"https://gitlab.com/api/v4","repository":{"host":"gitlab.com","owner":"group/sub","name":"proj"},"credential":"pat"}}`},
 			{"a carry-patch workspace without upstream_url", "carry-no-upstream", "", `{` + githubWidgets + `,"credential":"none","upstream":null}`},
 			{"an upstream setting of a standard workspace", "upstream-setting-unused", "", `{` + githubWidgets + `,"credential":"none","upstream":null}`},
+			{"a forge its kind setting names", "named", "", `{"forge":"testforge","api_url":"https://tf.example.com/testforge/api",` +
+				`"repository":{"host":"tf.example.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
+			{"an upstream forge its kind setting names", "carry-named", "", `{` + githubWidgets + `,"credential":"none","upstream":{"forge":"gitlab",` +
+				`"api_url":"https://up.example.com/api/v4","repository":{"host":"up.example.com","owner":"up","name":"proj"},"credential":"none"}}`},
+			{"a kind setting naming no registered forge", "retired", "",
+				`{"forge":"unknown","api_url":null,"repository":{"host":"github.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
 		}
 		for _, c := range cases {
 			status, body, _ := w.get(t, c.slug, "/forge"+c.query, w.ownerKey)
@@ -173,6 +185,46 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A developer names a forge registered beside GitHub and GitLab for a
+// workspace whose host names no forge; the diagnostic route then names it
+// and an agent reads and writes through it, none of it reaching GitHub's or
+// GitLab's API.
+func TestStatus_NamesARegisteredForgeTheRoutesThenWorkThrough(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git")})
+	w.putSecret(t, "w", workspace.SecretGitPAT, "tf-token")
+	repo := forgetest.TestForgePrefix + "/repos/acme/widgets"
+	w.fake.SetList(repo+"/issues", githubIssue(4, "on a registered forge", map[string]any{"html_url": w.fake.URL + "/acme/widgets/issues/4"}))
+
+	if status, body := w.Call(t, http.MethodPatch, "/api/v1/workspaces/w", w.ownerKey, map[string]any{"settings": map[string]any{
+		forge.SettingKind: forgetest.TestForge, forge.SettingAPIURL: w.fake.TestForgeURL()}}); status != http.StatusOK {
+		t.Fatalf("PATCH w settings = %d %s, want 200", status, body)
+	}
+	status, body, sent := w.get(t, "w", "/forge", w.ownerKey)
+	if doc := members(t, body); status != http.StatusOK || doc["forge"] != forgetest.TestForge || doc["api_url"] != w.fake.TestForgeURL() || sent != 0 {
+		t.Fatalf("GET w/forge = %d %s with %d forge requests, want 200 naming %s at %s and none", status, body, sent, forgetest.TestForge, w.fake.TestForgeURL())
+	}
+	if l, _ := w.list(t, "w", "/issues"); len(l.Items) != 1 || l.Items[0]["title"] != "on a registered forge" {
+		t.Errorf("GET w/issues = %v, want the forge's one issue", l.Items)
+	}
+	w.fake.SetNext(repo, 5)
+	if status, body, _ := w.send(t, http.MethodPost, "w", "/issues", w.ownerKey, map[string]any{"title": "t"}); status != http.StatusCreated {
+		t.Errorf("POST w/issues = %d %s, want 201", status, body)
+	}
+	if issue, ok := w.fake.Issue(repo, 5); !ok || issue.Title != "t" {
+		t.Errorf("the forge holds issue 5 %v (%+v), want the issue t", ok, issue)
+	}
+	if events := w.eventsOf(t, "parley.forge.", "w"); len(events) != 1 || events[0].Type != "parley.forge.issue.create" {
+		t.Errorf("the event log holds %d forge events of w, want one parley.forge.issue.create", len(events))
+	}
+	for _, r := range w.fake.Requests() {
+		if !strings.HasPrefix(r.Path, forgetest.TestForgePrefix+"/") {
+			t.Errorf("the fake got %s %s, want every request below %s", r.Method, r.Path, forgetest.TestForgePrefix)
+		}
+	}
 }
 
 func TestStatus_ReportsTheWebhook(t *testing.T) {
