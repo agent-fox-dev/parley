@@ -11,8 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/codeindex"
 )
 
 // demoPart is the part of a tree's path that names the workspace demo, for
@@ -257,7 +260,20 @@ func TestWait_RefusesAtOnceWhenTheBuildOfTheHeadFailed(t *testing.T) {
 func TestWait_ObservesHowLongEachRequestWaited(t *testing.T) {
 	t.Parallel()
 	s := newSeam()
-	w := newWorld(t, "[code_index]\n[scm]\nread_timeout = \"1s\"\n", s.adjust)
+	// The wait is measured from the clock's reading when the request
+	// reaches the waiting rule: armed, the clock tells of its next reading.
+	var armed atomic.Bool
+	began := make(chan struct{})
+	w := newWorld(t, "[code_index]\n[scm]\nread_timeout = \"1s\"\n", s.adjust, func(d *codeindex.Deps) {
+		now := d.Now
+		d.Now = func() time.Time {
+			at := now()
+			if armed.CompareAndSwap(true, false) {
+				close(began)
+			}
+			return at
+		}
+	})
 	w.addWorkspace(t, "demo", map[string]string{"a.go": "package a\n"})
 	w.indexed(t, "demo")
 	// Refused before the waiting rule: observed under no outcome.
@@ -270,7 +286,15 @@ func TestWait_ObservesHowLongEachRequestWaited(t *testing.T) {
 	t.Cleanup(release)
 	w.commit(t, "demo", "main", map[string]string{"b.go": "package a\n"})
 	s.waitBegan(t, demoPart)
+	// While the build is held nothing else reads the clock: its next
+	// reading begins the request's wait, which is held 300 ms from then.
+	armed.Store(true)
 	waited := w.later(t, "code-search", "q=package")
+	select {
+	case <-began:
+	case <-time.After(20 * time.Second):
+		t.Fatal("waited 20 s for the search to reach the waiting rule")
+	}
 	waits(t, waited, "the search")
 	release()
 	if a := arrives(t, waited, "the search"); a.code != http.StatusOK {
