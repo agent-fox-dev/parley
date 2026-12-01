@@ -489,6 +489,59 @@ func TestIngress_RefusesABodyOverTheLimit(t *testing.T) {
 	wantOutcome(t, "a body of exactly the limit", status, answer, forge.OutcomeIgnored)
 }
 
+func TestIngress_AnswersADeliveryWithoutTheSecretAlikeOnEveryForge(t *testing.T) {
+	t.Parallel()
+	w := newDeliveryWorld(t, deliveryTime, nil)
+	over, small := padded(maxDelivery+1), padded(64)
+	wrong := "not-the-secret-at-all"
+	expect := func(h http.Header) http.Header { return withHeader(h, "Expect", "100-continue") }
+	// Every forge's headers at once, none proven by the secret.
+	every := func(body []byte) http.Header {
+		h := withHeader(ghHeaders("d1", "ping", "another-secret-0123456", body), "X-Gitlab-Token", wrong)
+		return withHeader(h, forgetest.TestForgeTokenHeader, wrong)
+	}
+	tokens := withHeader(glHeaders("d1", "Push Hook", wrong), forgetest.TestForgeTokenHeader, wrong)
+	workspaces := []workspace.Workspace{
+		{Slug: "on-github", GitURL: new("https://github.com/acme/widgets.git")},
+		{Slug: "on-gitlab", GitURL: new("https://gitlab.com/acme/widgets.git")},
+		{Slug: "on-testforge", GitURL: new("https://code.example.com/acme/widgets.git"),
+			Settings: settings(forge.SettingKind, forgetest.TestForge)},
+	}
+	for _, ws := range workspaces {
+		w.addWorkspace(t, ws)
+		w.putSecret(t, ws.Slug, forge.SecretWebhook, hookSecret)
+	}
+	cases := []struct {
+		name   string
+		header http.Header
+		body   []byte
+		status int
+	}{
+		{"every forge's headers, a body over the limit", expect(every(over)), over, http.StatusRequestEntityTooLarge},
+		{"GitHub's signature and GitLab's token, a body over the limit",
+			expect(withHeader(every(over), forgetest.TestForgeTokenHeader)), over, http.StatusRequestEntityTooLarge},
+		{"every forge's headers, a small body", every(small), small, http.StatusUnauthorized},
+		{"the tokens alone, a body over the limit", expect(tokens), over, http.StatusUnauthorized},
+	}
+	for _, c := range cases {
+		var first []byte
+		for _, ws := range workspaces {
+			status, answer := w.deliver(t, ws.Slug, c.header, bytes.NewReader(c.body))
+			if status != c.status {
+				t.Errorf("%s to the workspace %s = %d %s, want %d", c.name, ws.Slug, status, answer, c.status)
+			}
+			if first == nil {
+				first = answer
+			} else if !bytes.Equal(answer, first) {
+				t.Errorf("%s to the workspace %s answered %s, not the same bytes as %s", c.name, ws.Slug, answer, first)
+			}
+		}
+	}
+	if n := w.deliveryCount(t); n != 0 {
+		t.Errorf("the hub recorded %d deliveries, want none", n)
+	}
+}
+
 func TestIngress_RefusesADeliveryWithoutAValidIdOrEventName(t *testing.T) {
 	t.Parallel()
 	w := newIngressWorld(t)

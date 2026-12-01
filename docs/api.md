@@ -6718,7 +6718,11 @@ deliveries are proven by:
 
 A forge whose proof is a header alone, such as GitLab's token, is checked
 before the body is read, so an unproven caller is answered `401` whatever
-it sends; a signature over the body is checked once the body is read.
+it sends; a signature over the body is checked once the body is read. When
+the headers also carry a signature a registered forge reads over the body
+(GitHub's, say), the body is read first whichever forge takes the
+delivery, so a body over 1 MiB is answered `413` on every workspace and
+the answer does not tell which forge the workspace is on.
 
 | Answer | When |
 |---|---|

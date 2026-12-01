@@ -114,8 +114,12 @@ func (c *Component) ingest(r *http.Request) (Outcome, error) {
 	// A scheme that authenticates by its headers alone is verified before
 	// the body is read, so that an unproven caller cannot make the hub read
 	// a megabyte; what the headers say of the id and the event name is
-	// answered only after the body, as for every scheme.
-	if scheme.HeaderOnly() {
+	// answered only after the body, as for every scheme. Not when a forge
+	// that signs the body recognises the headers too: the body is read for
+	// it on a workspace of that forge, and a refusal before the body on
+	// another workspace would tell the caller which forge the workspace is
+	// on.
+	if scheme.HeaderOnly() && !signedBody(r.Header) {
 		if _, err := scheme.Verify(r.Header, nil, key); errors.Is(err, issuex.ErrDeliveryUnverified) {
 			return "", errUnauthenticated
 		}
@@ -168,6 +172,14 @@ func deliveryForge(ws workspace.Workspace, settings Settings, h http.Header) (is
 		}
 	}
 	return issuex.Forge{}, false
+}
+
+// signedBody reports whether a registered forge whose webhook scheme
+// proves a delivery by its body recognises the headers h.
+func signedBody(h http.Header) bool {
+	return slices.ContainsFunc(registered(), func(f issuex.Forge) bool {
+		return f.Webhook.Recognises(h) && !f.Webhook.HeaderOnly()
+	})
 }
 
 // askedAt is the place of kind among the forges asked first, past them
