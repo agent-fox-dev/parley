@@ -1,12 +1,14 @@
 package forge_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/agent-fox-dev/aflib/issuex"
@@ -118,18 +120,71 @@ func TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal(t *testing.T) {
 	}
 }
 
+// refusingForge is a forge whose registration lists updating an issue but
+// whose client refuses it at the call as issuex does an operation the forge
+// does not support, registered once in the process by registerRefusingForge.
+const refusingForge = "refusefrg"
+
+var registerRefusingForge = sync.OnceFunc(func() {
+	f := forgetest.Registration(refusingForge)
+	build := f.New
+	f.New = func(cfg issuex.Config) (issuex.Client, error) {
+		c, err := build(cfg)
+		return refusingUpdates{c}, err
+	}
+	issuex.Register(f)
+})
+
+// refusingUpdates is a client that refuses every issue update as
+// unsupported, sending nothing.
+type refusingUpdates struct{ issuex.Client }
+
+func (refusingUpdates) UpdateIssue(context.Context, issuex.IssueRef, issuex.UpdateIssueRequest) (issuex.Issue, error) {
+	return issuex.Issue{}, fmt.Errorf("update the issue: %w", issuex.ErrUnsupportedForge)
+}
+
 func TestForgeRoute_AnswersAnOperationIssuexRefusesAsUnsupported(t *testing.T) {
 	t.Parallel()
+	registerRefusingForge()
 	w := newWorld(t)
 	w.addWorkspace(t, workspace.Workspace{Slug: "refused", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
-	w.putSecret(t, "refused", "GIT_PAT", "refused-token")
+	w.addWorkspace(t, workspace.Workspace{Slug: "rf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, refusingForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
+	for _, slug := range []string{"refused", "rf"} {
+		w.putSecret(t, slug, "GIT_PAT", slug+"-token")
+	}
+	w.fake.AddIssue(tfRepo, forgetest.Issue{Number: 1, Title: "t", State: "open"})
 
-	status, body, sent := w.get(t, "refused", "/forge-probe?unsupported", w.Token)
-
-	if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != "forge_unsupported" ||
-		!strings.Contains(e.Message, string(forge.KindGitHub)) || sent != 0 {
-		t.Errorf("an operation issuex refuses: %d %s after %d forge requests, want 422 forge_unsupported naming %s after none",
-			status, body, sent, forge.KindGitHub)
+	cases := []struct {
+		name, slug, method, path, forge string
+		body                            any
+		// sent is how many requests reach the forge before the refusal,
+		// and event the error_type of the write's event, "" for none.
+		sent  int
+		event string
+	}{
+		{"a read", "refused", http.MethodGet, "/forge-probe?unsupported", string(forge.KindGitHub), nil, 0, ""},
+		{"a write refused before anything was sent", "rf", http.MethodPost, "/issues/1/close", refusingForge, nil, 0, ""},
+		{"a write refused after its comment was sent", "rf", http.MethodPost, "/issues/1/close", refusingForge,
+			map[string]any{"comment": "done"}, 1, forge.ErrorTypeUnsupported},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			n := w.rec.count()
+			status, body, sent := w.send(t, c.method, c.slug, c.path, w.Token, c.body)
+			if e := errorOf(t, body); status != http.StatusUnprocessableEntity || e.Type != forge.ErrorTypeUnsupported ||
+				!strings.Contains(e.Message, c.forge) || sent != c.sent {
+				t.Errorf("%s %s%s = %d %s after %d forge requests, want 422 %s naming %s after %d",
+					c.method, c.slug, c.path, status, body, sent, forge.ErrorTypeUnsupported, c.forge, c.sent)
+			}
+			events := w.rec.since(n)
+			switch {
+			case c.event == "" && len(events) != 0:
+				t.Errorf("%s %s%s recorded %d events, want none", c.method, c.slug, c.path, len(events))
+			case c.event != "" && (len(events) != 1 || events[0].meta(t)["error_type"] != c.event):
+				t.Errorf("%s %s%s recorded %v, want one event with error_type %s", c.method, c.slug, c.path, events, c.event)
+			}
+		})
 	}
 }
 

@@ -210,7 +210,7 @@ One delivery relays at most 100 label events.
 
 All routes except the ingress are under `/api/v1`, use the error envelope and check order of §3, and follow FRG-FR-002. Unless a route says otherwise:
 
-- A **read** route needs `forge:read` and read access, takes `target`, and fails with the forge errors: the `422` configuration errors of FRG-FR-005 and the mapped failures of FRG-FR-029.
+- A **read** route needs `forge:read` and read access, takes `target`, and fails with the forge errors: the `422` configuration errors of FRG-FR-005, `422 forge_unsupported` (FRG-FR-042) and the mapped failures of FRG-FR-029.
 - A **list** route is a read route that also takes `limit` and `cursor` and answers a list (§3).
 - A **write** route needs `forge:write` and write access and takes `target`. It fails with the forge errors, the archived refusal, `422 forge_unsupported`, `413 payload_too_large` where text is measured, and `422 forge_credential_missing`.
 
