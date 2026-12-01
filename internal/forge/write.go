@@ -319,13 +319,6 @@ func (c *Call) sendJSON(ctx context.Context, method, path string, body, v any) e
 
 // writer is a forge's API for the writes, as api is for the reads.
 type writer interface {
-	// createIssue creates an issue with the fields of in that are set.
-	createIssue(ctx context.Context, call *Call, in issueInput) (Issue, error)
-	// updateIssue updates an issue with the fields of in that are set.
-	updateIssue(ctx context.Context, call *Call, in issueUpdate) (Issue, error)
-	// comment posts body as a comment on the issue number, or in the
-	// conversation of the pull request number when pull is true.
-	comment(ctx context.Context, call *Call, number int64, pull bool, body string) (Comment, error)
 	// addLabels adds the label names to the issue number, leaving the labels
 	// it carries in place.
 	addLabels(ctx context.Context, call *Call, number int64, names []string) error

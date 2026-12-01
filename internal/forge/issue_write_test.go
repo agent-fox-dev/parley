@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
@@ -30,18 +31,21 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 	full := map[string]any{"title": "t", "body": "b", "labels": []string{"bug", "p1"}, "assignees": []string{"ann"}}
 
 	cases := []struct {
-		name, slug, repo, token string
-		body                    any
+		name, slug, repo string
+		// header is the header that carries the credential, and credential
+		// its value.
+		header, credential string
+		body               any
 		// sent is the body the forge must receive, and want the answer.
 		sent, want string
 	}{
-		{"GitHub, a title", "demo", ghRepo, "demo-token", map[string]any{"title": "t"},
-			`{"title":"t"}`, answer(ghURL, "", "[]")},
-		{"GitHub, every field", "demo", ghRepo, "demo-token", full,
+		{"GitHub, a title", "demo", ghRepo, "Authorization", "Bearer demo-token", map[string]any{"title": "t"},
+			`{"title":"t","body":""}`, answer(ghURL, "", "[]")},
+		{"GitHub, every field", "demo", ghRepo, "Authorization", "Bearer demo-token", full,
 			`{"title":"t","body":"b","labels":["bug","p1"],"assignees":["ann"]}`, answer(ghURL, "b", `["bug","p1"]`)},
-		{"GitLab, a title", "gl", glSubWidgets, "gl-token", map[string]any{"title": "t"},
-			`{"title":"t"}`, answer(glURL, "", "[]")},
-		{"GitLab, every field", "gl", glSubWidgets, "gl-token", full,
+		{"GitLab, a title", "gl", glSubWidgets, "Private-Token", "gl-token", map[string]any{"title": "t"},
+			`{"title":"t","description":""}`, answer(glURL, "", "[]")},
+		{"GitLab, every field", "gl", glSubWidgets, "Private-Token", "gl-token", full,
 			`{"title":"t","description":"b","labels":"bug,p1"}`, answer(glURL, "b", `["bug","p1"]`)},
 	}
 	for _, c := range cases {
@@ -55,9 +59,9 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 			if sent != 1 || last.Method != http.MethodPost || last.RawPath != c.repo+"/issues" {
 				t.Fatalf("the forge received %d requests, the last %s %s, want 1, POST %s/issues", sent, last.Method, last.RawPath, c.repo)
 			}
-			if !sameJSON(last.Body, c.sent) || last.Header.Get("Authorization") != "Bearer "+c.token {
-				t.Errorf("the forge got %s with Authorization %q, want %s with the token %s",
-					last.Body, last.Header.Get("Authorization"), c.sent, c.token)
+			if !sameJSON(last.Body, c.sent) || last.Header.Get(c.header) != c.credential {
+				t.Errorf("the forge got %s with %s %q, want %s with %q",
+					last.Body, c.header, last.Header.Get(c.header), c.sent, c.credential)
 			}
 		})
 	}
@@ -91,52 +95,53 @@ func TestUpdateIssue_SendsOnlyTheSetFields(t *testing.T) {
 
 	cases := []struct {
 		name string
-		body any
-		// github and gitlab are the bodies each forge must receive, "" when
-		// the update is not sent to it, and ghFields and glFields the
-		// fields its event names.
-		github, gitlab     string
+		body map[string]any
+		// ghFields and glFields are the fields the event names on each
+		// forge; glFields is nil when the update is not sent to GitLab.
 		ghFields, glFields []string
 	}{
-		{"a title", map[string]any{"title": "new"}, `{"title":"new"}`, `{"title":"new"}`, []string{"title"}, []string{"title"}},
-		{"an empty body", map[string]any{"body": ""}, `{"body":""}`, `{"description":""}`, []string{"body"}, []string{"body"}},
-		{"state closed", map[string]any{"state": "closed"}, `{"state":"closed"}`, `{"state_event":"close"}`, []string{"state"}, []string{"state"}},
-		{"state open", map[string]any{"state": "open"}, `{"state":"open"}`, `{"state_event":"reopen"}`, []string{"state"}, []string{"state"}},
-		{"no labels", map[string]any{"labels": []string{}}, `{"labels":[]}`, `{"labels":""}`, []string{"labels"}, []string{"labels"}},
-		{"two labels", map[string]any{"labels": []string{"a", "b"}}, `{"labels":["a","b"]}`, `{"labels":"a,b"}`,
-			[]string{"labels"}, []string{"labels"}},
-		{"no assignees", map[string]any{"assignees": []string{}}, `{"assignees":[]}`, "", []string{"assignees"}, nil},
-		{"a title and assignees", map[string]any{"title": "new", "assignees": []string{"ann"}}, `{"title":"new","assignees":["ann"]}`,
-			`{"title":"new"}`, []string{"assignees", "title"}, []string{"title"}},
-		{"every field", every, `{"title":"new","body":"b","state":"closed","labels":["a"],"assignees":["ann"]}`,
-			`{"title":"new","description":"b","state_event":"close","labels":"a"}`,
-			[]string{"assignees", "body", "labels", "state", "title"}, []string{"body", "labels", "state", "title"}},
+		{"a title", map[string]any{"title": "new"}, []string{"title"}, []string{"title"}},
+		{"an empty body", map[string]any{"body": ""}, []string{"body"}, []string{"body"}},
+		{"state closed", map[string]any{"state": "closed"}, []string{"state"}, []string{"state"}},
+		{"state open", map[string]any{"state": "open"}, []string{"state"}, []string{"state"}},
+		{"no labels", map[string]any{"labels": []string{}}, []string{"labels"}, []string{"labels"}},
+		{"two labels", map[string]any{"labels": []string{"a", "b"}}, []string{"labels"}, []string{"labels"}},
+		{"no assignees", map[string]any{"assignees": []string{}}, []string{"assignees"}, nil},
+		{"a title and assignees", map[string]any{"title": "new", "assignees": []string{"ann"}},
+			[]string{"assignees", "title"}, []string{"title"}},
+		{"every field", every, []string{"assignees", "body", "labels", "state", "title"}, []string{"body", "labels", "state", "title"}},
 	}
 	for _, c := range cases {
 		forges := []struct {
-			name, slug, repo, method, url, sent string
-			fields                              []string
+			name, slug, repo, method, url string
+			fields                        []string
+			// assigns reports whether the forge takes assignees by name.
+			assigns bool
 		}{
-			{"GitHub", "demo", ghRepo, http.MethodPatch, "https://github.com/acme/widgets/issues/7", c.github, c.ghFields},
-			{"GitLab", "gl", glSubWidgets, http.MethodPut, w.fake.URL + "/group/sub/widgets/-/issues/7", c.gitlab, c.glFields},
+			{"GitHub", "demo", ghRepo, http.MethodPatch, "https://github.com/acme/widgets/issues/7", c.ghFields, true},
+			{"GitLab", "gl", glSubWidgets, http.MethodPut, w.fake.URL + "/group/sub/widgets/-/issues/7", c.glFields, false},
 		}
 		for _, f := range forges {
-			if f.sent == "" {
+			if f.fields == nil {
 				continue
 			}
 			t.Run(f.name+", "+c.name, func(t *testing.T) {
-				w.fake.AddIssue(f.repo, forgetest.Issue{Number: 7, Title: "Crash", Body: "old", State: "open",
-					Labels: []string{"bug"}, Assignees: []string{"bob"}})
+				old := forgetest.Issue{Number: 7, Title: "Crash", Body: "old", State: "open", Labels: []string{"bug"}, Assignees: []string{"bob"}}
+				w.fake.AddIssue(f.repo, old)
 				n := w.rec.count()
 				status, body, sent := w.send(t, http.MethodPatch, f.slug, "/issues/7", w.ownerKey, c.body)
 				if status != http.StatusOK || sent != 1 {
 					t.Fatalf("PATCH %s/issues/7 = %d %.300s after %d forge requests, want 200 after 1", f.slug, status, body, sent)
 				}
-				last := w.fake.Last(t)
-				if last.Method != f.method || last.RawPath != f.repo+"/issues/7" || !sameJSON(last.Body, f.sent) {
-					t.Errorf("the forge got %s %s %s, want %s %s/issues/7 %s", last.Method, last.RawPath, last.Body, f.method, f.repo, f.sent)
+				if last := w.fake.Last(t); last.Method != f.method || last.RawPath != f.repo+"/issues/7" {
+					t.Errorf("the forge got %s %s, want %s %s/issues/7", last.Method, last.RawPath, f.method, f.repo)
 				}
-				if issue, _ := w.fake.Issue(f.repo, 7); !sameJSON(body, issueJSON(t, f.url, issue)) {
+				want := updated(old, c.body, f.assigns)
+				issue, _ := w.fake.Issue(f.repo, 7)
+				if got := issueStateJSON(t, issue); got != issueStateJSON(t, want) {
+					t.Errorf("the forge holds %+v, want %+v: the set fields changed and no other", issue, want)
+				}
+				if !sameJSON(body, issueJSON(t, f.url, issue)) {
 					t.Errorf("the answer is %s, want the forge's issue %s", body, issueJSON(t, f.url, issue))
 				}
 				events := w.rec.since(n)
@@ -150,6 +155,40 @@ func TestUpdateIssue_SendsOnlyTheSetFields(t *testing.T) {
 			})
 		}
 	}
+}
+
+// updated is the issue i with the fields the update body sets, assignees
+// only when the forge takes them by name (assigns).
+func updated(i forgetest.Issue, body map[string]any, assigns bool) forgetest.Issue {
+	for name, v := range body {
+		switch name {
+		case "title":
+			i.Title = v.(string)
+		case "body":
+			i.Body = v.(string)
+		case "state":
+			i.State = v.(string)
+		case "labels":
+			i.Labels = v.([]string)
+		case "assignees":
+			if assigns {
+				i.Assignees = v.([]string)
+			}
+		}
+	}
+	return i
+}
+
+// issueStateJSON is what an issue update may change of the issue i, with an
+// empty list for none, as JSON.
+func issueStateJSON(t *testing.T, i forgetest.Issue) string {
+	t.Helper()
+	out, err := json.Marshal(map[string]any{"title": i.Title, "body": i.Body, "state": i.State,
+		"labels": append([]string{}, i.Labels...), "assignees": append([]string{}, i.Assignees...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 func TestUpdateIssue_RefusesAnUpdateWithNothingToSend(t *testing.T) {
@@ -213,7 +252,8 @@ func forgesWorld(t *testing.T) *world {
 
 // lastComment is the latest comment on the issue or pull request n of the
 // fake forge's repository repo, ghRepo or glSubWidgets, and its web URL as
-// the forge gives it on GitHub, or as GitLab's web site shows it.
+// the forge gives it on GitHub, or as GitLab's web site shows it below the
+// path the fake's API URL has before /api/v4.
 func (w *world) lastComment(t *testing.T, repo string, n int64) (forgetest.Comment, string) {
 	t.Helper()
 	i, _ := w.fake.Issue(repo, n)
@@ -226,7 +266,7 @@ func (w *world) lastComment(t *testing.T, repo string, n int64) (forgetest.Comme
 		if i.Pull {
 			page = "merge_requests"
 		}
-		return c, fmt.Sprintf("%s/group/sub/widgets/-/%s/%d#note_%d", w.fake.URL, page, n, c.ID)
+		return c, fmt.Sprintf("%s/gitlab/group/sub/widgets/-/%s/%d#note_%d", w.fake.URL, page, n, c.ID)
 	}
 	page := "issues"
 	if i.Pull {
@@ -346,11 +386,11 @@ func TestCloseIssue_PostsTheCommentBeforeItCloses(t *testing.T) {
 func TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose(t *testing.T) {
 	t.Parallel()
 	w := forgesWorld(t)
-	comment, closing := ghRepo+"/issues/7/comments", ghRepo+"/issues/7"
 	cases := []struct {
 		name string
-		// failed is the forge request that fails, with the status forge.
-		failed    string
+		// close marks the failure of the close, else the comment fails, with
+		// the status forge.
+		close     bool
 		forge     int
 		status    int
 		errorType string
@@ -358,38 +398,48 @@ func TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose(t *testing.T) {
 		// or the comment and the close.
 		sent int
 	}{
-		{"the comment, 404", comment, 404, 404, forge.ErrorTypeNotFound, 1},
-		{"the comment, 422", comment, 422, 422, forge.ErrorTypeRejected, 1},
-		{"the comment, 500", comment, 500, 502, forge.ErrorTypeError, 1},
-		{"the close, 403", closing, 403, 502, forge.ErrorTypeForbidden, 2},
-		{"the close, 500", closing, 500, 502, forge.ErrorTypeError, 2},
+		{"the comment, 404", false, 404, 404, forge.ErrorTypeNotFound, 1},
+		{"the comment, 422", false, 422, 422, forge.ErrorTypeRejected, 1},
+		{"the comment, 500", false, 500, 502, forge.ErrorTypeError, 1},
+		{"the close, 403", true, 403, 502, forge.ErrorTypeForbidden, 2},
+		{"the close, 500", true, 500, 502, forge.ErrorTypeError, 2},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			w.seedIssue(ghRepo)
-			w.fake.Script(forgetest.Answer{Path: c.failed, Status: c.forge, Body: `{"message":"no"}`})
-			n := w.rec.count()
-			status, body, sent := w.send(t, http.MethodPost, "demo", "/issues/7/close", w.ownerKey, map[string]any{"comment": "c"})
-			if e := errorOf(t, body); status != c.status || e.Type != c.errorType || sent != c.sent {
-				t.Errorf("POST demo/issues/7/close = %d %s after %d forge requests, want %d %s after %d",
-					status, body, sent, c.status, c.errorType, c.sent)
-			}
-			if issue, _ := w.fake.Issue(ghRepo, 7); issue.State != "open" {
-				t.Errorf("the issue is %s, want it still open", issue.State)
-			}
-			events := w.rec.since(n)
-			if len(events) != 1 {
-				t.Fatalf("the close recorded %d events, want one", len(events))
-			}
-			var commentURL any
-			if c.sent == 2 {
-				_, commentURL = w.lastComment(t, ghRepo, 7)
-			}
-			if m := events[0].meta(t); events[0].Type != "parley.forge.issue.close" || m["ok"] != false || m["error_type"] != c.errorType ||
-				m["comment_url"] != commentURL {
-				t.Errorf("the close recorded %s with %s, want parley.forge.issue.close, not ok, %s, comment_url %v",
-					events[0].Type, events[0].Metadata, c.errorType, commentURL)
-			}
-		})
+	for _, f := range closers(w) {
+		for _, c := range cases {
+			t.Run(f.name+", "+c.name, func(t *testing.T) {
+				w.seedIssue(f.repo)
+				failed := f.comment
+				if c.close {
+					failed = f.repo + "/issues/7"
+				}
+				failed, err := url.PathUnescape(failed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.fake.Script(forgetest.Answer{Path: failed, Status: c.forge, Body: `{"message":"no"}`})
+				n := w.rec.count()
+				status, body, sent := w.send(t, http.MethodPost, f.slug, "/issues/7/close", w.ownerKey, map[string]any{"comment": "c"})
+				if e := errorOf(t, body); status != c.status || e.Type != c.errorType || sent != c.sent {
+					t.Errorf("POST %s/issues/7/close = %d %s after %d forge requests, want %d %s after %d",
+						f.slug, status, body, sent, c.status, c.errorType, c.sent)
+				}
+				if issue, _ := w.fake.Issue(f.repo, 7); issue.State != "open" {
+					t.Errorf("the issue is %s, want it still open", issue.State)
+				}
+				events := w.rec.since(n)
+				if len(events) != 1 {
+					t.Fatalf("the close recorded %d events, want one", len(events))
+				}
+				var commentURL any
+				if c.sent == 2 {
+					_, commentURL = w.lastComment(t, f.repo, 7)
+				}
+				if m := events[0].meta(t); events[0].Type != "parley.forge.issue.close" || m["ok"] != false || m["error_type"] != c.errorType ||
+					m["comment_url"] != commentURL {
+					t.Errorf("the close recorded %s with %s, want parley.forge.issue.close, not ok, %s, comment_url %v",
+						events[0].Type, events[0].Metadata, c.errorType, commentURL)
+				}
+			})
+		}
 	}
 }

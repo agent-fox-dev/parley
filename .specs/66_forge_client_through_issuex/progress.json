@@ -3,7 +3,7 @@
   "spec_id": "66",
   "spec_name": "forge_client_through_issuex",
   "schema_version": 3,
-  "updated_at": "2026-12-01T10:12:08Z",
+  "updated_at": "2026-12-01T10:19:34Z",
   "tasks": [
     {
       "id": 1,
@@ -346,7 +346,102 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.2",
+          "no_red": "the behaviour exists: a write that handed a request to the forge transport records one event before it answers, failed writes with the mapped error_type; kept through issuex, the count taken at the shared transport",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RecordsOneEventBeforeItAnswers",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestWriteRoute_AnswersAFailedForgeCallAsItsMappedError",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "no_red": "the behaviour exists: a write refused before anything is sent records no event; kept through issuex, whose own refusals count no request",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RefusesWithoutSendingAnything",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestWriteRoute_AnswersTheFirstFailingCheck",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "no_red": "the behaviour exists: a write runs under a context the caller's leaving does not end; kept for every issuex write",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RunsToItsEndWhenTheCallerLeaves",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCloseIssue_PostsTheCommentBeforeItCloses",
+              "failed": {
+                "at": "2026-12-01T10:15:28Z",
+                "tree": "726e82f5ad1f25c5d6b92fcc2fc4455df18923d9"
+              },
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose",
+              "failed": {
+                "at": "2026-12-01T10:15:28Z",
+                "tree": "726e82f5ad1f25c5d6b92fcc2fc4455df18923d9"
+              },
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.7",
+          "no_red": "the behaviour exists: the hub's own update already sends an empty body, label list and assignee list, and the forge clears them; the test now asserts the issue the fake holds and passes before and after",
+          "tests": [
+            {
+              "test": "./internal/forge:TestUpdateIssue_SendsOnlyTheSetFields",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,

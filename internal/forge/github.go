@@ -72,27 +72,6 @@ func (github) issue(ctx context.Context, call *Call, number int64) (Issue, error
 	return g.issue(), nil
 }
 
-type githubComment struct {
-	ID   int64   `json:"id"`
-	Body *string `json:"body"`
-	User struct {
-		Login string `json:"login"`
-	} `json:"user"`
-	CreatedAt *time.Time `json:"created_at"`
-	UpdatedAt *time.Time `json:"updated_at"`
-	HTMLURL   string     `json:"html_url"`
-}
-
-// comment is the comment g as the hub answers it.
-func (g githubComment) comment() Comment {
-	c := Comment{ID: g.ID, Author: Author{Login: g.User.Login}, CreatedAt: timefmt.Optional(g.CreatedAt),
-		UpdatedAt: timefmt.Optional(g.UpdatedAt), URL: g.HTMLURL}
-	if g.Body != nil {
-		c.Body = *g.Body
-	}
-	return c
-}
-
 type githubBranch struct {
 	SHA string `json:"sha"`
 	Ref string `json:"ref"`

@@ -32,73 +32,9 @@ type gitlabIssue struct {
 	ClosedAt  *time.Time `json:"closed_at"`
 }
 
-func (g gitlabIssue) issue() Issue {
-	i := Issue{
-		Number: g.IID, Title: g.Title, State: IssueOpen, URL: g.WebURL, Author: Author{Login: g.Author.Username},
-		Labels: append(make([]string, 0, len(g.Labels)), g.Labels...), CreatedAt: timefmt.Optional(g.CreatedAt),
-		UpdatedAt: timefmt.Optional(g.UpdatedAt), ClosedAt: timefmt.Optional(g.ClosedAt),
-	}
-	if g.Description != nil {
-		i.Body = *g.Description
-	}
-	// GitLab's opened and locked issues are both open.
-	if g.State == IssueClosed {
-		i.State = IssueClosed
-	}
-	return i
-}
-
 // gitlabIssuePath is the API path of the issue iid of the project r.
 func gitlabIssuePath(r Repository, iid int64) string {
 	return gitlabProject(r) + "/issues/" + strconv.FormatInt(iid, 10)
-}
-
-type gitlabNote struct {
-	ID     int64   `json:"id"`
-	Body   *string `json:"body"`
-	Author struct {
-		Username string `json:"username"`
-	} `json:"author"`
-	CreatedAt *time.Time `json:"created_at"`
-	UpdatedAt *time.Time `json:"updated_at"`
-}
-
-// comment is the note g as the hub answers it, on the issue or merge request
-// whose web page is at page: GitLab gives a note no web URL, so it is the
-// note's anchor on that page.
-func (g gitlabNote) comment(page string) Comment {
-	c := Comment{ID: g.ID, Author: Author{Login: g.Author.Username}, CreatedAt: timefmt.Optional(g.CreatedAt),
-		UpdatedAt: timefmt.Optional(g.UpdatedAt), URL: page + "#note_" + strconv.FormatInt(g.ID, 10)}
-	if g.Body != nil {
-		c.Body = *g.Body
-	}
-	return c
-}
-
-// gitlabPage is the web URL of the issue iid of the project of res, or of
-// its merge request iid when mr is true.
-func gitlabPage(res Resolution, iid int64, mr bool) string {
-	kind := "/-/issues/"
-	if mr {
-		kind = "/-/merge_requests/"
-	}
-	return gitlabWebURL(res, kind+strconv.FormatInt(iid, 10))
-}
-
-// gitlabWebURL is the URL of the page path below the project of res on
-// GitLab's web site, which a note does not give: the scheme and host of the
-// API URL, then the project's path.
-func gitlabWebURL(res Resolution, path string) string {
-	u := url.URL{Path: "/" + res.Repository.Owner + "/" + res.Repository.Name + path}
-	if api, err := url.Parse(res.APIURL); err == nil {
-		u.Scheme, u.Host = api.Scheme, api.Host
-	}
-	return u.String()
-}
-
-// gitlabMRPath is the API path of the merge request iid of the project r.
-func gitlabMRPath(r Repository, iid int64) string {
-	return gitlabProject(r) + "/merge_requests/" + strconv.FormatInt(iid, 10)
 }
 
 type gitlabMergeRequest struct {
