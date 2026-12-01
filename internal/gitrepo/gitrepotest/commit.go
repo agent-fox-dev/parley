@@ -56,7 +56,7 @@ func Commit(t testing.TB, dir, msg string, files map[string]string, parents ...s
 	// unwritten, so the name only has to be one no test reads.
 	const scratch = "refs/gitrepotest/commit"
 	var stream strings.Builder
-	fmt.Fprintf(&stream, "commit %s\nmark :1\ncommitter Origin <origin@example.invalid> now\n%s", scratch, fastData(msg+"\n"))
+	fmt.Fprintf(&stream, "commit %s\nmark :1\ncommitter Origin <origin@example.invalid> now\n%s", scratch, Data(msg+"\n"))
 	for i, p := range parents {
 		if i == 0 {
 			fmt.Fprintf(&stream, "from %s\n", p)
@@ -65,7 +65,7 @@ func Commit(t testing.TB, dir, msg string, files map[string]string, parents ...s
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		fmt.Fprintf(&stream, "M 100644 inline %s\n%s", name, fastData(files[name]))
+		fmt.Fprintf(&stream, "M 100644 inline %s\n%s", name, Data(files[name]))
 	}
 	fmt.Fprintf(&stream, "\nget-mark :1\nreset %s\n\n", scratch)
 	id, err := Run(dir, stream.String(), "fast-import", "--quiet", "--date-format=now")
@@ -75,7 +75,7 @@ func Commit(t testing.TB, dir, msg string, files map[string]string, parents ...s
 	return id
 }
 
-// fastData is git fast-import's data command for content, given whole.
-func fastData(content string) string {
+// Data is git fast-import's data command for content, given whole.
+func Data(content string) string {
 	return fmt.Sprintf("data %d\n%s\n", len(content), content)
 }

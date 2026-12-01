@@ -165,12 +165,12 @@ func TestDiff_CutsADiffOverTheLimits(t *testing.T) {
 	// One stream: the empty root commit empty on main; many, adding 5,001
 	// one-line files; wide, adding three text files of 3 MiB each.
 	var s strings.Builder
-	s.WriteString("commit refs/heads/main\nmark :1\n" + testCommitter + "data 5\nempty\n\nblob\nmark :2\ndata 2\nx\n\n" +
-		"commit refs/heads/many\n" + testCommitter + "data 4\nmany\nfrom :1\n")
+	s.WriteString("commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 5\nempty\n\nblob\nmark :2\ndata 2\nx\n\n" +
+		"commit refs/heads/many\n" + gitrepotest.Committer + "data 4\nmany\nfrom :1\n")
 	for i := range 5001 {
 		fmt.Fprintf(&s, "M 100644 :2 f%04d.txt\n", i)
 	}
-	s.WriteString("\ncommit refs/heads/wide\n" + testCommitter + "data 4\nwide\nfrom :1\n")
+	s.WriteString("\ncommit refs/heads/wide\n" + gitrepotest.Committer + "data 4\nwide\nfrom :1\n")
 	big := strings.Repeat(strings.Repeat("w", 63)+"\n", 3<<20/64)
 	for _, name := range []string{"w1.txt", "w2.txt", "w3.txt"} {
 		s.WriteString("M 100644 inline " + name + "\ndata " + strconv.Itoa(len(big)) + "\n" + big + "\n")

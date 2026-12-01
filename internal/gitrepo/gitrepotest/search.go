@@ -26,7 +26,7 @@ func SearchStream() string {
 	for i := 1; i <= 450; i++ {
 		fmt.Fprintf(&hits, "hit %d\n", i)
 	}
-	return "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 6\nsearch\n" +
+	return "commit refs/heads/main\n" + Committer + "data 6\nsearch\n" +
 		file("api/greeting.go", "package api\n\nfunc Greeting() string {\n\treturn \"greeting\"\n}\n\n"+
 			"func Farewell() string { return \"bye\" }\nfunc helper() {}\n") +
 		file("docs/a.md", "# Greeting\n\nSay hello.\n") + file("literal.txt", "a.b(c)*\naXb\n") +

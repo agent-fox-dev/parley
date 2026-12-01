@@ -235,7 +235,7 @@ func TestRecordVersion_AsksTheEvaluatorWithTheStructuralCause(t *testing.T) {
 	main := gitrepotest.CommitOn(t, w.demo, "main", "main", "Main moves\n", map[string]string{"m.txt": "m\n"})
 	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
 	merge := func(t *testing.T) string {
-		if _, err := gitrepotest.Run(w.demo, "commit refs/heads/feat\n"+committer+data("Merge\n")+"from "+main+"\nmerge "+side+"\n\n",
+		if _, err := gitrepotest.Run(w.demo, "commit refs/heads/feat\n"+gitrepotest.Committer+gitrepotest.Data("Merge\n")+"from "+main+"\nmerge "+side+"\n\n",
 			"fast-import", "--quiet", "--force"); err != nil {
 			t.Fatal(err)
 		}

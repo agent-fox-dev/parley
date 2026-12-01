@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 // Only a hub built with cgo has a backend for a language other than Go, so
@@ -32,7 +34,7 @@ func TestOutline_OutlinesEveryLanguageOfTheList(t *testing.T) {
 		{"a.sh", "Shell", "greet", "greet() {\n  echo hi\n}\n"},
 	}
 	var stream strings.Builder
-	stream.WriteString("commit refs/heads/main\n" + testCommitter + "data 5\nlangs\n")
+	stream.WriteString("commit refs/heads/main\n" + gitrepotest.Committer + "data 5\nlangs\n")
 	for _, s := range samples {
 		stream.WriteString("M 100644 inline " + s.path + "\ndata " + strconv.Itoa(len(s.content)) + "\n" + s.content + "\n")
 	}

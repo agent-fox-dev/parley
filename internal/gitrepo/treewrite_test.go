@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,11 +35,10 @@ func newTreeFixture(t *testing.T) treeFixture {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\n" + data("c1") +
-		"M 100644 inline a.txt\n" + data("a\n") +
-		"M 100755 inline bin/run\n" + data("#!/bin/sh\n") +
-		"M 100644 inline docs/guide.md\n" + data("guide\n") +
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data("c1") +
+		"M 100644 inline a.txt\n" + gitrepotest.Data("a\n") +
+		"M 100755 inline bin/run\n" + gitrepotest.Data("#!/bin/sh\n") +
+		"M 100644 inline docs/guide.md\n" + gitrepotest.Data("guide\n") +
 		"M 160000 " + strings.Repeat("5", 40) + " vendor/lib\n"
 	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)

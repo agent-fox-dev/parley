@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -52,12 +51,11 @@ const declBroken = "package a\n\nfunc Whole() {}\n\nfunc Open() string {\n\tretu
 // link.go to svc.go, and the executable run.go.
 func (w *world) addDeclarations(t testing.TB) string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
-	dir := w.addWorkspace(t, "decl", w.org, "commit refs/heads/main\n"+testCommitter+data("decl")+
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + gitrepotest.Data(content) }
+	dir := w.addWorkspace(t, "decl", w.org, "commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("decl")+
 		file("svc.go", declSvc)+file("crlf.go", "package a\r\n\r\nfunc Greet() {\r\n}\r\n")+
 		file("tail.go", "package a\n\nfunc Tail() {}")+file("broken.go", declBroken)+file("README.md", "# Decl\n")+
-		"M 120000 inline link.go\n"+data("svc.go")+"M 100755 inline run.go\n"+data("package main\n\nfunc main() {}\n")+"\n")
+		"M 120000 inline link.go\n"+gitrepotest.Data("svc.go")+"M 100755 inline run.go\n"+gitrepotest.Data("package main\n\nfunc main() {}\n")+"\n")
 	return strings.TrimSpace(gitrepotest.Git(t, dir, "rev-parse", "main"))
 }
 

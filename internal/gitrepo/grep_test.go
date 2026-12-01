@@ -135,7 +135,7 @@ func TestGrep_ContinuesAfterAnyPath(t *testing.T) {
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
 	paths := []string{":x/1", "a b", "a*b", "a-b", "a.b/c", "a/b", "a/b/c", "a[b]", "a\\b", "a?", "ab", "é/ü", "\xff"}
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nx\n"
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + "data 1\nx\n"
 	for _, p := range paths {
 		if p == "a/b" {
 			continue // a/b is a directory

@@ -244,7 +244,7 @@ func TestDiff_ServesAVersionsDiffAndTheInterdiffOfTwoVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 		gitrepotest.InitBare(t, w.demo, "main")
-		if _, err := gitrepotest.Run(w.demo, "commit refs/heads/main\n"+committer+data("Recloned")+"M 100644 inline a.txt\n"+data(a)+"\n",
+		if _, err := gitrepotest.Run(w.demo, "commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("Recloned")+"M 100644 inline a.txt\n"+gitrepotest.Data(a)+"\n",
 			"fast-import", "--quiet"); err != nil {
 			t.Fatal(err)
 		}

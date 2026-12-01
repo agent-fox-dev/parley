@@ -35,15 +35,14 @@ func newHistoryFixture(t *testing.T) historyFixture {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 	who := func(at int) string {
 		return "author A <a@example.com> " + strconv.Itoa(at) + " +0000\ncommitter A <a@example.com> " + strconv.Itoa(at) + " +0000\n"
 	}
-	stream := "commit refs/heads/main\n" + who(tC1) + data("c1") +
-		"M 100644 inline a.txt\n" + data("1\n") + "M 100644 inline bin.dat\n" + data("\x00\x01\n") + "M 100644 inline old.md\n" + data("one\n") +
-		"\ncommit refs/heads/main\n" + who(tC2) + data("c2") +
-		"D old.md\nM 100644 inline new.md\n" + data("one\n") + "M 100644 inline a.txt\n" + data("1x\n2\n") +
-		"\ncommit refs/heads/main\n" + who(tC3) + data("c3") + "\n"
+	stream := "commit refs/heads/main\n" + who(tC1) + gitrepotest.Data("c1") +
+		"M 100644 inline a.txt\n" + gitrepotest.Data("1\n") + "M 100644 inline bin.dat\n" + gitrepotest.Data("\x00\x01\n") + "M 100644 inline old.md\n" + gitrepotest.Data("one\n") +
+		"\ncommit refs/heads/main\n" + who(tC2) + gitrepotest.Data("c2") +
+		"D old.md\nM 100644 inline new.md\n" + gitrepotest.Data("one\n") + "M 100644 inline a.txt\n" + gitrepotest.Data("1x\n2\n") +
+		"\ncommit refs/heads/main\n" + who(tC3) + gitrepotest.Data("c3") + "\n"
 	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}

@@ -688,11 +688,6 @@ func (b *changeBook) readCount() int {
 	return b.reads
 }
 
-const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-
-// data is a fast-import data command for s.
-func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-
 // commit is gitrepotest.CommitOn with the branch's name as the message.
 func commit(t testing.TB, dir, branch, from string, files map[string]string) string {
 	t.Helper()

@@ -26,15 +26,14 @@ var rebaseAt = time.Unix(1750000000, 0).UTC()
 func newRebaseFixture(t *testing.T) compareFixture {
 	t.Helper()
 	f := newCompareFixture(t)
-	const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
 	from := "from " + f.id(t, "main~1") + "\n"
-	stream := "commit refs/heads/authored\nauthor Ann <ann@example.invalid> 1600000000 +0200\n" + committer +
+	stream := "commit refs/heads/authored\nauthor Ann <ann@example.invalid> 1600000000 +0200\n" + gitrepotest.Committer +
 		"data 3\na1\n" + from + "M 100644 inline a.txt\ndata 2\na\n\n" +
-		"commit refs/heads/authored\nauthor Bob <bob@example.invalid> 1600000100 -0500\n" + committer +
+		"commit refs/heads/authored\nauthor Bob <bob@example.invalid> 1600000100 -0500\n" + gitrepotest.Committer +
 		"data 9\nb1\n\nbody\nM 100644 inline b.txt\ndata 2\nb\n\n" +
-		"commit refs/heads/same\n" + committer + "data 3\ns1\n" + from + "M 100644 inline f.txt\ndata 5\nmain\n\n" +
-		"commit refs/heads/same\n" + committer + "data 3\ns2\nM 100644 inline s.txt\ndata 2\ns\n\n" +
-		"commit refs/heads/noop\n" + committer + "data 3\nn1\n" + from + "M 100644 inline f.txt\ndata 5\nmain\n\n"
+		"commit refs/heads/same\n" + gitrepotest.Committer + "data 3\ns1\n" + from + "M 100644 inline f.txt\ndata 5\nmain\n\n" +
+		"commit refs/heads/same\n" + gitrepotest.Committer + "data 3\ns2\nM 100644 inline s.txt\ndata 2\ns\n\n" +
+		"commit refs/heads/noop\n" + gitrepotest.Committer + "data 3\nn1\n" + from + "M 100644 inline f.txt\ndata 5\nmain\n\n"
 	if _, err := gitrepotest.Run(f.dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}

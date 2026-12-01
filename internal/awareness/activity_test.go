@@ -303,11 +303,11 @@ func TestActivity_StopsAtTheFirstLandingTheSinceCommitReaches(t *testing.T) {
 	ch := f.touching(1, 1, "", "api/a.go")
 	var stream strings.Builder
 	for n := 1; n <= 152; n++ {
-		stream.WriteString("commit refs/heads/main\n" + committer + data(fmt.Sprint("land ", n)))
+		stream.WriteString("commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data(fmt.Sprint("land ", n)))
 		if n == 1 {
 			stream.WriteString("from " + f.base + "\n")
 		}
-		stream.WriteString("M 100644 inline api/a.go\n" + data(fmt.Sprint("landed ", n)))
+		stream.WriteString("M 100644 inline api/a.go\n" + gitrepotest.Data(fmt.Sprint("landed ", n)))
 	}
 	if _, err := gitrepotest.Run(f.repo, stream.String()+"\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)

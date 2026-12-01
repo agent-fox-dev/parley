@@ -1297,7 +1297,6 @@ type histCommit struct {
 // rather than one git process per object, and returns their ids in order.
 func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 	t.Helper()
-	data := func(content string) string { return fmt.Sprintf("data %d\n%s\n", len(content), content) }
 	var s strings.Builder
 	for i, c := range commits {
 		// Each commit has a branch of its own, so that a root commit has no
@@ -1306,7 +1305,7 @@ func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 		if msg == "" {
 			msg = fmt.Sprintf("c%d", i)
 		}
-		fmt.Fprintf(&s, "commit refs/history/%d\nmark :%d\ncommitter T <t@example.invalid> 1700000000 +0000\n%s", i, i+1, data(msg+"\n"))
+		fmt.Fprintf(&s, "commit refs/history/%d\nmark :%d\n%s%s", i, i+1, gitrepotest.Committer, gitrepotest.Data(msg+"\n"))
 		switch {
 		case c.from >= 0:
 			fmt.Fprintf(&s, "from :%d\n", c.from+1)
@@ -1314,7 +1313,7 @@ func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 			fmt.Fprintf(&s, "from %s\n", c.parent)
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.files)) {
-			fmt.Fprintf(&s, "M 100644 inline %s\n%s", name, data(c.files[name]))
+			fmt.Fprintf(&s, "M 100644 inline %s\n%s", name, gitrepotest.Data(c.files[name]))
 		}
 		for _, name := range c.deleted {
 			fmt.Fprintf(&s, "D %s\n", name)

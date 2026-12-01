@@ -22,15 +22,14 @@ const LongCommits = 250
 // both-submodule, moving sub elsewhere. both-add, on top of r0, adds f.txt
 // ("head"). merged, on top of main, merges feature.
 func CompareStream() string {
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + Data(content) }
 	sub := func(c byte) string { return "M 160000 " + strings.Repeat(string(c), 40) + " sub\n" }
 	commit := func(ref, mark, from, msg string) string {
 		s := "commit refs/heads/" + ref + "\n"
 		if mark != "" {
 			s += "mark :" + mark + "\n"
 		}
-		s += "committer T <t@example.invalid> 1700000000 +0000\n" + data(msg)
+		s += Committer + Data(msg)
 		if from != "" {
 			s += "from :" + from + "\n"
 		}
@@ -45,7 +44,7 @@ func CompareStream() string {
 		commit("main", "2", "", "mb") + file("f.txt", "base\n") + file("bin", "\x00base") + file("r.txt", lines.String()) +
 		file("t.txt", "t\n") + sub('5') +
 		commit("main", "3", "", "main") + file("f.txt", "main\n") + file("bin", "\x00main") + "D r.txt\n" +
-		file("r1.txt", lines.String()) + "M 120000 inline t.txt\n" + data("x.txt") + sub('6') +
+		file("r1.txt", lines.String()) + "M 120000 inline t.txt\n" + Data("x.txt") + sub('6') +
 		commit("trimmed", "", "3", "trim") + "D f.txt\n" +
 		commit("feature", "4", "2", "f1") + file("a.txt", "a\n") +
 		commit("feature", "5", "", "f2") + file("b.txt", "b\n") +

@@ -37,13 +37,12 @@ type declWorld struct {
 func newDeclWorld(t *testing.T) *declWorld {
 	t.Helper()
 	w := &declWorld{commitWorld: newCommitWorld(t, ""), path: scmPath("dc", "/commits")}
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + gitrepotest.Data(content) }
 	many := "package svc\n" + strings.Repeat("\nfunc init() {}\n", 25)
-	w.dir = w.addWorkspace(t, "dc", w.org, "commit refs/heads/main\n"+testCommitter+data("dc")+
+	w.dir = w.addWorkspace(t, "dc", w.org, "commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("dc")+
 		file("svc.go", declSvc)+file("kinds.go", declKinds)+file("many.go", many)+file("docs/guide.md", "guide\n")+
-		"M 100755 inline bin/tool.go\n"+data("package main\n\nfunc main() {}\n")+
-		file("broken.go", declBroken)+file("README.md", "# dc\n")+"M 120000 inline link.go\n"+data("svc.go")+
+		"M 100755 inline bin/tool.go\n"+gitrepotest.Data("package main\n\nfunc main() {}\n")+
+		file("broken.go", declBroken)+file("README.md", "# dc\n")+"M 120000 inline link.go\n"+gitrepotest.Data("svc.go")+
 		file("bin.go", "pa\x00ckage a\n\nfunc F() {}\n")+
 		file("big.go", "package a\n\n// "+strings.Repeat("x", 1<<20+1-15)+"\n")+
 		file("near.go", "package a\n\n// "+strings.Repeat("x", nearSize-28)+"\n\nfunc F() {}\n")+
@@ -430,7 +429,7 @@ func TestDeclarationCommit_RefusesAFileThisBuildHasNoBackendFor(t *testing.T) {
 				NotParsed: outline.NotParsedUnsupported, SyntaxErrors: []outline.SyntaxError{}}, nil
 		}
 	})
-	dir := w.addWorkspace(t, "py", w.org, "commit refs/heads/main\n"+testCommitter+"data 2\npy\nM 100644 inline app.py\ndata 22\ndef serve():\n    pass\n\n")
+	dir := w.addWorkspace(t, "py", w.org, "commit refs/heads/main\n"+gitrepotest.Committer+"data 2\npy\nM 100644 inline app.py\ndata 22\ndef serve():\n    pass\n\n")
 	head := strings.TrimSpace(gitrepotest.Git(t, dir, "rev-parse", "main"))
 	r := w.sendJSON(t, http.MethodPost, scmPath("py", "/commits"), w.ownerKey, map[string]any{"branch": "main", "expected_head_sha": head,
 		"message": "m", "operations": []any{replaceDecl("app.py", "serve", "def serve():\n    return 1\n")}})

@@ -6,7 +6,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,16 +30,14 @@ func newDiffFixture(t *testing.T) diffFixture {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	const who = "committer T <t@example.invalid> 1700000000 +0000\n"
-	stream := "commit refs/heads/main\nmark :1\n" + who + data("c1") +
-		"M 100644 inline src.txt\n" + data("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n") + "M 100644 inline kind.txt\n" + data("k\n") +
-		"M 100644 inline bin.dat\n" + data("\x00a\n") +
-		"\ncommit refs/heads/main\n" + who + data("c2") +
-		"M 100644 inline src.txt\n" + data("1\n2\n3\n4\nfive\n6\n7\n8\n9\n10\n") + "M 100644 inline dup.txt\n" + data("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n") +
-		"M 120000 inline kind.txt\n" + data("src.txt") + "M 100644 inline bin.dat\n" + data("\x00b\n") +
-		"\ncommit refs/heads/side\n" + who + data("side") + "from :1\nM 100644 inline s.txt\n" + data("s\n") +
-		"\ncommit refs/heads/orphan\n" + who + data("orphan") + "M 100644 inline o.txt\n" + data("o\n") + "\n"
+	stream := "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + gitrepotest.Data("c1") +
+		"M 100644 inline src.txt\n" + gitrepotest.Data("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n") + "M 100644 inline kind.txt\n" + gitrepotest.Data("k\n") +
+		"M 100644 inline bin.dat\n" + gitrepotest.Data("\x00a\n") +
+		"\ncommit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data("c2") +
+		"M 100644 inline src.txt\n" + gitrepotest.Data("1\n2\n3\n4\nfive\n6\n7\n8\n9\n10\n") + "M 100644 inline dup.txt\n" + gitrepotest.Data("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n") +
+		"M 120000 inline kind.txt\n" + gitrepotest.Data("src.txt") + "M 100644 inline bin.dat\n" + gitrepotest.Data("\x00b\n") +
+		"\ncommit refs/heads/side\n" + gitrepotest.Committer + gitrepotest.Data("side") + "from :1\nM 100644 inline s.txt\n" + gitrepotest.Data("s\n") +
+		"\ncommit refs/heads/orphan\n" + gitrepotest.Committer + gitrepotest.Data("orphan") + "M 100644 inline o.txt\n" + gitrepotest.Data("o\n") + "\n"
 	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
