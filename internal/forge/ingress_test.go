@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/aflib/issuex"
+	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hub"
@@ -729,5 +731,91 @@ func TestIngress_TakesADeliveryWithoutACredentialOrRateLimitAgainstTheSecretOfTh
 	wantOutcome(t, "a delivery to the archived workspace", status, answer, forge.OutcomeRelayed)
 	if n := len(w.eventsOf(t, "parley.forge.issue.opened", "old")); n != 1 {
 		t.Errorf("the archived workspace holds %d opened events, want 1", n)
+	}
+}
+
+// TestIngress_RelaysADeliveryOnceThroughTheWebhookRoutes runs a delivery
+// from the webhook's set-up to the delivery log through the hub's own
+// routes: the owner sets the workspace's forge settings and webhook secret,
+// the forge posts a delivery signed or tokened with that secret and posts
+// it again, and the hub records and relays it once, under the forge the
+// workspace is on.
+func TestIngress_RelaysADeliveryOnceThroughTheWebhookRoutes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	cases := []struct {
+		name, slug, gitURL string
+		settings           map[string]any
+		deliver            func(secret string) (http.Header, []byte)
+		wantForge, id      string
+		wantType           string
+		wantMetadata       map[string]any
+	}{
+		{
+			name: "a GitHub delivery", slug: "gh", gitURL: "https://github.com/acme/widgets.git",
+			deliver: func(secret string) (http.Header, []byte) {
+				body := ghIssue("labeled", map[string]any{"label": map[string]any{"name": "bug"}})
+				return ghHeaders("d1", "issues", secret, body), body
+			},
+			wantForge: string(forge.KindGitHub), id: "d1", wantType: "parley.forge.issue.labeled",
+			wantMetadata: map[string]any{"number": 7.0, "label": "bug"},
+		},
+		{
+			name: "a delivery of a newly registered forge", slug: "tf", gitURL: "https://code.example.com/acme/widgets.git",
+			settings: map[string]any{forge.SettingKind: forgetest.TestForge},
+			deliver: func(secret string) (http.Header, []byte) {
+				return forgetest.TestForgeHeaders("t1", "issue", secret),
+					forgetest.TestForgePayload("acme/widgets", "kim", issuex.Event{Kind: issuex.EventIssue, Action: "opened", Number: 7})
+			},
+			wantForge: forgetest.TestForge, id: "t1", wantType: "parley.forge.issue.opened",
+			wantMetadata: map[string]any{"number": 7.0},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w.addWorkspace(t, workspace.Workspace{Slug: c.slug, GitURL: new(c.gitURL)})
+			if c.settings != nil {
+				if status, body := w.Call(t, http.MethodPatch, "/api/v1/workspaces/"+c.slug, w.ownerKey,
+					map[string]any{"settings": c.settings}); status != http.StatusOK {
+					t.Fatalf("PATCH %s settings = %d %s, want 200", c.slug, status, body)
+				}
+			}
+			status, raw, a := w.putWebhook(t, c.slug, w.ownerKey, nil)
+			if status != http.StatusOK || a.Secret == nil {
+				t.Fatalf("PUT %s%s = %d %s, want 200 with the generated secret", c.slug, webhookPath, status, raw)
+			}
+			header, body := c.deliver(*a.Secret)
+			status, answer := w.deliver(t, c.slug, header, bytes.NewReader(body))
+			wantOutcome(t, "the delivery "+c.id, status, answer, forge.OutcomeRelayed)
+			status, answer = w.deliver(t, c.slug, header, bytes.NewReader(body))
+			wantOutcome(t, "the delivery "+c.id+" again", status, answer, forge.OutcomeDuplicate)
+
+			l, _ := w.list(t, c.slug, deliveriesPath)
+			if len(l.Items) != 1 {
+				t.Fatalf("the delivery log of %s lists %v, want the one delivery %s", c.slug, l.Items, c.id)
+			}
+			item := l.Items[0]
+			if item["delivery_id"] != c.id || item["forge"] != c.wantForge || item["outcome"] != string(forge.OutcomeRelayed) || item["target"] != string(forge.TargetOrigin) {
+				t.Errorf("the delivery log of %s lists %v, want %s from %s, relayed to origin", c.slug, item, c.id, c.wantForge)
+			}
+			// The webhook route's own events are not the delivery's.
+			events := slices.DeleteFunc(w.eventsOf(t, "parley.forge.", c.slug), func(e event.Record) bool {
+				return strings.HasPrefix(e.Type, "parley.forge.webhook.")
+			})
+			if len(events) != 1 || events[0].Type != c.wantType {
+				t.Fatalf("%s holds the forge events %v, want one %s", c.slug, types(events), c.wantType)
+			}
+			var metadata map[string]any
+			if err := json.Unmarshal(events[0].Metadata, &metadata); err != nil {
+				t.Fatalf("the metadata of the %s event: %v", c.wantType, err)
+			}
+			want := map[string]any{"forge": c.wantForge, "delivery_id": c.id, "target": string(forge.TargetOrigin)}
+			maps.Copy(want, c.wantMetadata)
+			for k, v := range want {
+				if metadata[k] != v {
+					t.Errorf("the %s event's metadata %s = %v, want %v (metadata %s)", c.wantType, k, metadata[k], v, events[0].Metadata)
+				}
+			}
+		})
 	}
 }
