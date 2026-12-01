@@ -210,10 +210,10 @@
           "id": "REQ-4.1",
           "pattern": "ubiquitous",
           "action": "for any read route of a GitHub or a GitLab workspace (the repository, the issue list, the issue thread, the comments, a pull request, its changed files, its check runs and its reviews), answer the status and the body it answered before this package for the same state of the forge, from the values issuex returns",
-          "contract": "HTTP 200 with the route's body, member for member as before: a time the forge does not give is null, the issue list holds no pull request, and labels is never null",
+          "contract": "HTTP 200 with the route's body, member for member as before: a time the forge does not give is null, the issue list holds no pull request, and labels is never null; on GitLab, permissions.pull is true only at reporter access (20) or above or for a public project, and a comment's url keeps the path the API URL has before /api/v4 (Design Decision 6)",
           "check": {
             "kind": "integration",
-            "pseudocode": "the existing read tests, unchanged in their assertions and run against the fake of internal/forge/forgetest for both forges: TestRepository_AnswersGitHubsRepositoryInTheHubsShape and TestIssueThread_AnswersGitHubsIssueAndComments in internal/forge/github_test.go, TestRepository_AnswersGitLabsProjectInTheHubsShape and TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go, TestIssueList and TestIssueThread in internal/forge/issues_test.go, TestPullRequest in internal/forge/pulls_test.go"
+            "pseudocode": "the existing read tests, unchanged in their assertions but for the two differences of Design Decision 6, and run against the fake of internal/forge/forgetest for both forges: TestRepository_AnswersGitHubsRepositoryInTheHubsShape and TestIssueThread_AnswersGitHubsIssueAndComments in internal/forge/github_test.go, TestRepository_AnswersGitLabsProjectInTheHubsShape and TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go, TestIssueList and TestIssueThread in internal/forge/issues_test.go, TestPullRequest in internal/forge/pulls_test.go; TestRepository_AnswersGitLabsProjectInTheHubsShape holds the row of a private project read with guest access (10), answered with permissions.pull false, and TestIssueThread_AnswersGitLabsIssueAndNotes expects the note URL under the fake's /gitlab prefix (<fake>/gitlab/group/sub/proj/-/issues/7#note_1)"
           }
         },
         {
@@ -283,10 +283,10 @@
           "id": "REQ-5.1",
           "pattern": "ubiquitous",
           "action": "for any write route of a GitHub or a GitLab workspace (create, update and close an issue, comment on an issue or a pull request, add labels, remove a label, ensure a label, open a pull request), make through issuex the change it made before this package and answer the status and the body it answered before",
-          "contract": "the route's status (201, 200 or 204) and body as before; the forge's state after the write is the one the same request left before",
+          "contract": "the route's status (201, 200 or 204) and body as before, except that a GitLab comment's url keeps the path the API URL has before /api/v4 (Design Decision 6); the forge's state after the write is the one the same request left before",
           "check": {
             "kind": "integration",
-            "pseudocode": "the existing write tests, unchanged in their assertions on the response and on the fake's state: TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestCommentOnIssue_PostsTheTextAsGiven in internal/forge/issue_write_test.go, TestAddLabels_AddsTheNamesAndKeepsTheIssuesOwn and TestRemoveLabel in internal/forge/label_write_test.go, the three tests of internal/forge/pull_write_test.go, and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go"
+            "pseudocode": "the existing write tests, unchanged in their assertions on the response and on the fake's state, but for the GitLab comment URL that lastComment in internal/forge/issue_write_test.go expects, which keeps the fake's /gitlab prefix: TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestCommentOnIssue_PostsTheTextAsGiven in internal/forge/issue_write_test.go, TestAddLabels_AddsTheNamesAndKeepsTheIssuesOwn and TestRemoveLabel in internal/forge/label_write_test.go, the three tests of internal/forge/pull_write_test.go, and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go"
           }
         },
         {
@@ -330,7 +330,7 @@
           "contract": "HTTP 200 with the closed issue; on a failed comment the mapped forge error and the forge received no update; on a failed close the mapped forge error and one event whose metadata holds comment_url",
           "check": {
             "kind": "integration",
-            "pseudocode": "in internal/forge/issue_write_test.go, the existing TestCloseIssue_ClosesWithoutACommentWhenNoneIsGiven, TestCloseIssue_PostsTheCommentBeforeItCloses and TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose unchanged, for both forges"
+            "pseudocode": "in internal/forge/issue_write_test.go, the existing TestCloseIssue_ClosesWithoutACommentWhenNoneIsGiven, TestCloseIssue_PostsTheCommentBeforeItCloses and TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose unchanged, for both forges, with the GitLab comment URL of lastComment as REQ-5.1 says"
           }
         },
         {
@@ -452,28 +452,38 @@
   "external_apis": [
     {
       "package": "github.com/agent-fox-dev/aflib/issuex",
-      "version": "v0.10.0",
-      "verified": false,
+      "version": "v0.11.0",
+      "verified": true,
       "symbols": [
         {
           "name": "Config",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "type Config struct { Forge string; APIURL string; Token string; UserAgent string; Transport http.RoundTripper; Now func() time.Time; Wait func(ctx context.Context, d time.Duration) error; Deadline time.Duration; BodyLimit int64 }"
+          "signature": "type Config struct { Forge ForgeType; APIURL string; Token string; UserAgent string; Transport http.RoundTripper; Now func() time.Time; Wait func(ctx context.Context, d time.Duration) error; Timeout time.Duration; MaxResponseBytes int64; Repo Repo; RemoteURL string }"
         },
         {
-          "name": "NewClient",
+          "name": "New",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func NewClient(cfg Config) (Client, error)"
+          "signature": "func New(cfg Config) (Client, error)"
         },
         {
-          "name": "Failure",
+          "name": "Client",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "type Failure struct { Kind FailureKind; Status int; Header http.Header; Body []byte; Wait time.Duration; WaitStated bool; Err error }"
+          "signature": "type Client interface { GetRepository; CreateIssue; ReadIssue; UpdateIssue; CloseIssue; ListIssues; AddComment; ListComments; AddLabels; RemoveLabel; EnsureLabel; CreatePullRequest; ReadPullRequest; ListChangedFiles; GetPRState; ListCheckRuns; ListReviews; PostReviewComment; MergePullRequest; ClosePullRequest; Authenticated; Close }"
         },
         {
-          "name": "FailureKind",
+          "name": "Error",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "type FailureKind string // redirect, timeout, rate limited, status, unreadable, unreachable"
+          "signature": "type Error struct { Kind Kind; Method string; Path string; Status int; Header http.Header; Body []byte; RetryAfter time.Duration }"
+        },
+        {
+          "name": "Kind",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Kind string // KindStatus, KindRateLimited, KindTimeout, KindUnreachable, KindRedirect, KindUnreadable"
+        },
+        {
+          "name": "ErrInvalidRequest",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "var ErrInvalidRequest error // a call refused before anything is sent, a position the read cannot continue included"
         },
         {
           "name": "Page",
@@ -481,29 +491,94 @@
           "signature": "type Page struct { Size int; Position string }"
         },
         {
+          "name": "List",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type List[T any] struct { Items []T; Next string }"
+        },
+        {
+          "name": "Repo",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Repo struct { Owner string; Name string; Host string }"
+        },
+        {
+          "name": "IssueRef",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type IssueRef struct { Repo Repo; Number int; IsPullRequest bool }"
+        },
+        {
+          "name": "Repository",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type Repository struct { FullName string; DefaultBranch string; Private bool; Archived bool; Permissions RepoPermissions; AllowMergeCommit *bool; AllowSquashMerge *bool; AllowRebaseMerge *bool }"
+        },
+        {
+          "name": "Client.GetRepository",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "GetRepository(ctx context.Context, repo Repo) (Repository, error)"
+        },
+        {
+          "name": "Client.ReadIssue",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "ReadIssue(ctx context.Context, ref IssueRef) (IssueThread, error)"
+        },
+        {
+          "name": "IssueThread",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type IssueThread struct { Issue Issue; Comments []Comment; CommentsNext string; CommentsErr error }"
+        },
+        {
           "name": "Client.ListIssues",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) ListIssues(ctx context.Context, repo Repo, filter IssueFilter, page Page) (issues []Issue, next string, err error)"
+          "signature": "ListIssues(ctx context.Context, repo Repo, filter IssueFilter, page Page) (List[Issue], error)"
+        },
+        {
+          "name": "IssueFilter",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type IssueFilter struct { State string; Labels []string; Assignee string; Sort string; Direction string }"
         },
         {
           "name": "Client.ListComments",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) ListComments(ctx context.Context, ref IssueRef, page Page) (comments []Comment, next string, err error)"
+          "signature": "ListComments(ctx context.Context, ref IssueRef, page Page) (List[Comment], error)"
         },
         {
-          "name": "Client.ReadChangedFiles",
+          "name": "Comment",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) ReadChangedFiles(ctx context.Context, ref IssueRef, page Page) (files []ChangedFile, next string, err error)"
+          "signature": "type Comment struct { ID int64; Body string; User User; CreatedAt time.Time; UpdatedAt time.Time; URL string; HTMLURL string }"
         },
         {
-          "name": "Client.GetCIChecks",
+          "name": "Client.ReadPullRequest",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) GetCIChecks(ctx context.Context, ref IssueRef, page Page) (checks []CheckRun, next string, err error)"
+          "signature": "ReadPullRequest(ctx context.Context, ref IssueRef) (PullRequest, error)"
         },
         {
-          "name": "Client.GetPRReviews",
+          "name": "Client.ListChangedFiles",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) GetPRReviews(ctx context.Context, ref IssueRef, page Page) (reviews []Review, next string, err error)"
+          "signature": "ListChangedFiles(ctx context.Context, ref IssueRef, page Page) (List[ChangedFile], error)"
+        },
+        {
+          "name": "Client.ListCheckRuns",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "ListCheckRuns(ctx context.Context, ref IssueRef, page Page) (List[CheckRun], error)"
+        },
+        {
+          "name": "CheckRun",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "type CheckRun struct { Name string; Status string; Conclusion string; Summary string; URL string }"
+        },
+        {
+          "name": "Client.ListReviews",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "ListReviews(ctx context.Context, ref IssueRef, page Page) (List[Review], error)"
+        },
+        {
+          "name": "Client.CreateIssue",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "CreateIssue(ctx context.Context, repo Repo, req CreateIssueRequest) (Issue, error)"
+        },
+        {
+          "name": "Client.UpdateIssue",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "UpdateIssue(ctx context.Context, ref IssueRef, req UpdateIssueRequest) (Issue, error)"
         },
         {
           "name": "UpdateIssueRequest",
@@ -511,66 +586,29 @@
           "signature": "type UpdateIssueRequest struct { Title *string; Body *string; State *string; Labels *[]string; Assignees *[]string }"
         },
         {
-          "name": "Client.CreateLabel",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) CreateLabel(ctx context.Context, repo Repo, label Label) (got Label, existed bool, err error)"
-        }
-      ]
-    },
-    {
-      "package": "github.com/agent-fox-dev/aflib/issuex",
-      "version": "v0.9.0",
-      "verified": true,
-      "symbols": [
-        {
-          "name": "Client.GetRepository",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) GetRepository(ctx context.Context, repo Repo) (Repository, error)"
-        },
-        {
-          "name": "Client.CreateIssue",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) CreateIssue(ctx context.Context, repo Repo, req CreateIssueRequest) (Issue, error)"
-        },
-        {
-          "name": "Client.UpdateIssue",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) UpdateIssue(ctx context.Context, ref IssueRef, req UpdateIssueRequest) (Issue, error)"
-        },
-        {
           "name": "Client.AddComment",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) AddComment(ctx context.Context, ref IssueRef, body string) (string, error)"
+          "signature": "AddComment(ctx context.Context, ref IssueRef, body string) (string, error)"
         },
         {
           "name": "Client.AddLabels",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) AddLabels(ctx context.Context, ref IssueRef, labels []string) error"
+          "signature": "AddLabels(ctx context.Context, ref IssueRef, labels []string) error"
         },
         {
           "name": "Client.RemoveLabel",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) RemoveLabel(ctx context.Context, ref IssueRef, label string) error"
+          "signature": "RemoveLabel(ctx context.Context, ref IssueRef, label string) error"
+        },
+        {
+          "name": "Client.EnsureLabel",
+          "import_path": "github.com/agent-fox-dev/aflib/issuex",
+          "signature": "EnsureLabel(ctx context.Context, repo Repo, label Label) (Label, bool, error) // true when the label existed"
         },
         {
           "name": "Client.CreatePullRequest",
           "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) CreatePullRequest(ctx context.Context, repo Repo, req CreatePullRequestRequest) (PullRequest, error)"
-        },
-        {
-          "name": "Client.ReadPullRequest",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "func (Client) ReadPullRequest(ctx context.Context, ref IssueRef) (PullRequest, error)"
-        },
-        {
-          "name": "Repo",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "type Repo struct { Host string; Owner string; Name string }"
-        },
-        {
-          "name": "IssueRef",
-          "import_path": "github.com/agent-fox-dev/aflib/issuex",
-          "signature": "type IssueRef struct { Repo Repo; Number int }"
+          "signature": "CreatePullRequest(ctx context.Context, repo Repo, req CreatePullRequestRequest) (PullRequest, error)"
         }
       ]
     }

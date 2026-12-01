@@ -28,13 +28,14 @@
         "REQ-3"
       ],
       "steps": [
-        "Confirm that aflib v0.10.0 is tagged and read the issuex API it exports (go doc github.com/agent-fox-dev/aflib/issuex): the explicit configuration, the typed failure and its six kinds; where a name or signature differs from this package's external_apis, the tagged API is right. Stop and report when the tag does not exist",
-        "Require github.com/agent-fox-dev/aflib at v0.10.0 in go.mod with no replace directive, and keep modernc.org/libc at the version modernc.org/sqlite pins",
+        "Confirm that aflib v0.11.0 is tagged and read the issuex API it exports (go doc github.com/agent-fox-dev/aflib/issuex): the explicit configuration (issuex.Config, issuex.New), the typed failure (*issuex.Error) and its six kinds; where a name or signature differs from this package's external_apis, the tagged API is right. Stop and report when the tag does not exist",
+        "Require github.com/agent-fox-dev/aflib at v0.11.0 in go.mod with no replace directive, which moves modernc.org/sqlite to v1.64.0, and keep modernc.org/libc at the version modernc.org/sqlite pins (v1.80.1)",
         "Re-drive the outbound-rule tests of internal/forge/client_test.go through GET /workspaces/:slug/forge/repository against the fake forge (user agent and token, the proxy of the hub's environment, redirects, the deadline, the body limit, the rate-limit retry and its refusals, the changed secret) and confirm they fail",
         "Build the hub's forge transport once when the component is bound: the proxy read from the hub's environment (ADR 06), never the process's; keep a test's own round tripper as it is",
         "Add the client builder of the component: from a call's resolution it builds an issuex client with the forge, the API URL, the token (none for the credential kind none, the password for basic), the user agent parleyd/<version>, the shared transport, the hub's clock and wait, a 30-second deadline and an 8 MiB body limit; an error of the builder is the hub's internal error and logs no credential",
         "Count the requests of a call at the transport, through the request's context, so that Call still knows whether anything was sent",
-        "Serve the repository read from issuex's repository operation, mapped to forge.RepositoryDetails with the members it has today",
+        "Add to TestRepository_AnswersGitLabsProjectInTheHubsShape in internal/forge/gitlab_test.go the row of a private project read with guest access (10), answered with permissions.pull false (Design Decision 6), and confirm it fails",
+        "Serve the repository read from issuex's repository operation, mapped to forge.RepositoryDetails with the members it has today, GitLab's permissions.pull being issuex's (Design Decision 6)",
         "Map an issuex failure in forge.MapError by its kind and status to the rows of FRG-FR-029, build the message from its status and body as today and scrub it; keep mapping forge.Failure too until the last task removes it; an error that is neither stays unmapped and is answered as the internal error",
         "Let the probe routes of internal/forge/helpers_test.go call the repository operation where they sent a raw GET"
       ],
@@ -64,12 +65,13 @@
         "REQ-4"
       ],
       "steps": [
+        "Change the comment URL that TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go expects to the one issuex gives under the fake's API URL, its /gitlab prefix kept (<fake>/gitlab/group/sub/proj/-/issues/7#note_1, Design Decision 6), and confirm it fails",
         "Extend TestForgeList in internal/forge/page_test.go by the rows of a limit over 100 and of a cursor in the form issued before this change, and confirm they fail; every other read test stays as it is",
         "Make the cursor of a forge list carry the issuex position and the page size: forge.Position holds those two, and ReadPaging refuses a cursor whose content is not that form, a size outside 1 to 100 and a limit that differs from the cursor's size",
         "Serve the issue list from issuex's paged issue list with the filter of the request (state, sort, direction, labels, assignee) and a page of min(limit, 100)",
         "Serve the issue thread from issuex's issue read and the first page of 100 of its paged comments, with comments_next_cursor a cursor of the comments route; when the comments fail, answer the issue with comments_error from forge.MapError",
         "Serve the comments, a pull request, its changed files, its check runs and its reviews from the issuex operations, a list by its page and position; the check runs of a later page are those of the head the position carries",
-        "Map every issuex value to the hub's response type so that each body keeps its members and nulls; where issuex v0.10.0 does not expose a value a body holds today, stop and report it instead of changing the body",
+        "Map every issuex value to the hub's response type so that each body keeps its members and nulls; where issuex v0.11.0 does not expose a value a body holds today, other than the two differences Design Decision 6 accepts, stop and report it instead of changing the body",
         "Delete the read half of the api interface with apiOf and the read mappings of github.go and gitlab.go that no write still uses, and Paging.Next with its Link header parsing"
       ],
       "touches": [
@@ -100,6 +102,7 @@
         "REQ-5.7"
       ],
       "steps": [
+        "Change the GitLab comment URL that lastComment in internal/forge/issue_write_test.go expects to the one issuex gives under the fake's API URL, its /gitlab prefix kept (Design Decision 6), and confirm the GitLab rows of the comment and close tests fail",
         "Move the assertions of TestUpdateIssue_SendsOnlyTheSetFields in internal/forge/issue_write_test.go from the request the fake received to the issue the fake holds, and confirm the clearing rows fail against issuex before the change",
         "Serve create issue from issuex's create, and update issue from its update with each of title, body, state, labels and assignees left alone or set, so that an empty body, an empty label list and an empty assignee list clear; keep the GitLab assignees rule and the text limits where they are",
         "Serve a comment on an issue or a pull request from issuex's comment operation and answer the comment's web URL",
