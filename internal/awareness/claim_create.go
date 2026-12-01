@@ -185,10 +185,8 @@ func actorOfRequest(r *http.Request) (Actor, error) {
 	if !ok {
 		return Actor{}, server.Unauthenticated("a claim is made by an authenticated caller")
 	}
-	a := Actor{ActorType: p.Type}
-	if p.Type == identity.TypeAdmin {
-		a.ActorType = event.ActorAdminToken
-	}
+	var a Actor
+	a.ActorType, _ = event.ActorOf(p)
 	if p.User != nil {
 		a.ActorID, a.Username = &p.User.ID, &p.User.Username
 	}
@@ -300,13 +298,9 @@ func ttlMember(body map[string]json.RawMessage, maxTTL time.Duration) (time.Dura
 // present and not null; a member of another type is a 400
 // invalid_request.
 func stringMember(body map[string]json.RawMessage, name string) (string, bool, error) {
-	raw, ok := body[name]
-	if !ok || string(raw) == "null" {
-		return "", false, nil
+	s, err := server.StringMember(body, name)
+	if s == nil {
+		return "", false, err
 	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", false, server.InvalidRequest(name + " must be a string")
-	}
-	return s, true, nil
+	return *s, true, nil
 }

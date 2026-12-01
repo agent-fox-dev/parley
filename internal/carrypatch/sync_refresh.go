@@ -45,7 +45,7 @@ func (c *Component) divergenceReplaces(w workspace.Workspace) bool {
 	if c.d.Settings == nil {
 		return true
 	}
-	policy, _ := c.d.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)[patchDivergencePolicyKey].(string)
+	policy, _ := c.d.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, patchDivergencePolicyKey).(string)
 	return policy != "report"
 }
 

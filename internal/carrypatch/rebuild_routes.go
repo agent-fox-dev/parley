@@ -305,7 +305,7 @@ func submitOptionsOf(r *http.Request) (RebuildOptions, error) {
 // enumMember is the string member name, nil when it is absent, null or
 // empty; any other value outside values is 400 invalid_request.
 func enumMember(members map[string]json.RawMessage, name string, values ...string) (*string, error) {
-	v, err := stringMember(members, name)
+	v, err := server.StringMember(members, name)
 	if err != nil || v == nil || *v == "" {
 		return nil, err
 	}

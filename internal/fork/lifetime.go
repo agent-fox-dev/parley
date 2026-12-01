@@ -8,6 +8,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/config"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -24,7 +25,7 @@ func ResolveTTL(ttl string, now time.Time, l config.Forks) (time.Time, error) {
 	case d < config.MinForkTTL:
 		return time.Time{}, server.InvalidRequest("ttl: must be at least 5m")
 	case d > l.MaxTTL:
-		return time.Time{}, server.InvalidRequest(fmt.Sprintf("ttl: must be at most %s, the hub's [forks].max_ttl", wholeUnits(l.MaxTTL)))
+		return time.Time{}, server.InvalidRequest(fmt.Sprintf("ttl: must be at most %s, the hub's [forks].max_ttl", timefmt.FormatDuration(l.MaxTTL)))
 	}
 	return expiry(now, d), nil
 }
@@ -37,18 +38,4 @@ func DefaultExpiry(now time.Time, l config.Forks) time.Time {
 
 func expiry(now time.Time, d time.Duration) time.Time {
 	return now.Add(d).UTC().Truncate(time.Second)
-}
-
-// wholeUnits writes d in the largest of d, h, m and s that divides it, the
-// form a configuration file gives it in.
-func wholeUnits(d time.Duration) string {
-	for _, u := range []struct {
-		unit time.Duration
-		name string
-	}{{24 * time.Hour, "d"}, {time.Hour, "h"}, {time.Minute, "m"}} {
-		if d%u.unit == 0 {
-			return fmt.Sprintf("%d%s", d/u.unit, u.name)
-		}
-	}
-	return fmt.Sprintf("%ds", d/time.Second)
 }

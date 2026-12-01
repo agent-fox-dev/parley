@@ -174,7 +174,7 @@ func addRequestOf(raw json.RawMessage, integration func() (string, error)) (addR
 		return addRequest{}, server.InvalidRequest("a patch must be a JSON object")
 	}
 	var req addRequest
-	branch, err := stringMember(members, "branch_name")
+	branch, err := server.StringMember(members, "branch_name")
 	if err != nil {
 		return addRequest{}, err
 	}
@@ -188,10 +188,10 @@ func addRequestOf(raw json.RawMessage, integration func() (string, error)) (addR
 	if req.position, err = positionMember(members); err != nil {
 		return addRequest{}, err
 	}
-	if req.upstreamPR, err = stringMember(members, "upstream_pr_url"); err != nil {
+	if req.upstreamPR, err = server.StringMember(members, "upstream_pr_url"); err != nil {
 		return addRequest{}, err
 	}
-	if req.description, err = stringMember(members, "description"); err != nil {
+	if req.description, err = server.StringMember(members, "description"); err != nil {
 		return addRequest{}, err
 	}
 	if req.skipCheck, err = boolMember(members, "skip_branch_check"); err != nil {
@@ -217,19 +217,6 @@ func member(members map[string]json.RawMessage, name string) json.RawMessage {
 		return nil
 	}
 	return v
-}
-
-// stringMember is the string member name, nil when absent or null.
-func stringMember(members map[string]json.RawMessage, name string) (*string, error) {
-	v := member(members, name)
-	if v == nil {
-		return nil, nil
-	}
-	var s string
-	if v[0] != '"' || json.Unmarshal(v, &s) != nil {
-		return nil, server.InvalidRequest(name + " must be a string")
-	}
-	return &s, nil
 }
 
 // boolMember is the boolean member name, false when absent or null.

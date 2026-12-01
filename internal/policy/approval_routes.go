@@ -265,8 +265,8 @@ func (c *Component) readableChange(ctx context.Context, r *http.Request) (change
 // task fork and calls on the fork's parent, where it reaches only the
 // changes whose source is the fork, and ch is not one of them.
 func hiddenFromBoundFork(r *http.Request, ch change.Change) bool {
-	b, ok := access.BindingOf(r)
-	return ok && b.Relation == access.RelationParentOfBoundFork && ch.Source.WorkspaceSlug != b.Workspace
+	fork, ok := access.ConfinedFork(r)
+	return ok && ch.Source.WorkspaceSlug != fork
 }
 
 // queriedVersion is the version of the change ch that the request's query

@@ -11,6 +11,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // pingType is the type of the test delivery of an event webhook, which
@@ -129,7 +130,7 @@ func readNewest(ctx context.Context, db Querier, q NewestQuery, sees candidates,
 			conds, args = append(conds, f.column+" = ?"), append(args, *f.value)
 		}
 	}
-	if cond, targs := typesCondition(q.Types); cond != "" {
+	if cond, targs := store.PrefixCondition("type", q.Types); cond != "" {
 		conds, args = append(conds, cond), append(args, targs...)
 	}
 	// Event times are whole seconds, so an event is at or after an instant,
@@ -283,27 +284,4 @@ func (v *viewer) candidates(ctx context.Context) (candidates, error) {
 		return candidates{none: true}, nil
 	}
 	return c, nil
-}
-
-// typesCondition is the condition that an event's type matches one of the
-// entries of types, and its arguments; "" when every type matches. A
-// prefix is compared as text, not with LIKE, whose _ and % a type may hold.
-func typesCondition(types []string) (string, []any) {
-	var ors []string
-	var args []any
-	for _, entry := range types {
-		prefix, ok := strings.CutSuffix(entry, "*")
-		switch {
-		case !ok:
-			ors, args = append(ors, "type = ?"), append(args, entry)
-		case prefix == "":
-			return "", nil
-		default:
-			ors, args = append(ors, "substr(type, 1, length(?)) = ?"), append(args, prefix, prefix)
-		}
-	}
-	if len(ors) == 0 {
-		return "", nil
-	}
-	return "(" + strings.Join(ors, " OR ") + ")", args
 }

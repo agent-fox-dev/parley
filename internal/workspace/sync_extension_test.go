@@ -173,7 +173,7 @@ func TestSyncExtension_FirstStageFailure(t *testing.T) {
 	heads, tags, events := gitrepotest.Refs(t, s.copy, "refs/heads/"), gitrepotest.Refs(t, s.copy, "refs/tags/"), s.eventCount(t)
 
 	a := s.postSync(t, s.uKey, syncSlug, "")
-	typ, msg := a.refusal(t)
+	typ, msg := hubtest.ErrorOf(t, a.body)
 	if a.status != http.StatusBadGateway || typ != "upstream_error" || !strings.Contains(msg, "upstream fetch failed") ||
 		strings.Contains(msg, "pw") || strings.Contains(msg, "origin fetch failed") {
 		t.Errorf("answer = %d %s, want 502 upstream_error with the scrubbed text of the stage and no origin prefix", a.status, a.body)
@@ -240,7 +240,7 @@ func TestSyncExtension_SecondStageFailure(t *testing.T) {
 	events := s.eventCount(t)
 
 	a := s.postSync(t, s.uKey, syncSlug, "")
-	if typ, msg := a.refusal(t); a.status != http.StatusInternalServerError || typ != "internal" || !strings.Contains(msg, "p1") {
+	if typ, msg := hubtest.ErrorOf(t, a.body); a.status != http.StatusInternalServerError || typ != "internal" || !strings.Contains(msg, "p1") {
 		t.Errorf("answer = %d %s, want 500 internal naming p1", a.status, a.body)
 	}
 	rec, _ := s.workspace(t, syncSlug)

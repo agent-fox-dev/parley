@@ -2178,6 +2178,7 @@ All packages are under `internal/` except the two programs.
 | `config` | Loading and checking `config.toml` and the environment |
 | `maintenance` | The maintenance loop and its task registry |
 | `jobs` | The durable job queue |
+| `clock` | The clock and timers the event log, the job queue, sandboxes and webhooks wait on (`clock/clocktest`: a clock a test moves) |
 | `metrics` | The metric catalogue and registry behind `GET /metrics` |
 | `scrub` | Removing credentials from text before it is logged or stored |
 | `textcut` | Cutting a text to a number of characters, or of bytes without splitting a character |

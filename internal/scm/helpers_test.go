@@ -70,9 +70,8 @@ func newRevisionRepo(t *testing.T) *revisionRepo {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	const who = "committer T <t@example.invalid> 1700000000 +0000\n"
 	commit := func(ref, msg, from, file string) string {
-		s := "commit " + ref + "\nmark :" + msg[1:] + "\n" + who + "data 2\n" + msg + "\n"
+		s := "commit " + ref + "\nmark :" + msg[1:] + "\n" + gitrepotest.Committer + "data 2\n" + msg + "\n"
 		if from != "" {
 			s += "from " + from + "\n"
 		}
@@ -141,15 +140,13 @@ type world struct {
 // release at c1 and topic at c2; the lightweight tag v1 at c1 and the
 // annotated tag v2 at c2; refs/parley/changes/12/3 at c3; and refs/notes/x,
 // a namespace the reads do not list, at c1.
-const demoStream = "commit refs/heads/main\nmark :1\n" + testCommitter + "data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n" +
-	"commit refs/heads/main\nmark :2\n" + testCommitter + "data 2\nc2\nfrom :1\nM 100644 inline f.txt\ndata 3\nc2\n" +
+const demoStream = "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n" +
+	"commit refs/heads/main\nmark :2\n" + gitrepotest.Committer + "data 2\nc2\nfrom :1\nM 100644 inline f.txt\ndata 3\nc2\n" +
 	"M 100644 inline g.go\ndata 27\npackage g\n\nfunc Hello() {}\n\n" +
-	"commit refs/heads/feature/x\nmark :3\n" + testCommitter + "data 2\nc3\nfrom :2\nM 100644 inline x.txt\ndata 3\nc3\n\n" +
+	"commit refs/heads/feature/x\nmark :3\n" + gitrepotest.Committer + "data 2\nc3\nfrom :2\nM 100644 inline x.txt\ndata 3\nc3\n\n" +
 	"reset refs/heads/dev\nfrom :1\n\nreset refs/heads/release\nfrom :1\n\nreset refs/heads/topic\nfrom :2\n\n" +
 	"reset refs/tags/v1\nfrom :1\n\ntag v2\nfrom :2\ntagger T <t@example.invalid> 1700000000 +0000\ndata 2\nv2\n" +
 	"reset refs/parley/changes/12/3\nfrom :3\n\nreset refs/notes/x\nfrom :1\n\n"
-
-const testCommitter = "committer T <t@example.invalid> 1700000000 +0000\n"
 
 // newWorld starts the world's hub, with adjust changing the scm routes'
 // dependencies after the world's own changes.
@@ -205,7 +202,7 @@ func newComposedWorld(t testing.TB, toml string, compose func(*hub.Composition),
 		w.id[name] = ids[i]
 	}
 	w.addFork(t, "demo", acme, []string{"main"}, []string{"v1", "v2"})
-	w.addWorkspace(t, "old", acme, "commit refs/heads/main\n"+testCommitter+"data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n")
+	w.addWorkspace(t, "old", acme, "commit refs/heads/main\n"+gitrepotest.Committer+"data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n")
 	w.addFork(t, "old", acme, []string{"main"}, nil)
 	w.set(t, "old", "status", string(workspace.StatusArchived))
 	return w
@@ -377,7 +374,6 @@ const histMessage = "Second\n\nBody one.\nBody two.\n"
 // histT3 on top of c2, which renames old.md to new.md.
 func (w *world) addHistory(t testing.TB) map[string]string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 	who := func(name, email, at string) string {
 		when, err := time.Parse(time.RFC3339, at)
 		if err != nil {
@@ -387,13 +383,13 @@ func (w *world) addHistory(t testing.TB) map[string]string {
 		return "author " + sig + "committer " + sig
 	}
 	alice, bob := func(at string) string { return who("Alice", "alice@example.com", at) }, func(at string) string { return who("Bob", "bob@example.org", at) }
-	dir := w.addWorkspace(t, "hist", w.org, "commit refs/heads/main\nmark :1\n"+alice(histT1)+data("c1")+
-		"M 100644 inline old.md\n"+data("one\n")+"M 100644 inline docs/a.md\n"+data("a\n")+
-		"\ncommit refs/heads/main\nmark :2\n"+alice(histT2)+data(histMessage)+
-		"M 100644 inline docs/a.md\n"+data("a2\nmore\n")+"M 100644 inline docs/b.md\n"+data("x\ny\nz\n")+
-		"\ncommit refs/heads/side\nmark :3\n"+bob(histT3)+data("s1")+"from :2\nM 100644 inline side.txt\n"+data("side\n")+
-		"\ncommit refs/heads/main\nmark :4\n"+bob(histT4)+data("m")+"from :2\nmerge :3\nM 100644 inline side.txt\n"+data("side\n")+
-		"\ncommit refs/heads/docs\n"+bob(histT3)+data("rename")+"from :2\nD old.md\nM 100644 inline new.md\n"+data("one\n")+"\n")
+	dir := w.addWorkspace(t, "hist", w.org, "commit refs/heads/main\nmark :1\n"+alice(histT1)+gitrepotest.Data("c1")+
+		"M 100644 inline old.md\n"+gitrepotest.Data("one\n")+"M 100644 inline docs/a.md\n"+gitrepotest.Data("a\n")+
+		"\ncommit refs/heads/main\nmark :2\n"+alice(histT2)+gitrepotest.Data(histMessage)+
+		"M 100644 inline docs/a.md\n"+gitrepotest.Data("a2\nmore\n")+"M 100644 inline docs/b.md\n"+gitrepotest.Data("x\ny\nz\n")+
+		"\ncommit refs/heads/side\nmark :3\n"+bob(histT3)+gitrepotest.Data("s1")+"from :2\nM 100644 inline side.txt\n"+gitrepotest.Data("side\n")+
+		"\ncommit refs/heads/main\nmark :4\n"+bob(histT4)+gitrepotest.Data("m")+"from :2\nmerge :3\nM 100644 inline side.txt\n"+gitrepotest.Data("side\n")+
+		"\ncommit refs/heads/docs\n"+bob(histT3)+gitrepotest.Data("rename")+"from :2\nD old.md\nM 100644 inline new.md\n"+gitrepotest.Data("one\n")+"\n")
 	ids := map[string]string{}
 	for i, id := range strings.Fields(gitrepotest.Git(t, dir, "rev-parse", "main~2", "main~1", "side", "main", "docs")) {
 		ids[[]string{"c1", "c2", "s1", "m", "r"}[i]] = id
@@ -412,20 +408,19 @@ const treeReadme = "# Tree\n\nA fixture.\n"
 // f1499.txt.
 func (w *world) addTree(t testing.TB, slug string, files ...string) string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 	var more strings.Builder
 	for i := 0; i+1 < len(files); i += 2 {
-		more.WriteString("M 100644 inline " + files[i] + "\n" + data(files[i+1]))
+		more.WriteString("M 100644 inline " + files[i] + "\n" + gitrepotest.Data(files[i+1]))
 	}
 	var big strings.Builder
-	big.WriteString("blob\nmark :9\n" + data("x") + "commit refs/heads/big\n" + testCommitter + data("big"))
+	big.WriteString("blob\nmark :9\n" + gitrepotest.Data("x") + "commit refs/heads/big\n" + gitrepotest.Committer + gitrepotest.Data("big"))
 	for i := range 1500 {
 		fmt.Fprintf(&big, "M 100644 :9 f%04d.txt\n", i)
 	}
-	return w.addWorkspace(t, slug, w.org, "commit refs/heads/main\n"+testCommitter+data("tree")+
-		"M 100644 inline README.md\n"+data(treeReadme)+"M 100755 inline run.sh\n"+data("#!/bin/sh\necho run\n")+
-		"M 120000 inline link\n"+data("README.md")+"M 100644 inline docs/a.md\n"+data("a\n")+
-		"M 100644 inline docs/api/b.md\n"+data("b\n")+"M 160000 "+strings.Repeat("5", 40)+" vendor/sub\n"+more.String()+"\n"+
+	return w.addWorkspace(t, slug, w.org, "commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("tree")+
+		"M 100644 inline README.md\n"+gitrepotest.Data(treeReadme)+"M 100755 inline run.sh\n"+gitrepotest.Data("#!/bin/sh\necho run\n")+
+		"M 120000 inline link\n"+gitrepotest.Data("README.md")+"M 100644 inline docs/a.md\n"+gitrepotest.Data("a\n")+
+		"M 100644 inline docs/api/b.md\n"+gitrepotest.Data("b\n")+"M 160000 "+strings.Repeat("5", 40)+" vendor/sub\n"+more.String()+"\n"+
 		big.String()+"\n")
 }
 
@@ -440,22 +435,21 @@ func (w *world) addTree(t testing.TB, slug string, files ...string) string {
 // its own adding o1.txt and o2.txt.
 func (w *world) addDiff(t testing.TB) map[string]string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + gitrepotest.Data(content) }
 	var alpha strings.Builder
 	for i := 1; i <= 9; i++ {
 		fmt.Fprintf(&alpha, "alpha line %d\n", i)
 	}
-	dir := w.addWorkspace(t, "diff", w.org, "commit refs/heads/main\nmark :1\n"+testCommitter+data("mb")+
+	dir := w.addWorkspace(t, "diff", w.org, "commit refs/heads/main\nmark :1\n"+gitrepotest.Committer+gitrepotest.Data("mb")+
 		file("a.txt", alpha.String()+"alpha line 10\n")+file("edit.txt", "one\ntwo\nthree\nfour\nfive\n")+
 		file("gone.txt", "gone\n")+file("img.bin", "\x00\x01\x02")+file("kind", "kind\n")+
-		"\ncommit refs/heads/main\n"+testCommitter+data("main")+"from :1\n"+file("only-main.txt", "main\n")+
-		"\ncommit refs/heads/feature\n"+testCommitter+data("feature")+"from :1\n"+
+		"\ncommit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("main")+"from :1\n"+file("only-main.txt", "main\n")+
+		"\ncommit refs/heads/feature\n"+gitrepotest.Committer+gitrepotest.Data("feature")+"from :1\n"+
 		file("new.txt", "n1\nn2\nn3\n")+"D gone.txt\n"+file("edit.txt", "one\ntwo\n3a\n3b\nfour\nfive\n")+
 		"D a.txt\n"+file("moved/b.txt", alpha.String()+"alpha line ten\n")+file("img.bin", "\x00\x03")+
-		"M 120000 inline kind\n"+data("edit.txt")+file("docs/guide.md", "guide\n")+file("docs/api/x.txt", "x\n")+
+		"M 120000 inline kind\n"+gitrepotest.Data("edit.txt")+file("docs/guide.md", "guide\n")+file("docs/api/x.txt", "x\n")+
 		file("notes.md", "notes\n")+file("src/readme.md", "readme\n")+
-		"\ncommit refs/heads/orphan\n"+testCommitter+data("orphan")+file("o1.txt", "o1\n")+file("o2.txt", "o2\n")+"\n")
+		"\ncommit refs/heads/orphan\n"+gitrepotest.Committer+gitrepotest.Data("orphan")+file("o1.txt", "o1\n")+file("o2.txt", "o2\n")+"\n")
 	ids := map[string]string{}
 	for i, id := range strings.Fields(gitrepotest.Git(t, dir, "rev-parse", "main~1", "main", "feature", "orphan")) {
 		ids[[]string{"mb", "main", "feature", "orphan"}[i]] = id
@@ -481,9 +475,8 @@ var blameEdge = strings.Repeat(strings.Repeat("e", 63)+"\n", 32768)
 // c4 and of main.
 func (w *world) addBlame(t testing.TB) map[string]string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
-	dir := w.addWorkspace(t, "blame", w.org, gitrepotest.BlameStream()+"commit refs/heads/main\n"+testCommitter+data("more")+
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + gitrepotest.Data(content) }
+	dir := w.addWorkspace(t, "blame", w.org, gitrepotest.BlameStream()+"commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("more")+
 		file("bin.dat", "bin\x00ary\n")+file("edge.txt", blameEdge)+file("big.txt", blameEdge+"b")+file("docs/a.md", "a\n")+
 		"M 160000 "+strings.Repeat("5", 40)+" sub\n\n")
 	ids := map[string]string{}
@@ -958,8 +951,8 @@ func (w *world) recordsAfter(t *testing.T, seq int64) []event.Record {
 // refsStream is the history of a workspace the writes of refs work on:
 // main is m1, adding README.md, api/old.go and docs/guide.md, then m2,
 // changing README.md.
-const refsStream = "commit refs/heads/main\nmark :1\n" + testCommitter + "data 2\nm1\n" +
+const refsStream = "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 2\nm1\n" +
 	"M 100644 inline README.md\ndata 7\nreadme\n\nM 100644 inline api/old.go\ndata 12\npackage api\n\n" +
 	"M 100644 inline docs/guide.md\ndata 6\nguide\n\n" +
-	"commit refs/heads/main\nmark :2\n" + testCommitter + "data 2\nm2\nfrom :1\n" +
+	"commit refs/heads/main\nmark :2\n" + gitrepotest.Committer + "data 2\nm2\nfrom :1\n" +
 	"M 100644 inline README.md\ndata 8\nreadme2\n\n"

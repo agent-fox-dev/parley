@@ -22,7 +22,7 @@ func TestVarChanges_WriteOneEventPerChangeWithoutTheValue(t *testing.T) {
 	// hold.
 	const marker1, marker2 = "VALUE-MARKER-1", "VALUE-MARKER-2"
 	two, update := varEntries("Z_one="+marker1, "A_two="+marker2), map[string]any{"value": marker2}
-	created, acme := []string{"Z_one", "A_two"}, ptr("acme")
+	created, acme := []string{"Z_one", "A_two"}, new("acme")
 	// Each step is a change and the events it writes, one per key, in order.
 	steps := []struct {
 		cred, method, path     string

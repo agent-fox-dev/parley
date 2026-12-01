@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
@@ -257,22 +258,6 @@ func keysOf(t *testing.T, pages ...page) []key {
 	return keys
 }
 
-// errorOf is the error_type of an error envelope.
-func errorOf(t *testing.T, raw []byte) string {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatalf("decode error envelope %s: %v", raw, err)
-	}
-	return env.Error.ErrorType
-}
-
-func ptr[T any](v T) *T { return &v }
-
 // jsonEqual reports whether a and b are the same JSON value.
 func jsonEqual(a, b json.RawMessage) bool {
 	var x, y any
@@ -316,7 +301,7 @@ func openStores(t *testing.T) *stores {
 	}
 	t.Cleanup(func() { st.Close() })
 	eventClock := hubtest.NewClock(retentionNow)
-	ev, err := event.New(event.Deps{Store: st, Clock: event.SystemClock(eventClock.Now)})
+	ev, err := event.New(event.Deps{Store: st, Clock: clock.System(eventClock.Now)})
 	if err != nil {
 		t.Fatal(err)
 	}

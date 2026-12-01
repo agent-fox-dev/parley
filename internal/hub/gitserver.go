@@ -154,9 +154,8 @@ func (s pushSettings) PushSettings(ctx context.Context, ws pushrule.Workspace) (
 	if !found {
 		return pushrule.Settings{}, fmt.Errorf("push settings: workspace %q not found", slug)
 	}
-	eff := s.registry.EffectiveSettings(rec.Settings, rec.DefaultBranch)
-	globs, globsOK := eff["protected_branches"].([]string)
-	ownerPush, ownerPushOK := eff["protect.owner_push"].(bool)
+	globs, globsOK := s.registry.EffectiveSetting(rec.Settings, rec.DefaultBranch, "protected_branches").([]string)
+	ownerPush, ownerPushOK := s.registry.EffectiveSetting(rec.Settings, rec.DefaultBranch, "protect.owner_push").(bool)
 	if !globsOK || !ownerPushOK {
 		return pushrule.Settings{}, fmt.Errorf("push settings of %q cannot be read", slug)
 	}

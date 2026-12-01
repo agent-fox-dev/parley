@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,20 +65,19 @@ var outlineLate = func() string {
 // router.go and adds only.go.
 func (w *world) addOutline(t testing.TB) map[string]string {
 	t.Helper()
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
-	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + data(content) }
-	dir := w.addWorkspace(t, "outline", w.org, "commit refs/heads/main\nmark :1\n"+testCommitter+data("first")+
+	file := func(path, content string) string { return "M 100644 inline " + path + "\n" + gitrepotest.Data(content) }
+	dir := w.addWorkspace(t, "outline", w.org, "commit refs/heads/main\nmark :1\n"+gitrepotest.Committer+gitrepotest.Data("first")+
 		file("router.go", "package api\n\nfunc First() {}\n")+
-		"\ncommit refs/heads/main\nmark :2\n"+testCommitter+data("v1")+"from :1\n"+
+		"\ncommit refs/heads/main\nmark :2\n"+gitrepotest.Committer+gitrepotest.Data("v1")+"from :1\n"+
 		file("router.go", "package api\n\nfunc Second() {}\n")+
-		"\ncommit refs/heads/main\nmark :3\n"+testCommitter+data("main")+"from :2\n"+
+		"\ncommit refs/heads/main\nmark :3\n"+gitrepotest.Committer+gitrepotest.Data("main")+"from :2\n"+
 		file("router.go", outlineRouter)+file("empty.go", "package api\n")+file("README.md", "# Outline\n\n## Use\n")+
 		file("data.csv", "a,b\n1,2\n")+file("Makefile", "all:\n\ttrue\n")+file("LICENSE", "func free() {}\n")+
-		"M 120000 inline link.go\n"+data("router.go")+file("internal/api/x.go", "package api\n")+
+		"M 120000 inline link.go\n"+gitrepotest.Data("router.go")+file("internal/api/x.go", "package api\n")+
 		"M 160000 "+strings.Repeat("5", 40)+" vendor/sub\n"+
 		file("edge.go", outlineEdge)+file("big.go", outlineEdge+"\n")+file("late.go", outlineLate)+
 		file("logo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")+file("blob.go", "pa\x00ckage api\n\nfunc Blob() {}\n")+
-		"\ncommit refs/heads/feat\n"+testCommitter+data("feat")+"from :3\n"+
+		"\ncommit refs/heads/feat\n"+gitrepotest.Committer+gitrepotest.Data("feat")+"from :3\n"+
 		file("router.go", outlineRouter+"\nfunc Feat() {}\n")+file("only.go", "package api\n\nfunc Only() {}\n")+
 		"\nreset refs/tags/v1\nfrom :2\n\n")
 	ids := map[string]string{}

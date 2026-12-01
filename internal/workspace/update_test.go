@@ -17,6 +17,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/hub"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -106,7 +107,7 @@ func (w *world) refused(t *testing.T, cred, slug string, body any, status int, e
 	before, events := w.get(t, w.Token, slug), w.eventCount(t)
 	w.clock.Advance(time.Hour)
 	r := w.patch(t, cred, slug, body)
-	gotType, msg := r.refusal(t)
+	gotType, msg := hubtest.ErrorOf(t, r.body)
 	if r.status != status || gotType != errorType {
 		t.Errorf("PATCH %s %v = %d %s, want %d %s", slug, body, r.status, r.body, status, errorType)
 	}

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
@@ -31,10 +30,10 @@ type AccessDecider interface {
 	Decide(ctx context.Context, c access.Caller, slug string, need access.Need) (access.Decision, error)
 }
 
-// SettingsReader gives a workspace's settings with their defaults, as the
+// SettingsReader gives a workspace's setting with its default, as the
 // workspace service's settings registry does.
 type SettingsReader interface {
-	EffectiveSettings(stored map[string]json.RawMessage, defaultBranch *string) map[string]any
+	EffectiveSetting(stored map[string]json.RawMessage, defaultBranch *string, name string) any
 }
 
 // EventEmitter records a hub event in a store transaction of its own, as
@@ -75,6 +74,9 @@ type Deps struct {
 	// so that an event commits or rolls back with the change it reports
 	// (docs/adr/05-deliver-events-by-reading-the-log-by-position.md).
 	Log TxEmitter
+	// LastDelivery reports the diagnostic document's
+	// webhook.last_delivery_at; nil reads the delivery log in Store.
+	LastDelivery LastDeliveryProvider
 }
 
 // Component serves the hub's forge routes: their shared checks, and for
@@ -89,8 +91,6 @@ type Component struct {
 	transport http.RoundTripper
 	agent     string
 
-	mu           sync.Mutex
-	lastDelivery LastDeliveryProvider
 }
 
 // Bind gives the component its dependencies, and builds from d.Client the
@@ -108,6 +108,12 @@ func (c *Component) Bind(d Deps) {
 	}
 	if d.Client.MaxBody <= 0 {
 		d.Client.MaxBody = DefaultMaxBody
+	}
+	if d.LastDelivery == nil && d.Store != nil {
+		db := d.Store.Main()
+		d.LastDelivery = func(ctx context.Context, slug string) (time.Time, bool, error) {
+			return LastDeliveryAt(ctx, db, slug)
+		}
 	}
 	c.deps = d
 	c.transport = newTransport(d.Client)
@@ -137,9 +143,8 @@ func (c *Component) Routes() []server.Route {
 // settings reads the forge settings of w. A stored value that is not a
 // string is its JSON text, which the check at use refuses.
 func (c *Component) settings(w workspace.Workspace) Settings {
-	effective := c.deps.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)
 	read := func(name string) string {
-		switch v := effective[name].(type) {
+		switch v := c.deps.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, name).(type) {
 		case string:
 			return v
 		case json.RawMessage:
@@ -154,19 +159,3 @@ func (c *Component) settings(w workspace.Workspace) Settings {
 // LastDeliveryProvider reports the time of the newest webhook delivery
 // recorded for the workspace slug, and whether there is one.
 type LastDeliveryProvider func(ctx context.Context, slug string) (time.Time, bool, error)
-
-// SetLastDeliveryProvider registers p as the source of the diagnostic
-// document's webhook.last_delivery_at, replacing the one registered before;
-// nil registers none. It may be called at any time.
-func (c *Component) SetLastDeliveryProvider(p LastDeliveryProvider) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lastDelivery = p
-}
-
-// lastDeliveryProvider is the provider registered, nil for none.
-func (c *Component) lastDeliveryProvider() LastDeliveryProvider {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lastDelivery
-}

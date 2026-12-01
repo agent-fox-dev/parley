@@ -15,10 +15,11 @@ const (
 	Executable = "\x00gitrepotest:executable:"
 )
 
-// fixedCommitter is the committer of every commit CommitOn writes: one
-// date, so that the same commit written twice, in one repository or in
-// two, has the same id.
-const fixedCommitter = "committer T <t@example.invalid> 1700000000 +0000\n"
+// Committer is the fast-import committer line of every commit CommitOn
+// writes: one date, so that the same commit written twice, in one
+// repository or in two, has the same id. A test that writes its own
+// fast-import stream uses it for the same reason.
+const Committer = "committer T <t@example.invalid> 1700000000 +0000\n"
 
 // CommitOn writes into the repository whose git directory is dir, in one
 // run of git fast-import, a commit with the message msg, as given, on top
@@ -52,7 +53,7 @@ func CommitAs(t testing.TB, dir, branch, from, author, msg string, files map[str
 	if author != "" {
 		s.WriteString("author " + author + "\n")
 	}
-	s.WriteString(fixedCommitter + fastData(msg))
+	s.WriteString(Committer + Data(msg))
 	if from != "" {
 		s.WriteString("from " + from + "\n")
 	}
@@ -66,7 +67,7 @@ func CommitAs(t testing.TB, dir, branch, from, author, msg string, files map[str
 		if rest, ok := strings.CutPrefix(content, Executable); ok {
 			mode, content = "100755", rest
 		}
-		s.WriteString("M " + mode + " inline " + path + "\n" + fastData(content))
+		s.WriteString("M " + mode + " inline " + path + "\n" + Data(content))
 	}
 	for _, cmd := range more {
 		s.WriteString(cmd + "\n")

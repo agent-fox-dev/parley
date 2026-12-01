@@ -27,9 +27,9 @@ func landOnto(branch string) land.TargetInput {
 
 func TestLandGuard_AnswersALandFromThePatchSettingsAndContactsOriginOnlyToForward(t *testing.T) {
 	t.Parallel()
-	standard := controlRecord(nil, ptr("https://example.test/acme/demo.git"))
+	standard := controlRecord(nil, new("https://example.test/acme/demo.git"))
 	standard.Mode = workspace.ModeStandard
-	withUserinfo := controlRecord(nil, ptr("https://bot:s3cret@example.test/acme/demo.git"))
+	withUserinfo := controlRecord(nil, new("https://bot:s3cret@example.test/acme/demo.git"))
 	settings := func(source string, forward bool) map[string]any {
 		return controlSettings{source, forward}.values()
 	}
@@ -97,7 +97,7 @@ func TestLandGuard_AnswersALandFromThePatchSettingsAndContactsOriginOnlyToForwar
 
 func TestLandGuard_FailsInsteadOfAnsweringWhenItCannotDecide(t *testing.T) {
 	t.Parallel()
-	rec := controlRecord(nil, ptr("https://example.test/acme/demo.git"))
+	rec := controlRecord(nil, new("https://example.test/acme/demo.git"))
 	for _, tc := range []struct {
 		name  string
 		fault func(f *controlFixture)

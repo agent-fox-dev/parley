@@ -123,7 +123,7 @@ func (s *Service) requireSyncable(w Workspace) error {
 	if err := RequireReady(w); err != nil {
 		return err
 	}
-	if s.settings.EffectiveSettings(w.Settings, w.DefaultBranch)["sync_enabled"] == false {
+	if s.settings.EffectiveSetting(w.Settings, w.DefaultBranch, "sync_enabled") == false {
 		return server.NewError("sync_disabled", http.StatusBadRequest,
 			fmt.Sprintf("workspace %q has sync disabled; set sync_enabled to true to sync it", w.Slug))
 	}

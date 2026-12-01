@@ -79,12 +79,25 @@ func (s *Scrubber) Add(value string) {
 // text holds one either.
 func (s *Scrubber) Scrub(text string, perCall ...string) string {
 	values := s.valuesFor(perCall)
+	removed := false
 	for _, v := range values {
-		text = strings.ReplaceAll(text, v, Marker)
+		if strings.Contains(text, v) {
+			text = strings.ReplaceAll(text, v, Marker)
+			removed = true
+		}
 	}
-	text = credential.ReplaceAllLiteralString(text, Marker)
-	text = removeUserinfo(text)
-	if holdsSecret(text, values) {
+	if credential.MatchString(text) {
+		text = credential.ReplaceAllLiteralString(text, Marker)
+		removed = true
+	}
+	if userinfoAt(text, 0) >= 0 {
+		text = removeUserinfo(text)
+		removed = true
+	}
+	// A text from which nothing was removed held none of the secrets; only a
+	// removal can join the text around it into one, so only then is the
+	// result checked again.
+	if removed && holdsSecret(text, values) {
 		return Marker
 	}
 	return textcut.Bytes(text, MaxLen)

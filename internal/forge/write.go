@@ -254,11 +254,7 @@ func (c *Component) serveWrite(w http.ResponseWriter, r *http.Request, call *Cal
 	if !isForge {
 		return err
 	}
-	c.logFailure(r, call, mapped)
-	if mapped.RetryAfter != "" {
-		w.Header().Set("Retry-After", mapped.RetryAfter)
-	}
-	return mapped.ServerError()
+	return c.answerFailure(w, r, call, mapped)
 }
 
 // answer writes out's status and body.

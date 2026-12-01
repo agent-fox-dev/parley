@@ -146,7 +146,7 @@ const maxTokens = 1 << 40
 // 0 when absent.
 func usageInput(body map[string]json.RawMessage) (Usage, error) {
 	var u Usage
-	model, err := optionalString(body, "model")
+	model, err := server.StringMember(body, "model")
 	if err != nil {
 		return Usage{}, err
 	}

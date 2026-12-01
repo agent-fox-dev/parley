@@ -214,14 +214,9 @@ func readListQuery(q url.Values) (listQuery, error) {
 		}
 		lq.labels = append(lq.labels, [2]string{k, v})
 	}
-	if q.Has("include_forks") {
-		switch q.Get("include_forks") {
-		case "true":
-			lq.includeForks = true
-		case "false":
-		default:
-			return listQuery{}, server.InvalidRequest("include_forks must be true or false")
-		}
+	var err error
+	if lq.includeForks, err = server.BoolParam(q, "include_forks", false); err != nil {
+		return listQuery{}, err
 	}
 	return lq, nil
 }

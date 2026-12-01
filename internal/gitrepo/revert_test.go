@@ -2,7 +2,6 @@ package gitrepo_test
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,15 +21,13 @@ func newRevertFixture(t *testing.T) compareFixture {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 	commit := func(ref, mark, from, msg string, files ...string) string {
-		s := "commit refs/heads/" + ref + "\nmark :" + mark + "\n" + committer + data(msg)
+		s := "commit refs/heads/" + ref + "\nmark :" + mark + "\n" + gitrepotest.Committer + gitrepotest.Data(msg)
 		if from != "" {
 			s += "from :" + from + "\n"
 		}
 		for i := 0; i < len(files); i += 2 {
-			s += "M 100644 inline " + files[i] + "\n" + data(files[i+1])
+			s += "M 100644 inline " + files[i] + "\n" + gitrepotest.Data(files[i+1])
 		}
 		return s
 	}

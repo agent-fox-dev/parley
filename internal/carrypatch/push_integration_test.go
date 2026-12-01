@@ -246,7 +246,7 @@ func TestGitPush_QueuesARebuildOnlyAfterTheClientHasItsAnswer(t *testing.T) {
 		t.Fatalf("git push of patch/a with a session failed: %v\n%s", err, out)
 	}
 	hubtest.Eventually(t, "the rebuild of the push with a session", func() bool { return len(pushed()) == 2 })
-	if got, want := pushed()[1].String(), (wantCall{f.slug, "system:push", ptr(session)}).String(); got != want {
+	if got, want := pushed()[1].String(), (wantCall{f.slug, "system:push", new(session)}).String(); got != want {
 		t.Errorf("the second rebuild call %s, want %s", got, want)
 	}
 }

@@ -482,7 +482,7 @@ func TestDelete_HandsAForkToTheForkRemover(t *testing.T) {
 				t.Errorf("delete of the fork = %d %q, want %s", a.status, a.body, c.want)
 			}
 			if c.message != "" {
-				if _, message := a.refusal(t); message != c.message {
+				if _, message := hubtest.ErrorOf(t, a.body); message != c.message {
 					t.Errorf("delete of the fork answers the message %q, want the fork remover's %q", message, c.message)
 				}
 			}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
@@ -26,51 +27,12 @@ const MaxRetries = 20
 // interval, so that a queued job starts within seconds even without a wake.
 const DefaultInterval = time.Second
 
-// Clock is the queue's time: the time a job is stamped with, and the timers
-// the dispatcher runs on, so that a test controls both.
-type Clock interface {
-	// Now is the current time.
-	Now() time.Time
-	// NewTimer returns a timer that fires once, d from now.
-	NewTimer(d time.Duration) Timer
-}
-
-// Timer is a timer of a Clock.
-type Timer interface {
-	// C is the channel the timer sends the time on when it fires.
-	C() <-chan time.Time
-	// Stop prevents the timer from firing; it reports whether the timer was
-	// still pending.
-	Stop() bool
-}
-
-// SystemClock is the Clock of a running hub: now for the time (time.Now when
-// nil) and the runtime's timers.
-func SystemClock(now func() time.Time) Clock {
-	if now == nil {
-		now = time.Now
-	}
-	return systemClock{now: now}
-}
-
-type systemClock struct{ now func() time.Time }
-
-func (c systemClock) Now() time.Time { return c.now() }
-
-func (c systemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.NewTimer(d)} }
-
-type systemTimer struct{ t *time.Timer }
-
-func (t systemTimer) C() <-chan time.Time { return t.t.C }
-
-func (t systemTimer) Stop() bool { return t.t.Stop() }
-
 // Deps are what a queue runs on.
 type Deps struct {
 	// Store holds the jobs.
 	Store *store.Store
-	// Clock is the queue's time; SystemClock(time.Now) when nil.
-	Clock Clock
+	// Clock is the queue's time; clock.System(time.Now) when nil.
+	Clock clock.Clock
 	// Logger receives what the queue cannot return; nothing is logged when
 	// nil.
 	Logger *slog.Logger
@@ -142,7 +104,7 @@ func New(d Deps) *Queue {
 // Bind gives the queue what it runs on, filling in the defaults of Deps.
 func (q *Queue) Bind(d Deps) {
 	if d.Clock == nil {
-		d.Clock = SystemClock(time.Now)
+		d.Clock = clock.System(time.Now)
 	}
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)

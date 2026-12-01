@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 )
 
@@ -43,7 +44,7 @@ func composeEvents(c *Composition) {
 		settings := event.SettingsFrom(rt.Config)
 		return c.events.Bind(event.Deps{
 			Store:        rt.Store,
-			Clock:        event.SystemClock(rt.Now),
+			Clock:        clock.System(rt.Now),
 			Scrubber:     rt.Scrubber,
 			Parents:      event.ForkParentsFunc(forkParent),
 			Access:       c.access,

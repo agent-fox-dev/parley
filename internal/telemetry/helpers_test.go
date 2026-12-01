@@ -310,31 +310,6 @@ func (w *world) storedRow(t *testing.T, table, id string) map[string]any {
 	return row
 }
 
-// decode decodes a JSON object answer.
-func decode(t *testing.T, raw []byte) map[string]any {
-	t.Helper()
-	var v map[string]any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatalf("decode %s: %v", raw, err)
-	}
-	return v
-}
-
-// errorOf is the error_type and message of an error envelope.
-func errorOf(t *testing.T, raw []byte) (errorType, message string) {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-			Message   string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatalf("decode error envelope %s: %v", raw, err)
-	}
-	return env.Error.ErrorType, env.Error.Message
-}
-
 // errInjected is the failure faultDB injects.
 var errInjected = errors.New("injected store failure")
 

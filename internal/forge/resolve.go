@@ -187,27 +187,38 @@ func forgeOf(t Target, settings Settings, host string) (ForgeKind, *ResolveError
 			host, t.KindSettingName(), t.SettingName())}
 }
 
-// targetForge is the forge of the target t of the workspace ws, decided by
-// Resolve's first checks in its order from the workspace's record and
-// settings alone: the target's API URL setting is valid, its remote URL
-// (git_url for origin, upstream_url for upstream) names a repository, and
-// forgeOf decides the forge. False when one of them fails. Unlike Resolve
-// it needs no default API URL and reads no credential, so that it may
-// answer an unauthenticated caller: it reads no secret and sends nothing.
-func targetForge(ws workspace.Workspace, t Target, settings Settings) (ForgeKind, bool) {
-	remote := ws.GitURL
+// remote is the remote URL of the target t of ws: git_url for origin,
+// upstream_url for upstream; nil when it has none.
+func (t Target) remote(ws workspace.Workspace) *string {
 	if t == TargetUpstream {
-		remote = ws.UpstreamURL
+		return ws.UpstreamURL
 	}
-	if CheckAPIURL(settings.For(t)) != nil || remote == nil {
-		return KindUnknown, false
+	return ws.GitURL
+}
+
+// locate runs Resolve's first checks for the target t of the workspace ws,
+// in their order, from the workspace's record and settings alone: the
+// target's API URL setting is valid (forge_api_url_invalid), its remote URL
+// (git_url for origin, upstream_url for upstream) names a repository, and
+// forgeOf decides the forge (both forge_unknown). The repository is
+// returned, with ok, whenever the remote names one, even when the forge
+// cannot be decided. It needs no default API URL and reads no credential,
+// so that it may answer an unauthenticated caller: it reads no secret and
+// sends nothing.
+func locate(ws workspace.Workspace, t Target, settings Settings) (repo Repository, ok bool, kind ForgeKind, rerr *ResolveError) {
+	if err := CheckAPIURL(settings.For(t)); err != nil {
+		return Repository{}, false, KindUnknown, &ResolveError{Type: ErrorTypeAPIURLInvalid,
+			Message: fmt.Sprintf("the setting %s %s", t.SettingName(), err)}
 	}
-	repo, ok := ParseRemote(*remote)
+	if remote := t.remote(ws); remote != nil {
+		repo, ok = ParseRemote(*remote)
+	}
 	if !ok {
-		return KindUnknown, false
+		return Repository{}, false, KindUnknown, &ResolveError{Type: ErrorTypeUnknown,
+			Message: fmt.Sprintf("the %s URL of the workspace names no forge repository", t)}
 	}
-	kind, err := forgeOf(t, settings, repo.Host)
-	return kind, err == nil
+	kind, rerr = forgeOf(t, settings, repo.Host)
+	return repo, true, kind, rerr
 }
 
 // CheckAPIURL accepts "", which means the default, and an absolute https
@@ -278,28 +289,11 @@ func readCredential(ctx context.Context, secrets workspace.SecretReader, slug, p
 // error. Which workspace's record, settings and secrets apply, such as a
 // fork's parent's, is the caller's choice.
 func Resolve(ctx context.Context, secrets workspace.SecretReader, ws workspace.Workspace, target Target, settings Settings) (Resolution, error) {
-	setting, remote := settings.For(target), ws.GitURL
-	if target == TargetUpstream {
-		remote = ws.UpstreamURL
-	}
-	if err := CheckAPIURL(setting); err != nil {
-		return Resolution{}, &ResolveError{Type: ErrorTypeAPIURLInvalid,
-			Message: fmt.Sprintf("the setting %s %s", target.SettingName(), err)}
-	}
-	var repo Repository
-	ok := remote != nil
-	if ok {
-		repo, ok = ParseRemote(*remote)
-	}
-	if !ok {
-		return Resolution{}, &ResolveError{Type: ErrorTypeUnknown,
-			Message: fmt.Sprintf("the %s URL of the workspace names no forge repository", target)}
-	}
-	kind, rerr := forgeOf(target, settings, repo.Host)
+	repo, _, kind, rerr := locate(ws, target, settings)
 	if rerr != nil {
 		return Resolution{}, rerr
 	}
-	api := APIURL(kind, setting, repo.Host)
+	api := APIURL(kind, settings.For(target), repo.Host)
 	if api == "" {
 		return Resolution{}, &ResolveError{Type: ErrorTypeAPIURLInvalid,
 			Message: fmt.Sprintf("the forge %s gives no default API URL; set %s to its API URL", kind, target.SettingName())}

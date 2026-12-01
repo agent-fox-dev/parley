@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestRecords runs the behaviours of the session outcome, tool call, tool
@@ -22,7 +24,7 @@ func TestRecords(t *testing.T) {
 		if status != http.StatusCreated {
 			t.Fatalf("POST %s %v = %d %s, want 201", path, body, status, raw)
 		}
-		return decode(t, raw)
+		return hubtest.Decode(t, raw)
 	}
 	// hasMembers checks that the record got holds exactly the common
 	// members and those of its kind.
@@ -165,7 +167,7 @@ func TestRecords(t *testing.T) {
 		for _, c := range cases {
 			before := w.count(t, `SELECT COUNT(*) FROM `+c.table)
 			status, raw := w.post(t, w.aliceKey, demo, w.freshRun(), c.path, c.body)
-			typ, msg := errorOf(t, raw)
+			typ, msg := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, c.member) {
 				t.Errorf("POST %s %v = %d %s, want 400 invalid_request naming %q", c.path, c.body, status, raw, c.member)
 			}

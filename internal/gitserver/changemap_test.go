@@ -111,7 +111,7 @@ func versioned(ref string, v pushrule.Version) pushrule.UpdateResult {
 }
 
 var (
-	repoWS     = workspace.Workspace{Slug: "demo", Kind: access.KindRepository, DefaultBranch: ptr("main")}
+	repoWS     = workspace.Workspace{Slug: "demo", Kind: access.KindRepository, DefaultBranch: new("main")}
 	apiKey     = gitserver.PushCaller{CredentialType: gitserver.CredentialAPIKey, CredentialID: "k1", UserID: "u1", Level: access.LevelOwner}
 	adminToken = gitserver.PushCaller{CredentialType: gitserver.CredentialAdminToken, Level: access.LevelOwner}
 	gitPAT     = patCaller("git:write")
@@ -126,7 +126,7 @@ func patCaller(perms ...string) gitserver.PushCaller {
 // forkWS is a task fork of demo whose base branch is main.
 func forkWS(autoChange bool) workspace.Workspace {
 	parent := "demo"
-	return workspace.Workspace{Slug: "demo--k3x9w2ab", Kind: access.KindFork, ParentSlug: &parent, AutoChange: &autoChange, DefaultBranch: ptr("main")}
+	return workspace.Workspace{Slug: "demo--k3x9w2ab", Kind: access.KindFork, ParentSlug: &parent, AutoChange: &autoChange, DefaultBranch: new("main")}
 }
 
 func TestChangeMapper_MapsOnlyCreatedOrUpdatedBranchesInCommandOrder(t *testing.T) {
@@ -228,7 +228,7 @@ func TestChangeMapper_DecidesTheOutcomeOfEachBranch(t *testing.T) {
 		for _, opts := range [][]string{nil, {"parley.title=x"}, {"parley.draft"}, {"parley.session=" + s}} {
 			var sess *string
 			if len(opts) == 1 && opts[0] == "parley.session="+s {
-				sess = ptr(s)
+				sess = new(s)
 			}
 			cases = append(cases, mapCase{
 				name: fmt.Sprintf("no change asked in %s with %q", ws.Slug, opts), ws: ws, caller: apiKey, options: opts, session: sess,
@@ -287,10 +287,10 @@ func TestChangeMapper_DecidesTheOutcomeOfEachBranch(t *testing.T) {
 			calls:    []string{"find demo:b", "open demo:b@c1 -"},
 			outcomes: []gitserver.Outcome{warning("b", "branch was deleted, change demo#1 abandoned")}},
 		// The session of the push goes with every open and record.
-		mapCase{name: "the session of an open", ws: repoWS, caller: apiKey, options: []string{"parley.change", "parley.session=" + s}, session: ptr(s),
+		mapCase{name: "the session of an open", ws: repoWS, caller: apiKey, options: []string{"parley.change", "parley.session=" + s}, session: new(s),
 			updates: []pushrule.UpdateResult{created("refs/heads/b")},
 			calls:   []string{"find demo:b", "open demo:b@c1 " + s}, outcomes: []gitserver.Outcome{opened}},
-		mapCase{name: "the session of a lost race", ws: repoWS, caller: apiKey, options: []string{"parley.change", "parley.session=" + s}, session: ptr(s),
+		mapCase{name: "the session of a lost race", ws: repoWS, caller: apiKey, options: []string{"parley.change", "parley.session=" + s}, session: new(s),
 			updates: []pushrule.UpdateResult{created("refs/heads/b")}, openErr: &gitserver.ChangeExistsError{Workspace: "demo", Number: 9},
 			recorded: &pushrule.Version{WorkspaceSlug: "demo", Number: 9, Version: 2},
 			calls:    []string{"find demo:b", "open demo:b@c1 " + s, "record demo#9 from demo:b@c1 " + s},
@@ -426,11 +426,11 @@ func TestChangeMapper_OpensTheChangeWithTheOptionsOfThePush(t *testing.T) {
 			name, value, _ := strings.Cut(o, "=")
 			switch name {
 			case "parley.target":
-				req.Target = ptr(value)
+				req.Target = new(value)
 			case "parley.title":
-				req.Title = ptr(value)
+				req.Title = new(value)
 			case "parley.intent":
-				req.Intent = ptr(value)
+				req.Intent = new(value)
 			case "parley.draft":
 				req.Draft = true
 			}

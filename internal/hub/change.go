@@ -244,11 +244,10 @@ func (r changeWorkspaces) Workspace(ctx context.Context, q change.Querier, slug 
 			*dst = *src
 		}
 	}
-	settings := r.settings.EffectiveSettings(w.Settings, w.DefaultBranch)
-	if on, ok := settings["changes.require_intent"].(bool); ok {
+	if on, ok := r.settings.EffectiveSetting(w.Settings, w.DefaultBranch, "changes.require_intent").(bool); ok {
 		out.RequireIntent = on
 	}
-	if on, ok := settings["changes.auto_restack"].(bool); ok {
+	if on, ok := r.settings.EffectiveSetting(w.Settings, w.DefaultBranch, "changes.auto_restack").(bool); ok {
 		out.AutoRestack = on
 	}
 	return out, true, nil

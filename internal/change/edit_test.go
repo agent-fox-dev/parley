@@ -644,7 +644,7 @@ func TestEdit_RetargetsOntoABranchItCannotLandOnAndSaysWhy(t *testing.T) {
 	w := newWorld(t)
 	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
 	first := gitrepotest.CommitOn(t, w.demo, "main", "main", "First\n", map[string]string{"f.txt": "f\n"})
-	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/main\n"+committer+data("Merge side\n")+
+	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/main\n"+gitrepotest.Committer+gitrepotest.Data("Merge side\n")+
 		"from "+first+"\nmerge "+side+"\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}

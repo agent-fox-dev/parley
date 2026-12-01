@@ -15,6 +15,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/audit"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/telemetry"
@@ -65,7 +66,7 @@ func newFilterWorld(t *testing.T) *filterWorld {
 	const runA, runB = "20260601_120000_aaaaaa", "20260601_120000_bbbbbb"
 	const session = "5e551011-0000-4000-8000-00000000000a"
 	ws := func(slug string) *string { return &slug }
-	w.hubEvent(t, "hl", sec(10), event.Input{Type: "parley.change.land", Workspace: ws("ws1"), ResourceType: "change", ResourceID: "c1", SessionID: ptr(session)})
+	w.hubEvent(t, "hl", sec(10), event.Input{Type: "parley.change.land", Workspace: ws("ws1"), ResourceType: "change", ResourceID: "c1", SessionID: new(session)})
 	w.hubEvent(t, "ho", sec(11), event.Input{Type: "parley.change.open", Workspace: ws("ws1"), ActorType: event.ActorAPIKey, ActorID: &alice, ResourceType: "change", ResourceID: "c2"})
 	w.hubEvent(t, "hs", sec(12), event.Input{Type: "parley.workspace.sync", Workspace: ws("ws1"), ActorType: event.ActorPAT, ActorID: &bob, ResourceType: "workspace", ResourceID: "ws1"})
 	w.hubEvent(t, "hf", sec(13), event.Input{Type: "parley.change.land", Workspace: ws("ws1--f1"), ActorType: event.ActorForge, ResourceType: "change", ResourceID: "c3"})
@@ -221,7 +222,7 @@ func filtersRefuseAWorkspaceNotRead(t *testing.T, f *filterWorld) {
 	for _, c := range cases {
 		status, body := w.Call(t, http.MethodGet, "/api/v1/audit?workspace="+c.slug, c.credential, nil)
 		if c.want == nil {
-			if status != http.StatusNotFound || errorOf(t, body) != "not_found" || !strings.Contains(string(body), `"workspace not found"`) {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, body) != "not_found" || !strings.Contains(string(body), `"workspace not found"`) {
 				t.Errorf("%s, %s: %d %s, want 404 not_found workspace not found", c.caller, c.slug, status, body)
 			}
 			if refusal != nil && string(body) != string(refusal) {

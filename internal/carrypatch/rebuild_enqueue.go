@@ -149,7 +149,7 @@ func (c *Component) rebuildOption(ws workspace.Workspace, given *string, key, de
 	if c.d.Settings == nil {
 		return def
 	}
-	if v, ok := c.d.Settings.EffectiveSettings(ws.Settings, ws.DefaultBranch)[key].(string); ok && v != "" {
+	if v, ok := c.d.Settings.EffectiveSetting(ws.Settings, ws.DefaultBranch, key).(string); ok && v != "" {
 		return v
 	}
 	return def

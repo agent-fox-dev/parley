@@ -86,9 +86,7 @@ func (s *Service) RegisterCloneObserver(o CloneObserver) {
 	if o == nil {
 		return
 	}
-	s.clonedMu.Lock()
-	defer s.clonedMu.Unlock()
-	s.cloneObservers = append(s.cloneObservers, o)
+	s.cloneObservers.Add(o)
 }
 
 // postCloneStep is the step registered for mode, nil without one.
@@ -324,9 +322,7 @@ func cloneBranch(ctx context.Context, repo *gitrepo.Repo, given *string, branche
 // and its error logged, and the workspace becomes ready all the same. Only
 // a failure of the write or of a savepoint is returned.
 func (s *Service) becomeReady(ctx context.Context, w Workspace) error {
-	s.clonedMu.RLock()
-	observers := slices.Clone(s.cloneObservers)
-	s.clonedMu.RUnlock()
+	observers := s.cloneObservers.All()
 	return s.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		if err := UpdateClone(ctx, tx, w.Slug, CloneFields{
 			Status: StatusReady, DefaultBranch: w.DefaultBranch, HeadSHA: w.HeadSHA,

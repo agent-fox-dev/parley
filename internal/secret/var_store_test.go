@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 )
 
@@ -44,7 +45,7 @@ func TestCreateVars_StoresAKeyOnceAgainstAConcurrentCreate(t *testing.T) {
 			continue
 		}
 		loser := answers[1-winner]
-		if typ, _ := errorOf(t, loser); loser.status != http.StatusConflict || typ != "conflict" {
+		if typ, _ := hubtest.ErrorOf(t, loser.body); loser.status != http.StatusConflict || typ != "conflict" {
 			t.Errorf("round %d: the other request = %d %s, want 409 conflict", round, loser.status, loser.body)
 		}
 		if got := w.storedVars(t, secret.ScopeWorkspace, slug); !slices.Equal(got, won[winner]) {

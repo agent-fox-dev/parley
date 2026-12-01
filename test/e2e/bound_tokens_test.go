@@ -37,17 +37,6 @@ func startBoundTokensHub(t *testing.T, cfg hubtest.Config) *hubtest.Hub {
 	return hubtest.StartWith(t, cfg)
 }
 
-// errorType is the error_type of an error envelope, "" for any other body.
-func errorType(body []byte) string {
-	var e struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	_ = json.Unmarshal(body, &e)
-	return e.Error.ErrorType
-}
-
 // logRecord is the first line of the hub's log with the message msg whose
 // members hold every member of want, or nil.
 func logRecord(h *hubtest.Hub, msg string, want map[string]any) map[string]any {

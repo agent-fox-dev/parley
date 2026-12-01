@@ -117,7 +117,7 @@ func (c *Component) fromOrigin(w workspace.Workspace) bool {
 	if c.d.Settings == nil {
 		return false
 	}
-	source, _ := c.d.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)[patchBranchSourceKey].(string)
+	source, _ := c.d.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, patchBranchSourceKey).(string)
 	return source == "origin"
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
@@ -98,7 +99,7 @@ func (f *fixture) open() {
 	}
 	f.t.Cleanup(func() { st.Close() })
 	f.store = st
-	f.hubEvents, err = event.New(event.Deps{Store: st, Clock: event.SystemClock(nil)})
+	f.hubEvents, err = event.New(event.Deps{Store: st, Clock: clock.System(nil)})
 	if err != nil {
 		f.t.Fatalf("bind the event component: %v", err)
 	}
@@ -298,20 +299,6 @@ func firstOf(t testing.TB, raw []byte, key string) json.RawMessage {
 		t.Fatalf("%s has no %s", raw, key)
 	}
 	return list[0]
-}
-
-// errorType is the error_type of the error answer raw.
-func errorType(t testing.TB, raw []byte) string {
-	t.Helper()
-	var body struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("body %s: %v", raw, err)
-	}
-	return body.Error.ErrorType
 }
 
 // deref is *p, or "" for nil.
@@ -701,11 +688,6 @@ func (b *changeBook) readCount() int {
 	defer b.mu.Unlock()
 	return b.reads
 }
-
-const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-
-// data is a fast-import data command for s.
-func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 
 // commit is gitrepotest.CommitOn with the branch's name as the message.
 func commit(t testing.TB, dir, branch, from string, files map[string]string) string {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
@@ -98,7 +99,7 @@ func (c *Component) Stack(ctx context.Context, ch Change) (Stack, error) {
 	}
 	// The token's binding is attached to the request's context, which is
 	// all an expander is given.
-	fork, confined := confinedTo((&http.Request{}).WithContext(ctx))
+	fork, confined := access.ConfinedFork((&http.Request{}).WithContext(ctx))
 	s := Stack{TargetBranch: ch.TargetBranch, Changes: []StackSummary{}}
 	for _, n := range numbers {
 		each := ch

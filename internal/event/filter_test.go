@@ -73,7 +73,7 @@ func TestFilters_SameOnStreamAndLog(t *testing.T) {
 	w := newWorld(t)
 	session := "5b1f0c1e-8d2a-4c3b-9e4f-a0b1c2d3e4f5"
 	first := on("parley.change.open", "api")
-	first.SessionID = ptr(session)
+	first.SessionID = new(session)
 	w.emitTx(first, on("parley.change.land", "api"), on("parley.claim.create", "web"), on("parley.changeset.x", "api"))
 
 	for _, tc := range []struct {

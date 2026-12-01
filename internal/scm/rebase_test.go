@@ -24,18 +24,18 @@ import (
 // and k2 on top of m1; gone deletes a.txt on top of m1; picks is m2 with
 // t1.txt and t2.txt added as topic adds them; merged merges clash into
 // topic; behind is at m1, as is the tag v1.
-const rebaseStream = "commit refs/heads/main\nmark :1\n" + testCommitter + "data 2\nm1\nM 100644 inline a.txt\ndata 8\none\ntwo\n\n" +
-	"commit refs/heads/main\nmark :2\n" + testCommitter + "data 2\nm2\nfrom :1\nM 100644 inline a.txt\ndata 8\nONE\ntwo\n\n" +
-	"commit refs/heads/topic\nmark :3\nauthor Ann <ann@example.invalid> 1600000000 +0200\n" + testCommitter +
+const rebaseStream = "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 2\nm1\nM 100644 inline a.txt\ndata 8\none\ntwo\n\n" +
+	"commit refs/heads/main\nmark :2\n" + gitrepotest.Committer + "data 2\nm2\nfrom :1\nM 100644 inline a.txt\ndata 8\nONE\ntwo\n\n" +
+	"commit refs/heads/topic\nmark :3\nauthor Ann <ann@example.invalid> 1600000000 +0200\n" + gitrepotest.Committer +
 	"data 3\nt1\n\nfrom :1\nM 100644 inline t1.txt\ndata 3\nt1\n\n" +
-	"commit refs/heads/topic\nmark :4\nauthor Bob <bob@example.invalid> 1600000100 -0500\n" + testCommitter +
+	"commit refs/heads/topic\nmark :4\nauthor Bob <bob@example.invalid> 1600000100 -0500\n" + gitrepotest.Committer +
 	"data 9\nt2\n\nbody\nM 100644 inline t2.txt\ndata 3\nt2\n\n" +
-	"commit refs/heads/clash\nmark :5\n" + testCommitter + "data 2\nk1\nfrom :1\nM 100644 inline a.txt\ndata 8\nuno\ntwo\n\n" +
-	"commit refs/heads/clash\nmark :6\n" + testCommitter + "data 2\nk2\nM 100644 inline k.txt\ndata 2\nk\n\n" +
-	"commit refs/heads/gone\n" + testCommitter + "data 2\ng1\nfrom :1\nD a.txt\n\n" +
-	"commit refs/heads/picks\n" + testCommitter + "data 2\np1\nfrom :2\nM 100644 inline t1.txt\ndata 3\nt1\n\n" +
-	"commit refs/heads/picks\n" + testCommitter + "data 2\np2\nM 100644 inline t2.txt\ndata 3\nt2\n\n" +
-	"commit refs/heads/merged\n" + testCommitter + "data 2\nmg\nfrom :4\nmerge :6\nM 100644 inline k.txt\ndata 2\nk\n\n" +
+	"commit refs/heads/clash\nmark :5\n" + gitrepotest.Committer + "data 2\nk1\nfrom :1\nM 100644 inline a.txt\ndata 8\nuno\ntwo\n\n" +
+	"commit refs/heads/clash\nmark :6\n" + gitrepotest.Committer + "data 2\nk2\nM 100644 inline k.txt\ndata 2\nk\n\n" +
+	"commit refs/heads/gone\n" + gitrepotest.Committer + "data 2\ng1\nfrom :1\nD a.txt\n\n" +
+	"commit refs/heads/picks\n" + gitrepotest.Committer + "data 2\np1\nfrom :2\nM 100644 inline t1.txt\ndata 3\nt1\n\n" +
+	"commit refs/heads/picks\n" + gitrepotest.Committer + "data 2\np2\nM 100644 inline t2.txt\ndata 3\nt2\n\n" +
+	"commit refs/heads/merged\n" + gitrepotest.Committer + "data 2\nmg\nfrom :4\nmerge :6\nM 100644 inline k.txt\ndata 2\nk\n\n" +
 	"reset refs/heads/behind\nfrom :1\n\nreset refs/tags/v1\nfrom :1\n\n"
 
 // rebaseWorld is a writeWorld with the workspace rb of the owner, its

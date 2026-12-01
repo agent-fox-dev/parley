@@ -265,10 +265,9 @@ func str(s *string) string {
 // trust.
 type patchHub struct {
 	*addHub
-	rebuilds    *recordingRebuilds
-	secretReads atomic.Int64
-	failEvents  atomic.Bool
-	origins     *originSecrets
+	rebuilds   *recordingRebuilds
+	failEvents atomic.Bool
+	origins    *originSecrets
 
 	// caBundle is the file GIT_SSL_CAINFO names for the hub's git; cas are
 	// the certificates it holds.
@@ -299,7 +298,7 @@ func startPatchHub(t *testing.T, adjust ...func(d *carrypatch.Deps)) *patchHub {
 			c.AdjustCarryPatch(func(d *carrypatch.Deps) {
 				h.repoPath = d.RepoPath
 				h.origins = &originSecrets{SecretReader: d.Secrets, tokens: map[string]string{}, fail: map[string]error{}, reads: map[string]int{}}
-				d.Secrets = countingSecrets{SecretReader: h.origins, n: &h.secretReads}
+				d.Secrets = h.origins
 				d.Events = failingEmitter{Emitter: d.Events, fail: &h.failEvents}
 				d.Git.Env = append(slices.Clone(d.Git.Env), "GIT_SSL_CAINFO="+h.caBundle)
 				for _, fn := range adjust {
@@ -600,6 +599,17 @@ func (s *originSecrets) readsOf(slug string) int {
 	return s.reads[slug]
 }
 
+// total is how often the secrets of any workspace were read.
+func (s *originSecrets) total() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.reads {
+		n += r
+	}
+	return n
+}
+
 func (s *originSecrets) Get(ctx context.Context, scope secret.Scope, scopeID, name string) (string, bool, error) {
 	s.mu.Lock()
 	token, set := s.tokens[scopeID]
@@ -690,17 +700,6 @@ func (r *recordingRebuilds) callsOf(slug string) []rebuildCall {
 		}
 	}
 	return out
-}
-
-// countingSecrets is a secret reader that counts its reads.
-type countingSecrets struct {
-	workspace.SecretReader
-	n *atomic.Int64
-}
-
-func (s countingSecrets) Get(ctx context.Context, scope secret.Scope, scopeID, name string) (string, bool, error) {
-	s.n.Add(1)
-	return s.SecretReader.Get(ctx, scope, scopeID, name)
 }
 
 // eventCount is the number of events the hub stored.
@@ -1298,7 +1297,6 @@ type histCommit struct {
 // rather than one git process per object, and returns their ids in order.
 func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 	t.Helper()
-	data := func(content string) string { return fmt.Sprintf("data %d\n%s\n", len(content), content) }
 	var s strings.Builder
 	for i, c := range commits {
 		// Each commit has a branch of its own, so that a root commit has no
@@ -1307,7 +1305,7 @@ func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 		if msg == "" {
 			msg = fmt.Sprintf("c%d", i)
 		}
-		fmt.Fprintf(&s, "commit refs/history/%d\nmark :%d\ncommitter T <t@example.invalid> 1700000000 +0000\n%s", i, i+1, data(msg+"\n"))
+		fmt.Fprintf(&s, "commit refs/history/%d\nmark :%d\n%s%s", i, i+1, gitrepotest.Committer, gitrepotest.Data(msg+"\n"))
 		switch {
 		case c.from >= 0:
 			fmt.Fprintf(&s, "from :%d\n", c.from+1)
@@ -1315,7 +1313,7 @@ func writeHistory(t *testing.T, dir string, commits []histCommit) []string {
 			fmt.Fprintf(&s, "from %s\n", c.parent)
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.files)) {
-			fmt.Fprintf(&s, "M 100644 inline %s\n%s", name, data(c.files[name]))
+			fmt.Fprintf(&s, "M 100644 inline %s\n%s", name, gitrepotest.Data(c.files[name]))
 		}
 		for _, name := range c.deleted {
 			fmt.Fprintf(&s, "D %s\n", name)

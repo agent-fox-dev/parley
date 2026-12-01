@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/sandbox/runtime"
@@ -75,18 +76,8 @@ func providerName(id, name string) string { return id + "-" + name }
 // ProvisionBound.
 var errProvisionTimeout = fmt.Errorf("the provisioning did not end within %s", ProvisionBound)
 
-// Timer is a timer of the hub's clock: C delivers once when it fires, and
-// Stop stops it, reporting whether it had not fired yet.
-type Timer interface {
-	C() <-chan time.Time
-	Stop() bool
-}
-
-// realTimer is a Timer on the real clock.
-type realTimer struct{ t *time.Timer }
-
-func (t realTimer) C() <-chan time.Time { return t.t.C }
-func (t realTimer) Stop() bool          { return t.t.Stop() }
+// Timer is a timer of the hub's clock.
+type Timer = clock.Timer
 
 // newTimer returns a timer of d on the clock Deps.NewTimer gives, the real
 // clock without one.
@@ -94,7 +85,7 @@ func (s *Service) newTimer(d time.Duration) Timer {
 	if s.deps.NewTimer != nil {
 		return s.deps.NewTimer(d)
 	}
-	return realTimer{time.NewTimer(d)}
+	return clock.System(nil).NewTimer(d)
 }
 
 // WorkspaceRuleProvider gives the workspace sandbox rules of a repository:

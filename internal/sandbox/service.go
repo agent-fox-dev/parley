@@ -10,6 +10,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/config"
 	"github.com/agent-fox-dev/parley/internal/sandbox/runtime"
 	"github.com/agent-fox-dev/parley/internal/scrub"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // RuntimeDeps is what a RuntimeFactory builds a client with besides the
@@ -92,7 +93,7 @@ type Service struct {
 	// logs is what the log collector tells the reads of the stored logs.
 	logs logState
 	// observers are told of each operation on a sandbox once it ended.
-	observers observers
+	observers store.Registry[Observer]
 	// checkpointLimit is the size in bytes above which a checkpoint leaves
 	// an untracked file out; 0 for CheckpointFileLimit.
 	checkpointLimit atomic.Int64

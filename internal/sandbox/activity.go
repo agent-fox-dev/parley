@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/event"
@@ -125,29 +123,18 @@ func (o Operation) MarshalJSON() ([]byte, error) {
 // logged and changes nothing else.
 type Observer func(ctx context.Context, op Operation) error
 
-// observers is the list of observers, safe for concurrent registration.
-type observers struct {
-	mu   sync.Mutex
-	list []Observer
-}
-
 // RegisterObserver adds fn to the observers of the operations on sandboxes,
 // which are called in the order they were registered. A package registers
 // while the hub composes or in a start hook; the telemetry recorder of
 // sandbox use is one.
 func (s *Service) RegisterObserver(fn Observer) {
-	s.observers.mu.Lock()
-	defer s.observers.mu.Unlock()
-	s.observers.list = append(s.observers.list, fn)
+	s.observers.Add(fn)
 }
 
 // notify calls every observer once with op. An observer that fails or
 // panics is logged, and the next is called all the same.
 func (s *Service) notify(ctx context.Context, op Operation) {
-	s.observers.mu.Lock()
-	list := slices.Clone(s.observers.list)
-	s.observers.mu.Unlock()
-	for _, fn := range list {
+	for _, fn := range s.observers.All() {
 		s.observe(ctx, fn, op)
 	}
 }

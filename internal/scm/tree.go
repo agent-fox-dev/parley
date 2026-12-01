@@ -67,7 +67,7 @@ func (c *Component) listTree(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	recursive, err := boolParam(q, "recursive", false)
+	recursive, err := server.BoolParam(q, "recursive", false)
 	if err != nil {
 		return err
 	}

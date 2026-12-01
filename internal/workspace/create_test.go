@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -41,7 +42,7 @@ func TestCreate_AnswersScopeAndAdminTokenRefusalsBeforeTheBody(t *testing.T) {
 	}{{"a valid body", valid("refused")}, {"an empty body", map[string]any{}}} {
 		for _, c := range refused {
 			a := w.create(t, c.cred, body.body)
-			if a.status != http.StatusForbidden || a.errorType(t) != c.errorType {
+			if a.status != http.StatusForbidden || hubtest.ErrorType(t, a.body) != c.errorType {
 				t.Errorf("%s with %s = %d %s, want 403 %s", c.name, body.name, a.status, a.body, c.errorType)
 			}
 			if n, ev := w.workspaces(t), len(w.eventsOf(t, createEvent)); n != 0 || ev != 0 {
@@ -175,7 +176,7 @@ func TestCreate_RefusesASlugInUseWithoutTouchingTheWorkspace(t *testing.T) {
 		for _, c := range []struct{ name, cred string }{{"its owner", w.uKey}, {"another user", w.vKey}} {
 			body := valid("demo")
 			body["git_pat"] = "tok-123"
-			if a := w.create(t, c.cred, body); a.status != http.StatusConflict || a.errorType(t) != "conflict" {
+			if a := w.create(t, c.cred, body); a.status != http.StatusConflict || hubtest.ErrorType(t, a.body) != "conflict" {
 				t.Errorf("%s: %s = %d %s, want 409 conflict", when, c.name, a.status, a.body)
 			}
 		}
@@ -328,7 +329,7 @@ func TestCreate_RefusesAnInvalidBodyNamingTheFirstMemberRefused(t *testing.T) {
 		delete(body, c.drop)
 		before := w.footprint(t)
 		a := w.create(t, w.uKey, body)
-		if errorType, message := a.refusal(t); a.status != http.StatusBadRequest || errorType != "invalid_request" || !strings.HasPrefix(message, c.prefix) {
+		if errorType, message := hubtest.ErrorOf(t, a.body); a.status != http.StatusBadRequest || errorType != "invalid_request" || !strings.HasPrefix(message, c.prefix) {
 			t.Errorf("%s = %d %s, want 400 invalid_request with a message starting %q", c.name, a.status, a.body, c.prefix)
 		}
 		if after := w.footprint(t); after != before {
@@ -430,7 +431,7 @@ func TestCreate_RecordsTheWorkspaceInTheOrgItNames(t *testing.T) {
 		{"the slug of an org U is not in", "beta", http.StatusForbidden, "forbidden"},
 	} {
 		before := w.footprint(t)
-		if a := post(c.orgID, "taken"); a.status != c.status || a.errorType(t) != c.errorType {
+		if a := post(c.orgID, "taken"); a.status != c.status || hubtest.ErrorType(t, a.body) != c.errorType {
 			t.Errorf("%s = %d %s, want %d %s", c.name, a.status, a.body, c.status, c.errorType)
 		}
 		if after := w.footprint(t); after != before {
@@ -491,7 +492,7 @@ func TestCreate_RollsBackEveryWriteWhenOneFails(t *testing.T) {
 		slug := fmt.Sprintf("demo-%d", i)
 		body := valid(slug)
 		body["git_pat"] = "tok-123"
-		if a := w.create(t, w.uKey, body); a.status != http.StatusInternalServerError || a.errorType(t) != "internal" {
+		if a := w.create(t, w.uKey, body); a.status != http.StatusInternalServerError || hubtest.ErrorType(t, a.body) != "internal" {
 			t.Errorf("a failed %s = %d %s, want 500 internal", fault, a.status, a.body)
 		}
 		before.originCalls++

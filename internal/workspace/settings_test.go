@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -94,6 +95,33 @@ func TestSettings_DefaultsProtectedBranchesToTheDefaultBranch(t *testing.T) {
 		got, err := json.Marshal(r.EffectiveSettings(stored, c.defaultBranch)["protected_branches"])
 		if err != nil || string(got) != c.want {
 			t.Errorf("%s: protected_branches = %s (%v), want %s", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestSettings_OneKeyReadsAsAmongAllKeys(t *testing.T) {
+	t.Parallel()
+	r := settingKeys(t)
+	for _, c := range []struct {
+		name          string
+		stored        map[string]json.RawMessage
+		defaultBranch *string
+	}{
+		{"nothing stored, main", nil, new("main")},
+		{"nothing stored, no default branch", nil, nil},
+		{"values stored, one that does not decode", map[string]json.RawMessage{
+			"land.strategy": json.RawMessage(`"squash"`), "protected_branches": json.RawMessage(`["release/*"]`),
+			"audit_fetches": json.RawMessage(`"yes"`),
+		}, new("trunk")},
+	} {
+		all := r.EffectiveSettings(c.stored, c.defaultBranch)
+		for name, want := range all {
+			if got := r.EffectiveSetting(c.stored, c.defaultBranch, name); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %s = %#v, want %#v", c.name, name, got, want)
+			}
+		}
+		if got := r.EffectiveSetting(c.stored, c.defaultBranch, "no_such_key"); got != nil {
+			t.Errorf("%s: an unregistered key = %#v, want nil", c.name, got)
 		}
 	}
 }
@@ -292,7 +320,7 @@ func TestSettings_ApplyToACreateFromTheDefaults(t *testing.T) {
 	}
 	bad := w.create(t, w.uKey, map[string]any{"slug": "demo2", "git_url": "https://git.example/x/demo2",
 		"settings": map[string]any{"land.strategy": "merge"}})
-	if bad.status != http.StatusBadRequest || bad.errorType(t) != "invalid_request" {
+	if bad.status != http.StatusBadRequest || hubtest.ErrorType(t, bad.body) != "invalid_request" {
 		t.Errorf("an invalid settings value = %d %s, want 400 invalid_request", bad.status, bad.body)
 	}
 	if a := w.get(t, w.uKey, "demo2"); a.status != http.StatusNotFound {

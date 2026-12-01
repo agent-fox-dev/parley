@@ -315,21 +315,6 @@ func (w *world) varEventsAfter(t *testing.T, seq int64) ([]event.Record, int64) 
 // valueOf is the value seed stores under key: text no answer may hold.
 func valueOf(key string) string { return "sv-" + key + "-6f1d0c9a" }
 
-// errorOf decodes the error envelope of a.
-func errorOf(t *testing.T, a answer) (errorType, message string) {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-			Message   string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(a.body, &env); err != nil {
-		t.Fatalf("decode the error envelope %s: %v", a.body, err)
-	}
-	return env.Error.ErrorType, env.Error.Message
-}
-
 // page is a decoded list answer.
 type page struct {
 	Items      []map[string]json.RawMessage `json:"items"`
@@ -425,8 +410,6 @@ func noneHolds(t *testing.T, sources, needles map[string][]byte) {
 		}
 	}
 }
-
-func ptr(s string) *string { return &s }
 
 // equalPtr reports whether a and b are both nil or point to equal strings.
 func equalPtr(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
@@ -652,7 +635,7 @@ func wantError(t *testing.T, what string, a answer, status int, typ, msg string)
 		t.Errorf("%s = %d %.300s, want %d %s", what, a.status, a.body, status, typ)
 		return
 	}
-	if gotType, got := errorOf(t, a); gotType != typ || msg != "" && got != msg {
+	if gotType, got := hubtest.ErrorOf(t, a.body); gotType != typ || msg != "" && got != msg {
 		t.Errorf("%s = %s %q, want %s %q", what, gotType, got, typ, msg)
 	}
 }

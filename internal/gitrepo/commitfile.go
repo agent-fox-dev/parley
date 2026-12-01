@@ -199,7 +199,13 @@ func gitLayout(raw []byte) bool {
 // lowerIDLine reports whether line is key followed by a full lower-case id.
 func lowerIDLine(line, key string) bool {
 	id, ok := strings.CutPrefix(line, key)
-	return ok && len(id) == idLen && strings.Trim(id, "0123456789abcdef") == ""
+	return ok && IsCommitID(id)
+}
+
+// IsCommitID reports whether s is a full commit id as the hub's
+// repositories name their objects: forty lower-case hexadecimal digits.
+func IsCommitID(s string) bool {
+	return len(s) == idLen && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // read is the kind, as a pack entry gives it, and the content of the object

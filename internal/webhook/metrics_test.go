@@ -57,10 +57,10 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 	twice := w.subscribe(t, demo, map[string]any{"url": newInbox(t, flaky.answer).url(), "types": []string{"parley.test.twice"}})
 	w.emit(t, demo, "parley.test.twice", "")
 	first := w.retrying(t, twice, 1)
-	w.clock.advance(timeAt(first.nextAttemptAt.Int64).Sub(w.clock.Now()))
+	w.clock.Advance(timeAt(first.nextAttemptAt.Int64).Sub(w.clock.Now()))
 	second := w.retrying(t, twice, 2)
 	flaky.set(http.StatusOK)
-	w.clock.advance(timeAt(second.nextAttemptAt.Int64).Sub(w.clock.Now()))
+	w.clock.Advance(timeAt(second.nextAttemptAt.Int64).Sub(w.clock.Now()))
 	hubtest.Eventually(t, "the third attempt to deliver the event", func() bool { return w.settled(t, twice) })
 
 	// Given up a day after its first attempt.
@@ -75,12 +75,12 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 
 	// A successful ping, a failed ping and a failed redelivery.
 	if status, raw := w.Call(t, http.MethodPost, hookPath(demo, atOnce)+"/ping", w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "succeeded" {
+		hubtest.Decode(t, raw)["status"] != "succeeded" {
 		t.Fatalf("ping = %d %s, want 200 succeeded", status, raw)
 	}
 	unreachable := w.subscribe(t, demo, map[string]any{"url": closedURL(t), "types": []string{"parley.test.never"}})
 	if status, raw := w.Call(t, http.MethodPost, hookPath(demo, unreachable)+"/ping", w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "failed" {
+		hubtest.Decode(t, raw)["status"] != "failed" {
 		t.Fatalf("ping of an unreachable receiver = %d %s, want 200 failed", status, raw)
 	}
 	quick.set(http.StatusInternalServerError)
@@ -91,7 +91,7 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 		}
 	}
 	if status, raw := w.Call(t, http.MethodPost, redeliverPath(atOnce, event), w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "failed" {
+		hubtest.Decode(t, raw)["status"] != "failed" {
 		t.Fatalf("redeliver to a failing receiver = %d %s, want 200 failed", status, raw)
 	}
 

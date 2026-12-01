@@ -131,10 +131,10 @@ func transcriptItemOf(tr trace) transcriptItem {
 		Timestamp: tr.Timestamp,
 		position:  transcriptPosition{Timestamp: tr.Timestamp.stored(), ID: tr.ID},
 	}
-	if s, ok := jsonString(data["content"]); ok {
+	if s, ok := server.JSONString(data["content"]); ok {
 		it.Content = s
 	}
-	if s, ok := jsonString(data["tool_name"]); ok {
+	if s, ok := server.JSONString(data["tool_name"]); ok {
 		it.ToolName = &s
 	}
 	if tr.Sequence != nil {
@@ -143,14 +143,3 @@ func transcriptItemOf(tr trace) transcriptItem {
 	return it
 }
 
-// jsonString reports whether raw is a JSON string and returns its value.
-func jsonString(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 || raw[0] != '"' {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", false
-	}
-	return s, true
-}

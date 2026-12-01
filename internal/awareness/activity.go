@@ -356,8 +356,8 @@ func activityQueryOf(v url.Values, now time.Time) (ActivityQuery, error) {
 		Since: now.Add(-defaultSince)}
 	if v.Has("since") {
 		s := v.Get("since")
-		if isCommitID(s) {
-			q.SinceCommit = strings.ToLower(s)
+		if id := strings.ToLower(s); gitrepo.IsCommitID(id) {
+			q.SinceCommit = id
 		} else if q.Since, err = time.Parse(time.RFC3339, s); err != nil {
 			return ActivityQuery{}, server.InvalidRequest(
 				"since must be a commit id of 40 hexadecimal characters or an RFC 3339 timestamp, not " + s)
@@ -371,10 +371,4 @@ func activityQueryOf(v url.Values, now time.Time) (ActivityQuery, error) {
 		q.ExcludeChange = n
 	}
 	return q, nil
-}
-
-// isCommitID reports whether s is a full commit id: exactly 40 hexadecimal
-// characters.
-func isCommitID(s string) bool {
-	return len(s) == 40 && strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
 }

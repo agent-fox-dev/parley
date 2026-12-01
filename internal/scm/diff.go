@@ -121,7 +121,7 @@ func readDiffQuery(r *http.Request) (diffQuery, error) {
 		d.context = n
 	}
 	var err error
-	d.patches, err = boolParam(q, "patches", true)
+	d.patches, err = server.BoolParam(q, "patches", true)
 	return d, err
 }
 

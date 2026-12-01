@@ -113,7 +113,7 @@ func (c *Component) autoRebuildAfterSync(ctx context.Context, ws workspace.Works
 	if now, found, err := workspace.BySlug(ctx, c.d.Store.Main(), ws.Slug); err == nil && found {
 		ws = now
 	}
-	on, isBool := c.d.Settings.EffectiveSettings(ws.Settings, ws.DefaultBranch)[autoRebuildAfterSyncKey].(bool)
+	on, isBool := c.d.Settings.EffectiveSetting(ws.Settings, ws.DefaultBranch, autoRebuildAfterSyncKey).(bool)
 	return on || !isBool
 }
 

@@ -19,7 +19,7 @@ import (
 
 func TestWorkspaceRuleProvider_RecordsTheHoldingWorkspacesRulesOnANewSandbox(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	h.repository(t, "held", workspace.StatusReady)
 	h.fork(t, "held--a", "held", recordStart.Add(24*time.Hour), nil)
 	h.repository(t, "empty", workspace.StatusReady)
@@ -76,7 +76,7 @@ func TestWorkspaceRuleProvider_RecordsTheHoldingWorkspacesRulesOnANewSandbox(t *
 
 func TestComposePolicy_ComposesTheBasePolicyTheProtectedRulesAndTheAddedRulesInOrder(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	ctx := context.Background()
 	const ruleA, ruleB, ruleC = `{"host":"a.test","port":443}`, `{"host":"b.test","port":443}`, `{"host":"c.test","port":80}`
 	withHub := func(id, slug string) []any { return []any{hubRule(id, slug), credentialRule(id, "model")} }
@@ -162,7 +162,7 @@ func TestComposePolicy_ComposesTheBasePolicyTheProtectedRulesAndTheAddedRulesInO
 
 func TestComposePolicy_KeepsTheWorkspaceRulesRecordedAtCreationForTheSandboxsLife(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	h.repository(t, "keep", workspace.StatusReady)
 	r1 := h.saveRule(t, "keep", "", `{"host":"deleted.test"}`, recordStart.Add(-time.Hour))
 	s := h.readyIn(t, "keep", map[string]any{"profile": "agent"})
@@ -192,7 +192,7 @@ func TestComposePolicy_KeepsTheWorkspaceRulesRecordedAtCreationForTheSandboxsLif
 // A row steers the runtime for the time it runs, so none runs in parallel.
 func TestComposePolicy_FailsAProfileWhoseBasePolicyRefersToTheHubCredential(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	h.repository(t, "base", workspace.StatusReady)
 	for _, tc := range []struct {
 		profile string
@@ -241,7 +241,7 @@ func TestComposePolicy_FailsAProfileWhoseBasePolicyRefersToTheHubCredential(t *t
 // A row steers the runtime for the time it runs, so none runs in parallel.
 func TestComposePolicy_NamesTheProfileOrTheRuleTheRuntimeRejects(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	h.repository(t, "names", workspace.StatusReady)
 	var r []sandbox.SandboxRule
 	for i, host := range []string{"one.test", "two.test", "three.test"} {
@@ -306,7 +306,7 @@ func TestComposePolicy_NamesTheProfileOrTheRuleTheRuntimeRejects(t *testing.T) {
 
 func TestComposePolicy_ComposesARestoredSandboxFromTheWorkspaceRulesAndNoneOfItsSourcesApprovals(t *testing.T) {
 	t.Parallel()
-	h := startPolicyWorld(t, "")
+	h := startPolicyWorld(t)
 	h.svc.RegisterRestorer(&stubRestorer{hooks: h.hooks})
 	src := h.seedIn(t, "demo--t1", json.RawMessage(`{"ok":true,"refs":[{"branch":"t1","sha":"`+h.base+`","dirty":false}]}`))
 	own := h.saveApproved(t, src, `{"host":"source-only.test"}`, recordStart)

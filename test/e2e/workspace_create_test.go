@@ -242,12 +242,7 @@ func TestWorkspaceCreate_ADeveloperRegistersAPrivateRepositoryWithAToken(t *test
 
 	status, body = h.Call(t, http.MethodPost, "/api/v1/workspaces", h.key,
 		map[string]any{"slug": "priv2", "git_url": origin.URL(), "git_pat": "wrong"})
-	var refusal struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(body, &refusal); err != nil || status != http.StatusBadRequest || refusal.Error.ErrorType != "credential_check_failed" {
+	if status != http.StatusBadRequest || errorType(body) != "credential_check_failed" {
 		t.Errorf("create priv2 with a wrong token = %d %s, want 400 credential_check_failed", status, body)
 	}
 	if _, found, err := workspace.BySlug(context.Background(), h.Store.Main(), "priv2"); found || err != nil {

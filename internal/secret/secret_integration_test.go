@@ -304,7 +304,7 @@ func TestSecretsFromTheShell_StoreUpdateAndRemoveAWorkspaceSecret(t *testing.T) 
 	var types []string
 	for _, rec := range recs {
 		if strings.HasPrefix(rec.Type, "parley.secret.") {
-			if rec.ResourceID != "GIT_PAT" || !equalPtr(rec.Workspace, ptr("acme")) {
+			if rec.ResourceID != "GIT_PAT" || !equalPtr(rec.Workspace, new("acme")) {
 				t.Errorf("event %s is about %s in %v, want GIT_PAT in acme", rec.Type, rec.ResourceID, rec.Workspace)
 			}
 			types = append(types, rec.Type)
@@ -421,7 +421,7 @@ func TestOrgSecrets_AreSharedWhileAWorkspacesSecretsStayWithItsOwner(t *testing.
 		}
 		switch {
 		case s.want >= 400:
-			if et, _ := errorOf(t, a); et != s.errorType {
+			if et, _ := hubtest.ErrorOf(t, a.body); et != s.errorType {
 				t.Errorf("%s %s error_type = %s, want %s", s.method, s.path, et, s.errorType)
 			}
 		case s.want == http.StatusOK:

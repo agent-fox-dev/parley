@@ -323,7 +323,7 @@ func parseList(r *http.Request) (listQuery, error) {
 	if lq.workspace != slug {
 		lq.filter(`source_workspace = ?`, slug)
 	}
-	if fork, ok := confinedTo(r); ok {
+	if fork, ok := access.ConfinedFork(r); ok {
 		lq.filter(`source_workspace = ?`, fork)
 	}
 	lq.scoped, lq.scopedArgs = len(lq.where), len(lq.args)

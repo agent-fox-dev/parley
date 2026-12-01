@@ -68,13 +68,13 @@ func TestList_AnswersTheWorkspaceSubscriptionsInCreationOrder(t *testing.T) {
 		return id
 	}
 	want = append(want, created())
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	pair := []string{created(), created()}
 	slices.Sort(pair)
 	want = append(want, pair...)
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	want = append(want, created())
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	disabled := created()
 	want = append(want, disabled)
 	if _, err := w.Store.Main().Exec(`UPDATE webhook_subscriptions SET state = 'disabled' WHERE id = ?`, disabled); err != nil {
@@ -146,8 +146,8 @@ func TestList_AnswersTheWorkspaceSubscriptionsInCreationOrder(t *testing.T) {
 		if status != http.StatusBadRequest {
 			t.Fatalf("list state=paused = %d %s, want 400", status, raw)
 		}
-		if e := errorOf(t, raw); e["error_type"] != "invalid_request" {
-			t.Errorf("error_type = %v, want invalid_request", e["error_type"])
+		if et := hubtest.ErrorType(t, raw); et != "invalid_request" {
+			t.Errorf("error_type = %v, want invalid_request", et)
 		}
 	})
 
@@ -193,7 +193,7 @@ func TestGet_AnswersTheSubscriptionWithItsPendingEvents(t *testing.T) {
 		if status != http.StatusCreated {
 			t.Fatalf("create %s = %d %s, want 201", tc.name, status, raw)
 		}
-		subs[i], _ = decode(t, raw)["id"].(string)
+		subs[i], _ = hubtest.Decode(t, raw)["id"].(string)
 	}
 	pending := func(t *testing.T, id string) (any, map[string]any) {
 		t.Helper()
@@ -201,7 +201,7 @@ func TestGet_AnswersTheSubscriptionWithItsPendingEvents(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("get %s = %d %s, want 200", id, status, raw)
 		}
-		got := decode(t, raw)
+		got := hubtest.Decode(t, raw)
 		if _, ok := got["secret"]; ok {
 			t.Errorf("get %s answers a member secret", id)
 		}
@@ -329,7 +329,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 					t.Errorf("%s: %s = %d %s, want %d", caller.name, r.name, status, raw, r.ok)
 				}
 				if r.name == "create" && status == http.StatusCreated {
-					created, _ = decode(t, raw)["id"].(string)
+					created, _ = hubtest.Decode(t, raw)["id"].(string)
 				}
 			}
 		}
@@ -358,7 +358,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 					continue
 				}
 				status, raw := w.Call(t, r.method, r.path, caller.credential, r.body)
-				if status != caller.status || errorOf(t, raw)["error_type"] != caller.errorType {
+				if status != caller.status || hubtest.ErrorType(t, raw) != caller.errorType {
 					t.Errorf("%s: %s = %d %s, want %d %s", caller.name, r.name, status, raw, caller.status, caller.errorType)
 				}
 			}
@@ -391,7 +391,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 		} {
 			for _, r := range routeCalls(fork, "abc", "abc", map[string]any{"url": "ftp://x"}) {
 				status, raw := w.Call(t, r.method, r.path, caller.credential, r.body)
-				if status != http.StatusBadRequest || errorOf(t, raw)["error_type"] != "not_supported_on_fork" {
+				if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "not_supported_on_fork" {
 					t.Errorf("%s: %s = %d %s, want 400 not_supported_on_fork", caller.name, r.name, status, raw)
 				}
 			}
@@ -416,7 +416,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 		before := ofOther(w.webhookRows(t))
 		for _, r := range routeCalls(demo, "abc", delivery, nil)[2:] {
 			status, raw := w.Call(t, r.method, r.path, w.ownerKey, r.body)
-			if status != http.StatusBadRequest || errorOf(t, raw)["error_type"] != "invalid_request" {
+			if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 				t.Errorf("%s with id abc = %d %s, want 400 invalid_request", r.name, status, raw)
 			}
 		}
@@ -425,7 +425,7 @@ func TestAccess_LetsOnlyTheOwnerAndTheAdminTokenUseTheRoutes(t *testing.T) {
 		for i := range unknown {
 			s1, b1 := w.Call(t, unknown[i].method, unknown[i].path, w.ownerKey, unknown[i].body)
 			s2, b2 := w.Call(t, foreign[i].method, foreign[i].path, w.ownerKey, foreign[i].body)
-			if s1 != http.StatusNotFound || errorOf(t, b1)["error_type"] != "webhook_not_found" {
+			if s1 != http.StatusNotFound || hubtest.ErrorType(t, b1) != "webhook_not_found" {
 				t.Errorf("%s with an unknown id = %d %s, want 404 webhook_not_found", unknown[i].name, s1, b1)
 			}
 			if s2 != http.StatusNotFound || !bytes.Equal(b1, b2) {

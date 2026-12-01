@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -16,7 +17,7 @@ import (
 // not pass; the component reads them when it is called.
 func (c *Component) TTLField(_ workspace.Workspace, raw json.RawMessage) (workspace.ForkFieldWrite, error) {
 	var ttl string
-	if isNull(raw) || json.Unmarshal(raw, &ttl) != nil {
+	if server.IsNull(raw) || json.Unmarshal(raw, &ttl) != nil {
 		return nil, errors.New("must be a string")
 	}
 	at, err := ResolveTTL(ttl, c.deps.Now(), c.deps.Limits)

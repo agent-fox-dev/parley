@@ -90,13 +90,13 @@ func TestPing_SendsOneSignedTestDeliveryAndChangesNothingElse(t *testing.T) {
 				if status != http.StatusOK {
 					t.Fatalf("ping = %d %s, want 200", status, raw)
 				}
-				got := decode(t, raw)
+				got := hubtest.Decode(t, raw)
 				pingID, _ := got["id"].(string)
 				want := map[string]any{
 					"id": pingID, "seq": float64(0), "type": "parley.webhook.ping", "status": answer.outcome,
 					"attempts": float64(1), "response_code": answer.code, "error": answer.failure,
-					"duration_ms": got["duration_ms"], "created_at": w.clock.stamp(),
-					"last_attempt_at": w.clock.stamp(), "next_attempt_at": nil,
+					"duration_ms": got["duration_ms"], "created_at": w.stamp(),
+					"last_attempt_at": w.stamp(), "next_attempt_at": nil,
 				}
 				if !reflect.DeepEqual(got, want) || pingID == "" {
 					t.Errorf("ping record = %v\nwant          %v", got, want)
@@ -153,7 +153,7 @@ func TestPing_SendsOneSignedTestDeliveryAndChangesNothingElse(t *testing.T) {
 					t.Errorf("the pending delivery = %+v, want %+v", before[0], pending)
 				}
 
-				w.clock.advance(time.Hour)
+				w.clock.Advance(time.Hour)
 				if pending.id != "" {
 					w.retrying(t, id, 2)
 				}
@@ -272,7 +272,7 @@ func TestPingAndRedeliver_AnswerNotFoundWhenTheSubscriptionGoesMeanwhile(t *test
 			}
 			h.release()
 			got := <-answered
-			if got.status != http.StatusNotFound || errorOf(t, got.raw)["error_type"] != tc.errorType {
+			if got.status != http.StatusNotFound || hubtest.ErrorType(t, got.raw) != tc.errorType {
 				t.Errorf("%s = %d %s, want 404 %s", tc.call, got.status, got.raw, tc.errorType)
 			}
 		})

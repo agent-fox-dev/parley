@@ -152,12 +152,12 @@ func (c *Component) ingest(r *http.Request) (Outcome, error) {
 // the headers.
 func deliveryForge(ws workspace.Workspace, settings Settings, h http.Header) (issuex.Forge, bool) {
 	targets := []Target{TargetOrigin}
-	if ws.Mode == workspace.ModeCarryPatch {
+	if tracksUpstream(ws) {
 		targets = append(targets, TargetUpstream)
 	}
 	var first []ForgeKind
 	for _, t := range targets {
-		if kind, ok := targetForge(ws, t, settings); ok {
+		if _, _, kind, rerr := locate(ws, t, settings); rerr == nil {
 			first = append(first, kind)
 		}
 	}

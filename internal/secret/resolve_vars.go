@@ -11,6 +11,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // ResolvedVar is a variable a workspace runs with: the whole entry of the
@@ -48,24 +49,25 @@ func (c *Component) ResolveVars(ctx context.Context, slug string) ([]ResolvedVar
 	if r := c.readVars.Load(); r != nil {
 		read = *r
 	}
-	tx, err := c.deps.Store.Main().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("resolve the variables of %s: %w", slug, err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	seen := make(map[string]bool)
 	merged := []ResolvedVar{}
-	for _, s := range steps {
-		vars, err := read(ctx, tx, s.Scope, s.ScopeID)
-		if err != nil {
-			return nil, fmt.Errorf("resolve the variables of %s, %s scope: %w", slug, s.Origin, err)
-		}
-		for _, v := range vars {
-			if k := v.Position(); !seen[k] {
-				seen[k] = true
-				merged = append(merged, ResolvedVar{Variable: v, Origin: s.Origin})
+	err = store.ReadTx(ctx, c.deps.Store.Main(), func(tx *sql.Tx) error {
+		for _, s := range steps {
+			vars, err := read(ctx, tx, s.Scope, s.ScopeID)
+			if err != nil {
+				return fmt.Errorf("%s scope: %w", s.Origin, err)
+			}
+			for _, v := range vars {
+				if k := v.Position(); !seen[k] {
+					seen[k] = true
+					merged = append(merged, ResolvedVar{Variable: v, Origin: s.Origin})
+				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resolve the variables of %s: %w", slug, err)
 	}
 	slices.SortFunc(merged, func(a, b ResolvedVar) int { return strings.Compare(a.Position(), b.Position()) })
 	return merged, nil

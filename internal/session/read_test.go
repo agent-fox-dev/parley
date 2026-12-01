@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
 
@@ -24,7 +25,7 @@ func wantSession(t *testing.T, status int, raw []byte, id string) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /sessions/:id = %d %s, want 200", status, raw)
 	}
-	s := decode(t, raw)
+	s := hubtest.Decode(t, raw)
 	if s["id"] != id {
 		t.Errorf("id = %v, want %s", s["id"], id)
 	}
@@ -59,7 +60,7 @@ func wantReadable(t *testing.T, r readRoute, status int, raw []byte, id string) 
 	if status != http.StatusOK {
 		t.Fatalf("GET %s = %d %s, want 200", r.name, status, raw)
 	}
-	if got := decode(t, raw)["session_id"]; got != id {
+	if got := hubtest.Decode(t, raw)["session_id"]; got != id {
 		t.Errorf("session_id = %v, want %s", got, id)
 	}
 }
@@ -124,13 +125,13 @@ func TestRead_KeepsASessionOfARemovedWorkspaceReadable(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.get(t, c.credential, c.id)
 			if c.status == http.StatusNotFound {
-				if errorType, message := errorOf(t, raw); status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
+				if errorType, message := hubtest.ErrorOf(t, raw); status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
 					t.Fatalf("GET /sessions/:id = %d %s, want 404 not_found with message %q", status, raw, "session not found")
 				}
 				return
 			}
 			wantSession(t, status, raw, c.id)
-			if got := decode(t, raw)["workspace_slug"]; got != c.workspace {
+			if got := hubtest.Decode(t, raw)["workspace_slug"]; got != c.workspace {
 				t.Errorf("workspace_slug = %v, want %s", got, c.workspace)
 			}
 		})
@@ -154,7 +155,7 @@ func TestRead_HidesWhetherAnUnreadableSessionExists(t *testing.T) {
 		for _, c := range cases {
 			t.Run(r.name+"/"+c.name, func(t *testing.T) {
 				status, raw := w.read(t, r, c.credential, c.id)
-				errorType, message := errorOf(t, raw)
+				errorType, message := hubtest.ErrorOf(t, raw)
 				if status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
 					t.Fatalf("GET %s = %d %s, want 404 not_found with message %q", r.name, status, raw, "session not found")
 				}
@@ -200,7 +201,7 @@ func TestRead_RefusesAMalformedIdAndAMissingScope(t *testing.T) {
 					wantReadable(t, r, status, raw, x)
 					return
 				}
-				if errorType, _ := errorOf(t, raw); status != c.status || errorType != c.errorType {
+				if errorType, _ := hubtest.ErrorOf(t, raw); status != c.status || errorType != c.errorType {
 					t.Errorf("GET %s = %d %s, want %d %s", r.name, status, raw, c.status, c.errorType)
 				}
 			})
@@ -231,7 +232,7 @@ func TestRead_BuildsTheSessionFromWhatIsStoredWhenItAnswers(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("complete = %d %s, want 200", status, raw)
 	}
-	if completed, read := decode(t, raw), w.object(t, id); !reflect.DeepEqual(completed, read) {
+	if completed, read := hubtest.Decode(t, raw), w.object(t, id); !reflect.DeepEqual(completed, read) {
 		t.Errorf("the session complete answered = %v, a following GET = %v", completed, read)
 	}
 }

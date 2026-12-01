@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -139,12 +138,7 @@ func TestForkList_FlagsToQuery(t *testing.T) {
 
 		code, stdout, stderr := runAgainst(t, hub, forkCommand("list", "nope")...)
 
-		var env struct {
-			Error struct {
-				ErrorType string `json:"error_type"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(stderr), &env); code != 1 || err != nil || env.Error.ErrorType != "not_found" || stdout != "" {
+		if code != 1 || errorTypeOf([]byte(stderr)) != "not_found" || stdout != "" {
 			t.Errorf("exit status %d, stdout %q, stderr %q; want 1, nothing and the hub's not_found", code, stdout, stderr)
 		}
 		if sent := hub.recorded(); len(sent) != 1 || sent[0].rawPath != "/api/v1/workspaces/nope/forks" {

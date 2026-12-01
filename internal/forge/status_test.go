@@ -42,15 +42,37 @@ func (c counting) RoundTrip(r *http.Request) (*http.Response, error) {
 	return c.RoundTripper.RoundTrip(r)
 }
 
-// newStatusWorld is a world whose hub has the external URL external and
-// whose forge client counts in sent every request it sends, to any host.
-func newStatusWorld(t *testing.T, external string) (*world, *atomic.Int64) {
+// statusWorld is a world whose forge client counts in sent every request
+// it sends, to any host, and whose newest webhook delivery is what the
+// provider stored in lastDelivery reports, or the delivery log's while it
+// holds none.
+type statusWorld struct {
+	*world
+	sent         atomic.Int64
+	lastDelivery atomic.Pointer[forge.LastDeliveryProvider]
+}
+
+// newStatusWorld is a statusWorld whose hub has the external URL external.
+func newStatusWorld(t *testing.T, external string) *statusWorld {
 	t.Helper()
-	sent := new(atomic.Int64)
-	w := newWorldWith(t, hubtest.Config{Server: externalURL(external)}, func(_ *world, d *forge.Deps) {
-		d.Client.Transport = counting{d.Client.Transport, sent}
+	sw := &statusWorld{}
+	sw.world = newWorldWith(t, hubtest.Config{Server: externalURL(external)}, func(_ *world, d *forge.Deps) {
+		d.Client.Transport = counting{d.Client.Transport, &sw.sent}
+		db := d.Store.Main()
+		d.LastDelivery = func(ctx context.Context, slug string) (time.Time, bool, error) {
+			if p := sw.lastDelivery.Load(); p != nil && *p != nil {
+				return (*p)(ctx, slug)
+			}
+			return forge.LastDeliveryAt(ctx, db, slug)
+		}
 	})
-	return w, sent
+	return sw
+}
+
+// setLastDelivery makes p report the newest webhook delivery; nil gives it
+// back to the delivery log.
+func (sw *statusWorld) setLastDelivery(p forge.LastDeliveryProvider) {
+	sw.lastDelivery.Store(&p)
 }
 
 // members decodes a diagnostic document into its members.
@@ -79,7 +101,7 @@ const githubWidgets = `"forge":"github","api_url":"https://api.github.com",` +
 
 func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 	t.Parallel()
-	w, sent := newStatusWorld(t, hubURL)
+	w := newStatusWorld(t, hubURL)
 	gh := new("https://github.com/acme/widgets.git")
 	carry := workspace.ModeCarryPatch
 	w.addWorkspace(t, workspace.Workspace{Slug: "widgets", GitURL: gh})
@@ -144,7 +166,7 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 				t.Errorf("%s: the document %s holds a token", c.name, body)
 			}
 		}
-		if n, m := sent.Load(), w.fake.Count(); n != 0 || m != 0 {
+		if n, m := w.sent.Load(), w.fake.Count(); n != 0 || m != 0 {
 			t.Errorf("the forge client sent %d requests, the fake received %d, want none", n, m)
 		}
 	})
@@ -155,10 +177,10 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 		w.putSecret(t, "p", forge.SecretWebhook, "hook")
 		w.addWorkspace(t, workspace.Workspace{Slug: "f", ParentSlug: new("p")})
 		delivered := time.Date(2026, 10, 21, 9, 12, 3, 0, time.UTC)
-		w.forge.SetLastDeliveryProvider(func(_ context.Context, slug string) (time.Time, bool, error) {
+		w.setLastDelivery(func(_ context.Context, slug string) (time.Time, bool, error) {
 			return delivered, slug == "p", nil
 		})
-		defer w.forge.SetLastDeliveryProvider(nil)
+		defer w.setLastDelivery(nil)
 		fs, fb, _ := w.get(t, "f", "/forge", w.ownerKey)
 		ps, pb, _ := w.get(t, "p", "/forge", w.ownerKey)
 		if fs != http.StatusOK || ps != http.StatusOK || string(fb) != string(pb) {
@@ -259,11 +281,11 @@ func TestStatus_ReportsTheWebhook(t *testing.T) {
 		{"a provider reporting a delivery", hubURL, "widgets", reportsOne, delivered},
 		{"a provider failing", hubURL, "widgets", fails, ""},
 	}
-	worlds := map[string]*world{}
+	worlds := map[string]*statusWorld{}
 	for _, c := range cases {
 		w := worlds[c.external]
 		if w == nil {
-			w, _ = newStatusWorld(t, c.external)
+			w = newStatusWorld(t, c.external)
 			for _, slug := range []string{"unset", "empty", "widgets"} {
 				w.addWorkspace(t, workspace.Workspace{Slug: slug, GitURL: new("https://github.com/acme/widgets.git")})
 			}
@@ -271,7 +293,7 @@ func TestStatus_ReportsTheWebhook(t *testing.T) {
 			w.putSecret(t, "widgets", forge.SecretWebhook, "hook-secret")
 			worlds[c.external] = w
 		}
-		w.forge.SetLastDeliveryProvider(c.provider)
+		w.setLastDelivery(c.provider)
 		status, body, _ := w.get(t, c.slug, "/forge", w.ownerKey)
 		switch {
 		case c.want == "":

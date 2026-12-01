@@ -12,6 +12,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
@@ -280,7 +281,7 @@ func TestActivity_RefusesAnInvalidQuery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, raw := s.get("activity?" + tc.query)
-			if status != http.StatusBadRequest || errorType(t, raw) != "invalid_request" {
+			if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 				t.Errorf("GET activity?%s = %d %s, want 400 invalid_request", tc.query, status, raw)
 			}
 		})
@@ -302,11 +303,11 @@ func TestActivity_StopsAtTheFirstLandingTheSinceCommitReaches(t *testing.T) {
 	ch := f.touching(1, 1, "", "api/a.go")
 	var stream strings.Builder
 	for n := 1; n <= 152; n++ {
-		stream.WriteString("commit refs/heads/main\n" + committer + data(fmt.Sprint("land ", n)))
+		stream.WriteString("commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data(fmt.Sprint("land ", n)))
 		if n == 1 {
 			stream.WriteString("from " + f.base + "\n")
 		}
-		stream.WriteString("M 100644 inline api/a.go\n" + data(fmt.Sprint("landed ", n)))
+		stream.WriteString("M 100644 inline api/a.go\n" + gitrepotest.Data(fmt.Sprint("landed ", n)))
 	}
 	if _, err := gitrepotest.Run(f.repo, stream.String()+"\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)

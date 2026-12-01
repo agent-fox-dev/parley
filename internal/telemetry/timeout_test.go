@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestWriteTimeout runs every ingestion route against a store whose writes
@@ -27,7 +29,7 @@ func TestWriteTimeout(t *testing.T) {
 				if status != http.StatusServiceUnavailable {
 					t.Fatalf("status = %d %s, want 503", status, body)
 				}
-				if typ, _ := errorOf(t, body); typ != "unavailable" {
+				if typ, _ := hubtest.ErrorOf(t, body); typ != "unavailable" {
 					t.Errorf("error_type = %q, want unavailable", typ)
 				}
 				if got := header.Get("Retry-After"); got != "5" {
@@ -101,7 +103,7 @@ func TestWriteTimeout(t *testing.T) {
 
 		if status != http.StatusServiceUnavailable {
 			t.Errorf("status = %d %s, want 503", status, body)
-		} else if typ, _ := errorOf(t, body); typ != "unavailable" {
+		} else if typ, _ := hubtest.ErrorOf(t, body); typ != "unavailable" {
 			t.Errorf("error_type = %q, want unavailable", typ)
 		}
 		if got := header.Get("Retry-After"); got != "5" {

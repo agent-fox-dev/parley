@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // MarkSubsetRule is the key of server.Route.Marks with which a route whose
@@ -143,35 +144,37 @@ func boundTokens(ctx context.Context, db *sql.DB, slug string, after *boundPosit
 		args = append(args, after.CreatedAt, after.CreatedAt, after.TokenID)
 	}
 	query += ` ORDER BY ` + createdSecond + `, token_id LIMIT ?`
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, query, append(args, limit)...)
-	if err != nil {
-		return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
-	}
-	pats := make([]identity.PAT, 0, len(ids))
-	for _, id := range ids {
-		p, err := identity.PATByID(ctx, tx, id)
+	var pats []identity.PAT
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, append(args, limit)...)
 		if err != nil {
-			return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
+			return err
 		}
-		pats = append(pats, p)
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		pats = make([]identity.PAT, 0, len(ids))
+		for _, id := range ids {
+			p, err := identity.PATByID(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			pats = append(pats, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the tokens bound to %s: %w", slug, err)
 	}
 	return pats, nil
 }
