@@ -174,3 +174,23 @@ func TestParseDuration_RefusesEveryOtherForm(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatDuration_WritesTheLargestUnitThatDividesIt(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, "0d"},
+		{30 * 24 * time.Hour, "30d"},
+		{36 * time.Hour, "36h"},
+		{90 * time.Minute, "90m"},
+		{61 * time.Second, "61s"},
+		{1500 * time.Millisecond, "1s"},
+	}
+	for _, tc := range cases {
+		if got := FormatDuration(tc.in); got != tc.want {
+			t.Errorf("FormatDuration(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

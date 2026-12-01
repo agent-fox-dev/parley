@@ -78,7 +78,7 @@ func Register(r *config.Registry) error {
 	errs := make([]error, 0, len(durationKeys)+1)
 	for _, k := range durationKeys {
 		errs = append(errs, r.Register(config.Key{Section: k.section, Name: k.name, Type: config.String,
-			Default: formatDuration(k.def), Validate: atLeast(k.min)}))
+			Default: timefmt.FormatDuration(k.def), Validate: atLeast(k.min)}))
 	}
 	errs = append(errs, r.Register(config.Key{Section: AuditSection, Name: maxRunsKey, Type: config.Int,
 		Default: defaultMaxRuns, Validate: positive}))
@@ -93,7 +93,7 @@ func atLeast(limit time.Duration) func(any) error {
 			return fmt.Errorf("must be a duration with a unit of s, m, h or d, such as 90d: %w", err)
 		}
 		if d < limit {
-			return fmt.Errorf("must be at least %s", formatDuration(limit))
+			return fmt.Errorf("must be at least %s", timefmt.FormatDuration(limit))
 		}
 		return nil
 	}
@@ -132,21 +132,7 @@ func NewSettings(cfg *config.Config, eventRetention time.Duration) (Settings, er
 	s := SettingsFrom(cfg)
 	if eventRetention > s.MaxAge {
 		return Settings{}, fmt.Errorf("events.retention (%s) must not be longer than audit.max_age (%s)",
-			formatDuration(eventRetention), formatDuration(s.MaxAge))
+			timefmt.FormatDuration(eventRetention), timefmt.FormatDuration(s.MaxAge))
 	}
 	return s, nil
-}
-
-// formatDuration writes d in the form the configuration file takes, in the
-// largest unit that divides it.
-func formatDuration(d time.Duration) string {
-	for _, u := range []struct {
-		unit   time.Duration
-		suffix string
-	}{{day, "d"}, {time.Hour, "h"}, {time.Minute, "m"}} {
-		if d%u.unit == 0 {
-			return fmt.Sprintf("%d%s", d/u.unit, u.suffix)
-		}
-	}
-	return fmt.Sprintf("%ds", d/time.Second)
 }

@@ -93,6 +93,22 @@ func ParseDuration(s string) (time.Duration, error) {
 	return time.Duration(n) * unit, nil
 }
 
+// FormatDuration writes d in the grammar ParseDuration reads, in the largest
+// of d, h, m and s that divides it, the form a configuration file gives it
+// in: 30d, 4h, 90m. Zero is 0d; a fraction of a second, which the grammar
+// cannot hold, is left out.
+func FormatDuration(d time.Duration) string {
+	for _, u := range []struct {
+		unit   time.Duration
+		suffix string
+	}{{24 * time.Hour, "d"}, {time.Hour, "h"}, {time.Minute, "m"}} {
+		if d%u.unit == 0 {
+			return fmt.Sprintf("%d%s", d/u.unit, u.suffix)
+		}
+	}
+	return fmt.Sprintf("%ds", d/time.Second)
+}
+
 func invalidDuration(s, reason string) error {
 	return fmt.Errorf("invalid duration %q: %s", s, reason)
 }
