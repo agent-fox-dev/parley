@@ -20,7 +20,7 @@ against aflib's `issuex` v0.11.0 as tagged.
   only, so the hub does not use it: `deliveryForge`
   (`internal/forge/ingress.go`) orders the registrations itself, the
   workspace's forges first, and asks each scheme's `Recognises`.
-- The forges of a workspace are resolved for the ingress by `targetForge`
+- The forges of a workspace are resolved for the ingress by `locate`
   (`internal/forge/resolve.go`): `Resolve`'s first checks, in its order
   (the API URL setting, the remote, `forgeOf`), without its credential and
   without requiring a default API URL, since `Resolve` reads `GIT_PAT`.

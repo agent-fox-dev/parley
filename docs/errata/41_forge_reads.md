@@ -48,7 +48,7 @@ need is read, that decision is the level check the package names.
 The rule for `:number` and for the CLI's `<number>` argument (digits only,
 no sign or leading zero, 1 to 2,147,483,647) lives in
 `internal/forge/number`, so that the parley client does not import the
-hub's forge component. `forge.ParseNumber` delegates to `number.Parse`.
+hub's forge component. The routes call `number.Parse` through `forge.PathNumber`.
 
 ## internal/server gains list writers and cursors
 
