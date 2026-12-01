@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
@@ -286,7 +287,7 @@ func TestList_RefusesAnInvalidParameter(t *testing.T) {
 		for _, caller := range []struct{ name, credential string }{{"alice", w.aliceKey}, {"carol", w.carolKey}} {
 			t.Run(caller.name+"/"+c.query, func(t *testing.T) {
 				status, raw := w.list(t, caller.credential, c.query)
-				errorType, message := errorOf(t, raw)
+				errorType, message := hubtest.ErrorOf(t, raw)
 				if status != http.StatusBadRequest || errorType != "invalid_request" || !strings.Contains(message, c.parameter) {
 					t.Errorf("GET /sessions?%s = %d %s, want 400 invalid_request naming %s", c.query, status, raw, c.parameter)
 				}
@@ -311,7 +312,7 @@ func TestList_HidesWhetherTheWorkspaceFilterNamesAWorkspace(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.list(t, c.credential, c.query)
-			errorType, message := errorOf(t, raw)
+			errorType, message := hubtest.ErrorOf(t, raw)
 			if status != http.StatusNotFound || errorType != "not_found" || message != "workspace not found" {
 				t.Fatalf("GET /sessions?%s = %d %s, want 404 not_found with message %q", c.query, status, raw, "workspace not found")
 			}

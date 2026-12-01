@@ -78,7 +78,7 @@ func TestSyncRoute_RefusesWhenSyncDisabled(t *testing.T) {
 		}
 	}
 	setSync(false)
-	if a := s.postSync(t, s.uKey, syncSlug, ""); a.status != http.StatusBadRequest || a.errorType(t) != "sync_disabled" {
+	if a := s.postSync(t, s.uKey, syncSlug, ""); a.status != http.StatusBadRequest || hubtest.ErrorType(t, a.body) != "sync_disabled" {
 		t.Errorf("sync with sync_enabled false = %d %s, want 400 sync_disabled", a.status, a.body)
 	}
 	if n := len(s.fetches.recorded()); n != 0 {
@@ -158,7 +158,7 @@ func TestSyncRoute_RefusesBeforeFetching(t *testing.T) {
 		{"an org member on an archived workspace", s.vKey, "team-old", "", http.StatusForbidden, "forbidden"},
 	} {
 		a := s.postSync(t, c.cred, c.slug, c.query)
-		if a.status != c.status || a.errorType(t) != c.errorType {
+		if a.status != c.status || hubtest.ErrorType(t, a.body) != c.errorType {
 			t.Errorf("%s: answer %d %s, want %d %s", c.name, a.status, a.body, c.status, c.errorType)
 		}
 		bodies[c.name] = a.body

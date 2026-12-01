@@ -122,7 +122,7 @@ func TestListClaims_FiltersByStateSessionAndPathNewestFirst(t *testing.T) {
 	})
 
 	t.Run("state=bogus", func(t *testing.T) {
-		if status, raw, _ := list(t, "state=bogus"); status != http.StatusBadRequest || errorType(t, raw) != "invalid_request" {
+		if status, raw, _ := list(t, "state=bogus"); status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 			t.Errorf("GET claims?state=bogus = %d %s, want 400 invalid_request", status, raw)
 		}
 	})
@@ -198,7 +198,7 @@ func TestRenewClaim_RefusesAnInvalidBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, before := s.claim(t, id)
 			status, raw := s.call(t, http.MethodPatch, "demo/claims/"+id, s.key, tc.body)
-			if status != http.StatusBadRequest || errorType(t, raw) != "invalid_request" {
+			if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 				t.Errorf("PATCH claims/%s %v = %d %s, want 400 invalid_request", id, tc.body, status, raw)
 			}
 			if _, after := s.claim(t, id); string(after) != string(before) {
@@ -227,7 +227,7 @@ func TestRenewClaim_RefusesAClaimThatIsNotActive(t *testing.T) {
 			s.seedClaims(tc.cl)
 			rows := s.claimRows(t)
 			status, raw := s.call(t, http.MethodPatch, "demo/claims/"+tc.cl.ID, s.key, map[string]any{"ttl": "1h"})
-			if status != http.StatusConflict || errorType(t, raw) != "claim_not_active" {
+			if status != http.StatusConflict || hubtest.ErrorType(t, raw) != "claim_not_active" {
 				t.Errorf("PATCH a %s claim = %d %s, want 409 claim_not_active", tc.name, status, raw)
 			}
 			if got := s.claimRows(t); !slices.Equal(got, rows) {
@@ -348,7 +348,7 @@ func TestModifyClaim_AllowsOnlyTheCreatorTheOwnerAndTheAdminToken(t *testing.T) 
 					}
 					continue
 				}
-				if status != http.StatusForbidden || errorType(t, raw) != "forbidden" {
+				if status != http.StatusForbidden || hubtest.ErrorType(t, raw) != "forbidden" {
 					t.Errorf("%s claims/%s = %d %s, want 403 forbidden", req.method, id, status, raw)
 				}
 				if _, after := s.claim(t, id); string(after) != string(before) {
@@ -376,7 +376,7 @@ func TestClaimRoutes_RefuseAnIDThatNamesNoClaimOfTheWorkspace(t *testing.T) {
 				body = map[string]any{"ttl": "1h"}
 			}
 			status, raw := s.call(t, method, "demo/claims/"+id, s.hub.Token, body)
-			if status != http.StatusNotFound || errorType(t, raw) != "claim_not_found" {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, raw) != "claim_not_found" {
 				t.Errorf("%s demo/claims/%s = %d %s, want 404 claim_not_found", method, id, status, raw)
 			}
 		}

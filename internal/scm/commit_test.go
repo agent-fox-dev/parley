@@ -22,11 +22,11 @@ import (
 // main is one commit m1 holding README.md, api/old.go, docs/guide.md, the
 // executable bin/run and the submodule entry vendor/lib, then m2, changing
 // README.md.
-const commitStream = "commit refs/heads/main\nmark :1\n" + testCommitter + "data 2\nm1\n" +
+const commitStream = "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 2\nm1\n" +
 	"M 100644 inline README.md\ndata 7\nreadme\n\nM 100644 inline api/old.go\ndata 12\npackage api\n\n" +
 	"M 100644 inline docs/guide.md\ndata 6\nguide\n\nM 100755 inline bin/run\ndata 4\nrun\n\n" +
 	"M 160000 5555555555555555555555555555555555555555 vendor/lib\n\n" +
-	"commit refs/heads/main\nmark :2\n" + testCommitter + "data 2\nm2\nfrom :1\n" +
+	"commit refs/heads/main\nmark :2\n" + gitrepotest.Committer + "data 2\nm2\nfrom :1\n" +
 	"M 100644 inline README.md\ndata 8\nreadme2\n\n"
 
 // commitWorld is a writeWorld with the workspace cm of the owner, its

@@ -358,12 +358,7 @@ func TestWorkspaceCreate_WaitsUntilTheWorkspaceIsReadyOrFailed(t *testing.T) {
 			case tt.errorType == "" && last != "":
 				t.Errorf("stderr holds a JSON document: %q", stderr)
 			case tt.errorType != "":
-				var doc struct {
-					Error struct {
-						ErrorType string `json:"error_type"`
-					} `json:"error"`
-				}
-				if err := json.Unmarshal([]byte(last), &doc); err != nil || doc.Error.ErrorType != tt.errorType {
+				if errorTypeOf([]byte(last)) != tt.errorType {
 					t.Errorf("stderr = %q, want an envelope with error_type %s", stderr, tt.errorType)
 				}
 			}

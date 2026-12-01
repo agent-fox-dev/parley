@@ -187,15 +187,7 @@ func TestOverlapsRoute_RefusesANumberThatNamesNoChange(t *testing.T) {
 	for _, number := range []string{"999", "0", "-1", "abc"} {
 		t.Run(number, func(t *testing.T) {
 			status, raw := s.get("changes/" + number + "/overlaps")
-			var body struct {
-				Error struct {
-					ErrorType string `json:"error_type"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal(raw, &body); err != nil {
-				t.Fatalf("body %s: %v", raw, err)
-			}
-			if status != http.StatusNotFound || body.Error.ErrorType != "change_not_found" {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, raw) != "change_not_found" {
 				t.Errorf("GET overlaps of %s = %d %s, want 404 change_not_found", number, status, raw)
 			}
 		})

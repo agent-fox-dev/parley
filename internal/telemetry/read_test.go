@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // listRoutes are the per-run list routes, after
@@ -64,7 +66,7 @@ func (w *world) seed(t *testing.T, route, slug, run string, body map[string]any)
 	if err != nil {
 		t.Fatalf("seed %s %v: %v", route, body, err)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // listPage is the answer of a list route.
@@ -336,7 +338,7 @@ func listsRefuseInvalidParameters(t *testing.T, w *world) {
 	for _, r := range rows {
 		for _, route := range r.routes {
 			status, raw := w.list(t, w.aliceKey, demo, r.run, route, r.query)
-			typ, msg := errorOf(t, raw)
+			typ, msg := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, r.param) {
 				t.Errorf("%s on run %s with %v = %d %s, want 400 invalid_request naming %s", route, r.run, r.query, status, raw, r.param)
 			}
@@ -358,17 +360,17 @@ func listsRefuseOutsiders(t *testing.T, w *world) {
 	w.seed(t, "/events", demo, someRunID, fullRecord("/events", w.freshID(), t1, nil))
 	for _, route := range readRoutes {
 		status, raw := w.list(t, "", demo, someRunID, route, nil)
-		if typ, _ := errorOf(t, raw); status != http.StatusUnauthorized || typ != "unauthenticated" {
+		if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusUnauthorized || typ != "unauthenticated" {
 			t.Errorf("%s without a credential = %d %s, want 401 unauthenticated", route, status, raw)
 		}
 		for _, slug := range []string{demo, nowhere} {
 			status, raw := w.list(t, sessionsRead, slug, someRunID, route, nil)
-			if typ, _ := errorOf(t, raw); status != http.StatusForbidden || typ != "insufficient_scope" {
+			if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusForbidden || typ != "insufficient_scope" {
 				t.Errorf("%s on %s with a PAT without audit scope = %d %s, want 403 insufficient_scope", route, slug, status, raw)
 			}
 		}
 		status, onDemo := w.list(t, w.carolKey, demo, someRunID, route, nil)
-		if typ, _ := errorOf(t, onDemo); status != http.StatusNotFound || typ != "not_found" {
+		if typ, _ := hubtest.ErrorOf(t, onDemo); status != http.StatusNotFound || typ != "not_found" {
 			t.Errorf("%s on demo as an outsider = %d %s, want 404 not_found", route, status, onDemo)
 		}
 		if _, onNowhere := w.list(t, w.carolKey, nowhere, someRunID, route, nil); string(onDemo) != string(onNowhere) {

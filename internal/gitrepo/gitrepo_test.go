@@ -521,7 +521,7 @@ func TestOpen_OpensAGitDirectoryWithoutRunningGit(t *testing.T) {
 	gitrepotest.Git(t, root, "init", "--quiet", "--bare", "--initial-branch=main", unborn)
 	detached := filepath.Join(root, "detached.git")
 	gitrepotest.Git(t, root, "init", "--quiet", "--bare", "--initial-branch=main", detached)
-	if _, err := gitrepotest.Run(detached, "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nc\n\n", "fast-import", "--quiet"); err != nil {
+	if _, err := gitrepotest.Run(detached, "commit refs/heads/main\n"+gitrepotest.Committer+"data 1\nc\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
 	gitrepotest.Git(t, detached, "update-ref", "--no-deref", "HEAD", "main")
@@ -549,10 +549,9 @@ func TestResolveBranch_ReadsTheBranchWithoutRunningGit(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "copy.git")
 	gitrepotest.Git(t, filepath.Dir(dir), "init", "--quiet", "--bare", "--initial-branch=main", dir)
-	who := "committer T <t@example.invalid> 1700000000 +0000\n"
-	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+who+"data 2\nc1\n\n"+
-		"commit refs/heads/packed\n"+who+"data 2\nc2\nfrom refs/heads/main\n\n"+
-		"commit refs/heads/feature/moved\n"+who+"data 2\nc3\nfrom refs/heads/main\n\n", "fast-import", "--quiet"); err != nil {
+	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+gitrepotest.Committer+"data 2\nc1\n\n"+
+		"commit refs/heads/packed\n"+gitrepotest.Committer+"data 2\nc2\nfrom refs/heads/main\n\n"+
+		"commit refs/heads/feature/moved\n"+gitrepotest.Committer+"data 2\nc3\nfrom refs/heads/main\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
 	gitrepotest.Git(t, dir, "pack-refs", "--all")
@@ -606,11 +605,10 @@ func TestBranchesTagsAndOriginHeads_ReadTheRefsWithoutRunningGit(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "copy.git")
 	gitrepotest.Git(t, filepath.Dir(dir), "init", "--quiet", "--bare", "--initial-branch=main", dir)
-	who := "committer T <t@example.invalid> 1700000000 +0000\n"
-	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+who+"data 2\nc1\n\n"+
-		"commit refs/heads/packed\n"+who+"data 2\nc2\nfrom refs/heads/main\n\n"+
-		"commit refs/heads/feature/moved\n"+who+"data 2\nc3\nfrom refs/heads/main\n\n"+
-		"commit refs/heads/gone\n"+who+"data 2\nc4\nfrom refs/heads/main\n\n"+
+	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+gitrepotest.Committer+"data 2\nc1\n\n"+
+		"commit refs/heads/packed\n"+gitrepotest.Committer+"data 2\nc2\nfrom refs/heads/main\n\n"+
+		"commit refs/heads/feature/moved\n"+gitrepotest.Committer+"data 2\nc3\nfrom refs/heads/main\n\n"+
+		"commit refs/heads/gone\n"+gitrepotest.Committer+"data 2\nc4\nfrom refs/heads/main\n\n"+
 		"tag v1\nfrom refs/heads/main\ntagger T <t@example.invalid> 1700000000 +0000\ndata 2\nv1\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +695,7 @@ func TestBranches_AsksGitAboutWhatItDoesNotReadItself(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "copy.git")
 	gitrepotest.Git(t, filepath.Dir(dir), "init", "--quiet", "--bare", "--initial-branch=main", dir)
-	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nc\n\n", "fast-import", "--quiet"); err != nil {
+	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+gitrepotest.Committer+"data 1\nc\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
 	gitrepotest.Git(t, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
@@ -722,7 +720,7 @@ func TestResolveBranch_AsksGitAboutWhatItDoesNotReadItself(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "copy.git")
 	gitrepotest.Git(t, filepath.Dir(dir), "init", "--quiet", "--bare", "--initial-branch=main", dir)
-	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nc\n\n", "fast-import", "--quiet"); err != nil {
+	if _, err := gitrepotest.Run(dir, "commit refs/heads/main\n"+gitrepotest.Committer+"data 1\nc\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}
 	main := gitrepotest.Git(t, dir, "rev-parse", "main")

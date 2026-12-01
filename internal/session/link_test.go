@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
@@ -44,7 +45,7 @@ func (w *world) object(t *testing.T, id string) map[string]any {
 	if status != http.StatusOK {
 		t.Fatalf("GET /sessions/%s = %d %s, want 200", id, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // newSession opens a session of alice on demo and returns its id.

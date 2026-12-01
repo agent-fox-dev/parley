@@ -35,11 +35,10 @@ func newReadFixture(t *testing.T) readFixture {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	const who = "committer T <t@example.invalid> 1700000000 +0000\n"
-	stream := "commit refs/heads/main\nmark :1\n" + who + "data 2\nc1\nM 100644 inline f.txt\ndata 4\none\n\n" +
-		"commit refs/heads/main\n" + who + "data 2\nc2\nM 100644 inline f.txt\ndata 4\ntwo\n\n" +
-		"commit refs/heads/feature/x\n" + who + "data 1\nx\nfrom :1\nM 100644 inline dir/x.txt\ndata 2\nx\nM 100644 inline dir.md\ndata 0\n\n" +
-		"commit refs/heads/gone\n" + who + "data 4\ngone\nfrom :1\n\n" +
+	stream := "commit refs/heads/main\nmark :1\n" + gitrepotest.Committer + "data 2\nc1\nM 100644 inline f.txt\ndata 4\none\n\n" +
+		"commit refs/heads/main\n" + gitrepotest.Committer + "data 2\nc2\nM 100644 inline f.txt\ndata 4\ntwo\n\n" +
+		"commit refs/heads/feature/x\n" + gitrepotest.Committer + "data 1\nx\nfrom :1\nM 100644 inline dir/x.txt\ndata 2\nx\nM 100644 inline dir.md\ndata 0\n\n" +
+		"commit refs/heads/gone\n" + gitrepotest.Committer + "data 4\ngone\nfrom :1\n\n" +
 		"tag v2\nfrom refs/heads/main\ntagger T <t@example.invalid> 1700000000 +0000\ndata 2\nv2\n"
 	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
@@ -366,7 +365,7 @@ func pagedTree(t *testing.T) (*gitrepo.Repo, string) {
 	t.Helper()
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nx\n"
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + "data 1\nx\n"
 	for _, p := range []string{"a/x", "a/y/z", "a.b", "a-b/c", "a0", "b/1", "b/2/3", "b/2/4", ":c/q", "z*[/w", "é/ö", "\xff"} {
 		stream += "M 100644 inline " + p + "\ndata 2\nx\n\n"
 	}
@@ -435,7 +434,7 @@ func TestReadTree_ListsMoreDirectoriesThanOneRunOfGitTakes(t *testing.T) {
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
 	// 300 directories of 250-byte names take more than 64 KiB of command line.
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nx\n"
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + "data 1\nx\n"
 	for i := range 300 {
 		name := strconv.Itoa(1000+i) + strings.Repeat("d", 246)
 		stream += "M 100644 inline " + name + "/f\ndata 2\nx\nM 100644 inline " + name + ".txt\ndata 2\nx\n"
@@ -592,7 +591,7 @@ func TestWriteBlob_EndsGitWhenItsContextEndsMidRead(t *testing.T) {
 	dir := t.TempDir()
 	gitrepotest.InitBare(t, dir, "main")
 	big := strings.Repeat("0123456789abcdef", 1<<16) // 1 MiB, far more than a pipe holds
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 3\nbig\n" +
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + "data 3\nbig\n" +
 		"M 100644 inline big.dat\ndata " + strconv.Itoa(len(big)) + "\n" + big + "\n\n"
 	if _, err := gitrepotest.Run(dir, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)

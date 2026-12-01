@@ -173,12 +173,7 @@ func TestSCMRead_AReviewAgentGetsTheConflictOfABranchFromTheShell(t *testing.T) 
 		answer.Conflict.Files[0].Path != "f.txt" || answer.Conflict.Files[0].Kind != "content" {
 		t.Errorf("scm compare answered %s, want a content conflict on f.txt, ahead 1, behind 1", c.stdout)
 	}
-	var envelope struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if json.Unmarshal([]byte(c.stderr), &envelope) != nil || envelope.Error.ErrorType != "condition_not_met" {
+	if errorType([]byte(c.stderr)) != "condition_not_met" {
 		t.Errorf("stderr of scm compare = %q, want an envelope with condition_not_met", c.stderr)
 	}
 

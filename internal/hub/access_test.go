@@ -33,12 +33,7 @@ func TestAccess_ConfinesABoundTokenAndReportsItsRefusalsOnTheServedHub(t *testin
 	// The second refusal comes within the minute of the first one's event.
 	for range 2 {
 		status, body := h.Call(t, http.MethodGet, "/api/v1/user", bound, nil)
-		var refused struct {
-			Error struct {
-				ErrorType string `json:"error_type"`
-			} `json:"error"`
-		}
-		if status != http.StatusForbidden || json.Unmarshal(body, &refused) != nil || refused.Error.ErrorType != "token_bound" {
+		if status != http.StatusForbidden || hubtest.ErrorType(t, body) != "token_bound" {
 			t.Errorf("GET /user with a bound PAT = %d %s, want 403 token_bound", status, body)
 		}
 	}

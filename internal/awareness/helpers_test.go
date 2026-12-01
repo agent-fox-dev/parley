@@ -301,20 +301,6 @@ func firstOf(t testing.TB, raw []byte, key string) json.RawMessage {
 	return list[0]
 }
 
-// errorType is the error_type of the error answer raw.
-func errorType(t testing.TB, raw []byte) string {
-	t.Helper()
-	var body struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("body %s: %v", raw, err)
-	}
-	return body.Error.ErrorType
-}
-
 // deref is *p, or "" for nil.
 func deref(p *string) string {
 	if p == nil {
@@ -702,11 +688,6 @@ func (b *changeBook) readCount() int {
 	defer b.mu.Unlock()
 	return b.reads
 }
-
-const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-
-// data is a fast-import data command for s.
-func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 
 // commit is gitrepotest.CommitOn with the branch's name as the message.
 func commit(t testing.TB, dir, branch, from string, files map[string]string) string {

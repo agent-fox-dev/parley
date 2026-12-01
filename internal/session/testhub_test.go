@@ -121,7 +121,7 @@ func (w *world) open(t *testing.T, credential string, body any) map[string]any {
 	if status != http.StatusCreated {
 		t.Fatalf("POST /sessions %v = %d %s, want 201", body, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // get sends GET /sessions/:id as credential.
@@ -226,31 +226,6 @@ func (w *world) rawPostTo(path, credential string, body any) (int, []byte, error
 	defer res.Body.Close()
 	b, err := io.ReadAll(res.Body)
 	return res.StatusCode, b, err
-}
-
-// decode decodes a JSON object answer.
-func decode(t *testing.T, raw []byte) map[string]any {
-	t.Helper()
-	var v map[string]any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatalf("decode %s: %v", raw, err)
-	}
-	return v
-}
-
-// errorOf is the error_type and message of an error envelope.
-func errorOf(t *testing.T, raw []byte) (errorType, message string) {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-			Message   string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatalf("decode error envelope %s: %v", raw, err)
-	}
-	return env.Error.ErrorType, env.Error.Message
 }
 
 // boundCoverage is a coverage that counts a PAT bound to a workspace as

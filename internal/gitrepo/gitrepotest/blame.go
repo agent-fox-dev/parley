@@ -15,7 +15,7 @@ func BlameStream() string {
 		return "M 100644 inline " + path + "\ndata " + strconv.Itoa(len(content)) + "\n" + content + "\n"
 	}
 	commit := func(msg string) string {
-		return "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 2\n" + msg + "\n"
+		return "commit refs/heads/main\n" + Committer + "data 2\n" + msg + "\n"
 	}
 	return commit("c1") + file("f.txt", "1\n2\n3\n") + file("g.txt", "x\ny\nz\n") + file("empty.txt", "") +
 		file("before.txt", "b1\nb2\nb3\nb4\n") +

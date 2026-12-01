@@ -261,7 +261,7 @@ func TestDeclarationCommit_EndsWhenItsParsesOutlastTheReadTimeout(t *testing.T) 
 	})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free)
-	dir := w.addWorkspace(t, "slow", w.org, "commit refs/heads/main\n"+testCommitter+"data 2\nm1\nM 100644 inline a.go\ndata 23\npackage a\n\nfunc A() {}\n\n")
+	dir := w.addWorkspace(t, "slow", w.org, "commit refs/heads/main\n"+gitrepotest.Committer+"data 2\nm1\nM 100644 inline a.go\ndata 23\npackage a\n\nfunc A() {}\n\n")
 	head := strings.TrimSpace(gitrepotest.Git(t, dir, "rev-parse", "main"))
 	body := map[string]any{"branch": "main", "expected_head_sha": head, "message": "m",
 		"operations": []any{map[string]any{"op": "replace_declaration", "path": "a.go", "name": "A", "content": "func A() { _ = 1 }\n"}}}

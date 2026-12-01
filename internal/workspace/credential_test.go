@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -160,7 +161,7 @@ func TestCreate_RefusesACredentialOriginDoesNotAcceptAndCreatesNothing(t *testin
 		w.origin.answer(c.err)
 		before := w.footprint(t)
 		a := w.create(t, w.uKey, withCredential("demo", "git_pat", "tok-123"))
-		if a.status != http.StatusBadRequest || a.errorType(t) != "credential_check_failed" {
+		if a.status != http.StatusBadRequest || hubtest.ErrorType(t, a.body) != "credential_check_failed" {
 			t.Errorf("%s = %d %s, want 400 credential_check_failed", c.name, a.status, a.body)
 		}
 		if strings.Contains(string(a.body), "tok-123") {
@@ -181,7 +182,7 @@ func TestCreate_RefusesACredentialWithoutASecretKeyBeforeAskingOrigin(t *testing
 	w := newWorld(t, withoutSecretKey())
 	before := w.footprint(t)
 	a := w.create(t, w.uKey, withCredential("demo", "git_pat", "tok-123"))
-	if a.status != http.StatusServiceUnavailable || a.errorType(t) != "secrets_unavailable" {
+	if a.status != http.StatusServiceUnavailable || hubtest.ErrorType(t, a.body) != "secrets_unavailable" {
 		t.Errorf("with a token = %d %s, want 503 secrets_unavailable", a.status, a.body)
 	}
 	if after := w.footprint(t); after != before {

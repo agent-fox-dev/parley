@@ -88,7 +88,7 @@ func TestPushRoute_RefusesCallersWithoutWriteAccess(t *testing.T) {
 	} {
 		// The body is invalid, so a caller refused for the body would be
 		// answered 400.
-		if a := p.push(t, c.cred, c.slug, "main", `[]`); a.status != c.status || a.errorType(t) != c.errorType {
+		if a := p.push(t, c.cred, c.slug, "main", `[]`); a.status != c.status || hubtest.ErrorType(t, a.body) != c.errorType {
 			t.Errorf("%s: answer %d %s, want %d %s", c.name, a.status, a.body, c.status, c.errorType)
 		}
 	}
@@ -172,7 +172,7 @@ func TestPush_MovesOriginsBranchOnlyForwardOrUnderTheLease(t *testing.T) {
 				t.Errorf("%s: origin's branch is at %q, want %s", c.name, got, hub)
 			}
 		} else {
-			if errorType, msg := a.refusal(t); a.status != http.StatusConflict || errorType != c.outcome {
+			if errorType, msg := hubtest.ErrorOf(t, a.body); a.status != http.StatusConflict || errorType != c.outcome {
 				t.Errorf("%s: answer %d %s, want 409 %s", c.name, a.status, a.body, c.outcome)
 			} else if c.outcome == "non_fast_forward" {
 				for _, word := range []string{recorded, "sync", "force"} {
@@ -309,14 +309,14 @@ func TestPush_RefusesBeforeContactingOrigin(t *testing.T) {
 	requested, copyRefs, originRefs, events := p.origin.Requests(), gitrepotest.Refs(t, p.copy, ""), gitrepotest.Refs(t, p.origin.Dir(), ""), p.eventCount(t)
 	for _, c := range requests {
 		a := p.push(t, p.uKey, c.slug, c.segment, c.body)
-		if errorType, msg := a.refusal(t); a.status != c.status || errorType != c.errorType || !strings.Contains(msg, c.message) {
+		if errorType, msg := hubtest.ErrorOf(t, a.body); a.status != c.status || errorType != c.errorType || !strings.Contains(msg, c.message) {
 			t.Errorf("%s: answer %d %s, want %d %s naming %q", c.name, a.status, a.body, c.status, c.errorType, c.message)
 		}
 	}
 	// Secrets that cannot be read end the push before origin is contacted,
 	// never with a push without a credential.
 	p.fail(faultSecretRead)
-	if a := p.push(t, p.uKey, syncSlug, "dev", nil); a.status != http.StatusInternalServerError || a.errorType(t) != "internal" {
+	if a := p.push(t, p.uKey, syncSlug, "dev", nil); a.status != http.StatusInternalServerError || hubtest.ErrorType(t, a.body) != "internal" {
 		t.Errorf("unreadable secrets: answer %d %s, want 500 internal", a.status, a.body)
 	}
 	p.fail("")
@@ -381,7 +381,7 @@ func TestPush_RefusesNoBranchButWhatItsRulesName(t *testing.T) {
 			a := p.push(t, p.uKey, syncSlug, url.PathEscape(c.branch), fmt.Sprintf(`{"force":%v}`, force))
 			calls := p.pushes.recorded()[before:]
 			switch {
-			case force && c.protected && (a.status != http.StatusForbidden || a.errorType(t) != "protected_branch" || len(calls) != 0):
+			case force && c.protected && (a.status != http.StatusForbidden || hubtest.ErrorType(t, a.body) != "protected_branch" || len(calls) != 0):
 				t.Errorf("%s, %s, force: answer %d %s (pushes %+v), want 403 protected_branch without a push", c.name, c.branch, a.status, a.body, calls)
 			case (!force || !c.protected) && (a.status != http.StatusOK || len(calls) != 1 || calls[0].Branch != c.branch):
 				t.Errorf("%s, %s, force %v: answer %d %s (pushes %+v), want 200 after a push of the branch", c.name, c.branch, force, a.status, a.body, calls)
@@ -439,7 +439,7 @@ func TestPush_AnswersEachFailureOfThePushScrubbedAndCut(t *testing.T) {
 		p.origin.Refuse(0)
 		p.origin.ServeUntrusted(false)
 		p.setGitURL(t, syncSlug, p.origin.URL())
-		errorType, msg := a.refusal(t)
+		errorType, msg := hubtest.ErrorOf(t, a.body)
 		if a.status != c.status || errorType != c.errorType {
 			t.Errorf("%s: answer %d %s, want %d %s", c.name, a.status, a.body, c.status, c.errorType)
 		}
@@ -530,7 +530,7 @@ func TestPush_EndsAPushThatOutlivesItsDeadline(t *testing.T) {
 		n, start := len(p.eventsOf(t, pushEvent)), time.Now()
 		a := p.push(t, p.uKey, syncSlug, "dev", nil)
 		took := time.Since(start)
-		if a.status != c.status || a.errorType(t) != c.errorType {
+		if a.status != c.status || hubtest.ErrorType(t, a.body) != c.errorType {
 			t.Errorf("%s: answer %d %s, want %d %s", c.name, a.status, a.body, c.status, c.errorType)
 		}
 		if took < deadline || took > deadline+5*time.Second {
@@ -636,7 +636,7 @@ func TestPush_PutsTheOriginHeadBackWhenTheRecordsFail(t *testing.T) {
 		})
 		events := p.eventCount(t)
 		rec, _ := p.workspace(t, syncSlug)
-		if a := p.push(t, p.uKey, syncSlug, c.branch, nil); a.status != http.StatusInternalServerError || a.errorType(t) != "internal" {
+		if a := p.push(t, p.uKey, syncSlug, c.branch, nil); a.status != http.StatusInternalServerError || hubtest.ErrorType(t, a.body) != "internal" {
 			t.Errorf("%s: answer %d %s, want 500 internal", c.name, a.status, a.body)
 		}
 		if got := ref(t, p.copy, "refs/remotes/origin/"+c.branch); got != c.want {

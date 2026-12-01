@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,13 +61,12 @@ func TestBuild_KeepsInTheTreeTheCommitsFilesAndNothingElse(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data := func(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 	const crlf = "one\r\ntwo\r\n"
-	stream := "commit refs/heads/main\ncommitter T <t@example.invalid> 1700000000 +0000\n" + data("links") + "from refs/heads/main^0\n" +
-		"M 120000 inline out\n" + data("/etc/hosts") + "M 120000 inline loop\n" + data(".") +
+	stream := "commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data("links") + "from refs/heads/main^0\n" +
+		"M 120000 inline out\n" + gitrepotest.Data("/etc/hosts") + "M 120000 inline loop\n" + gitrepotest.Data(".") +
 		"M 160000 " + strings.Repeat("5", 40) + " vendor/lib\n" +
-		"M 100644 inline .gitattributes\n" + data("*.txt filter=upper eol=lf text\n") +
-		"M 100644 inline win.txt\n" + data(crlf) + "M 100755 inline run.sh\n" + data("#!/bin/sh\n") + "\n"
+		"M 100644 inline .gitattributes\n" + gitrepotest.Data("*.txt filter=upper eol=lf text\n") +
+		"M 100644 inline win.txt\n" + gitrepotest.Data(crlf) + "M 100755 inline run.sh\n" + gitrepotest.Data("#!/bin/sh\n") + "\n"
 	if out, err := gitrepotest.Run(repo, stream, "fast-import", "--quiet"); err != nil {
 		t.Fatalf("fast-import: %v: %s", err, out)
 	}

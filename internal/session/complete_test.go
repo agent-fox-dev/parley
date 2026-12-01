@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
 
@@ -39,7 +40,7 @@ func (w *world) wantUnchanged(t *testing.T, id string) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /sessions/%s = %d %s, want 200", id, status, raw)
 	}
-	if s := decode(t, raw); s["status"] != "active" || s["ended_at"] != nil {
+	if s := hubtest.Decode(t, raw); s["status"] != "active" || s["ended_at"] != nil {
 		t.Errorf("session after the refusal: status %v, ended_at %v; want active and null", s["status"], s["ended_at"])
 	}
 	if n := w.usageCount(t, id); n != 0 {
@@ -76,7 +77,7 @@ func TestComplete_EndsAnActiveSession(t *testing.T) {
 			if status != http.StatusOK {
 				t.Fatalf("POST complete = %d %s, want 200", status, raw)
 			}
-			got := decode(t, raw)
+			got := hubtest.Decode(t, raw)
 			want := map[string]any{
 				"status": c.body["status"], "ended_at": started.Add(90 * time.Second).Format(time.RFC3339),
 				"duration_ms": c.duration, "error_message": c.errorMsg, "cache_creation_input_tokens": c.cache,
@@ -88,7 +89,7 @@ func TestComplete_EndsAnActiveSession(t *testing.T) {
 				}
 			}
 			getStatus, getRaw := w.get(t, w.aliceKey, id)
-			if getStatus != http.StatusOK || !reflect.DeepEqual(decode(t, getRaw), got) {
+			if getStatus != http.StatusOK || !reflect.DeepEqual(hubtest.Decode(t, getRaw), got) {
 				t.Errorf("GET /sessions/:id = %d %s, want 200 %s", getStatus, getRaw, raw)
 			}
 		})
@@ -112,7 +113,7 @@ func TestComplete_AnswersAnEndedSessionUnchanged(t *testing.T) {
 			w.clock.Advance(time.Minute)
 
 			status, raw := w.complete(t, w.aliceKey, id, map[string]any{"status": "failed", "error_message": "late", "duration_ms": 5})
-			if status != http.StatusOK || !reflect.DeepEqual(decode(t, raw), decode(t, before)) {
+			if status != http.StatusOK || !reflect.DeepEqual(hubtest.Decode(t, raw), hubtest.Decode(t, before)) {
 				t.Errorf("POST complete = %d %s, want 200 %s", status, raw, before)
 			}
 		})
@@ -142,7 +143,7 @@ func TestComplete_ConcurrentCompletesApplyOne(t *testing.T) {
 	wg.Wait()
 
 	_, raw := w.get(t, w.aliceKey, id)
-	s := decode(t, raw)
+	s := hubtest.Decode(t, raw)
 	if s["status"] != "completed" && s["status"] != "failed" {
 		t.Fatalf("stored status = %v, want completed or failed", s["status"])
 	}
@@ -159,7 +160,7 @@ func TestComplete_ConcurrentCompletesApplyOne(t *testing.T) {
 		if errs[i] != nil {
 			t.Fatalf("POST complete: %v", errs[i])
 		}
-		if statuses[i] != http.StatusOK || !reflect.DeepEqual(decode(t, bodies[i]), s) {
+		if statuses[i] != http.StatusOK || !reflect.DeepEqual(hubtest.Decode(t, bodies[i]), s) {
 			t.Errorf("POST complete %v = %d %s, want 200 %s", sent[i], statuses[i], bodies[i], raw)
 		}
 	}
@@ -190,7 +191,7 @@ func TestComplete_RefusesAMalformedRequest(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.Call(t, http.MethodPost, c.path, w.aliceKey, c.body)
-			if errorType, _ := errorOf(t, raw); status != http.StatusBadRequest || errorType != "invalid_request" {
+			if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusBadRequest || errorType != "invalid_request" {
 				t.Errorf("POST %s %v = %d %s, want 400 invalid_request", c.path, c.body, status, raw)
 			}
 			w.wantUnchanged(t, x)
@@ -224,7 +225,7 @@ func TestComplete_AcceptsOnlyTheCreatorAndTheAdminToken(t *testing.T) {
 					}
 					return
 				}
-				if errorType, _ := errorOf(t, raw); status != c.status || errorType != c.errorType {
+				if errorType, _ := hubtest.ErrorOf(t, raw); status != c.status || errorType != c.errorType {
 					t.Errorf("POST %s = %d %s, want %d %s", r.suffix, status, raw, c.status, c.errorType)
 				}
 				w.wantUnchanged(t, id)
@@ -249,7 +250,7 @@ func TestComplete_HidesWhetherAnUnreadableSessionExists(t *testing.T) {
 		for _, c := range cases {
 			t.Run(r.name+"/"+c.name, func(t *testing.T) {
 				status, raw := w.Call(t, http.MethodPost, "/api/v1/sessions/"+c.id+r.suffix, c.credential, r.body())
-				errorType, message := errorOf(t, raw)
+				errorType, message := hubtest.ErrorOf(t, raw)
 				if status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
 					t.Errorf("POST %s = %d %s, want 404 not_found with message %q", r.suffix, status, raw, "session not found")
 				}

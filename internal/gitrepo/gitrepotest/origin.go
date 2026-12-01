@@ -185,13 +185,13 @@ func (o *Origin) Commit(branch, msg string) string {
 		}
 	}
 	var stream strings.Builder
-	fmt.Fprintf(&stream, "commit refs/heads/%s\nmark :1\ncommitter Origin <origin@example.invalid> now\n%s", branch, fastData(msg+"\n"))
+	fmt.Fprintf(&stream, "commit refs/heads/%s\nmark :1\ncommitter Origin <origin@example.invalid> now\n%s", branch, Data(msg+"\n"))
 	if parent != "" {
 		fmt.Fprintf(&stream, "from %s\n", parent)
 	}
 	// deleteall leaves README the tree's one file, whatever the parent's
 	// tree holds.
-	fmt.Fprintf(&stream, "deleteall\nM 100644 inline README\n%s\nget-mark :1\n", fastData(content))
+	fmt.Fprintf(&stream, "deleteall\nM 100644 inline README\n%s\nget-mark :1\n", Data(content))
 	id := o.git(stream.String(), "fast-import", "--quiet", "--force", "--date-format=now")
 	o.Publish()
 	return id

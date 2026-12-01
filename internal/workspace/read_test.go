@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -51,7 +52,7 @@ func TestRead_AnswersTheSame404ForAnUnreadableAndAnUnknownSlug(t *testing.T) {
 		w.deleteRecord(t, "private-one")
 		w.put(t, workspace.Workspace{Slug: "private-one", Status: status, OwnerID: w.v, OrgID: w.vOrg.ID})
 		unreadable, unknown := w.get(t, w.uKey, "private-one"), w.get(t, w.uKey, "no-such-slug")
-		errorType, message := unreadable.refusal(t)
+		errorType, message := hubtest.ErrorOf(t, unreadable.body)
 		if unreadable.status != http.StatusNotFound || errorType != "not_found" || message != "workspace not found" {
 			t.Errorf("%s: unreadable = %d %s, want 404 not_found \"workspace not found\"", status, unreadable.status, unreadable.body)
 		}
@@ -68,7 +69,7 @@ func TestRead_RefusesAPATWithoutAWorkspacesScopeBeforeTheLookup(t *testing.T) {
 	w.put(t, workspace.Workspace{Slug: "demo"})
 	other, writer := w.pat(t, w.u, "changes:read"), w.pat(t, w.u, "workspaces:write")
 	existing, unknown := w.get(t, other, "demo"), w.get(t, other, "no-such-slug")
-	if existing.status != http.StatusForbidden || existing.errorType(t) != "insufficient_scope" {
+	if existing.status != http.StatusForbidden || hubtest.ErrorType(t, existing.body) != "insufficient_scope" {
 		t.Errorf("an existing slug = %d %s, want 403 insufficient_scope", existing.status, existing.body)
 	}
 	if unknown.status != existing.status || !bytes.Equal(unknown.body, existing.body) {
@@ -77,7 +78,7 @@ func TestRead_RefusesAPATWithoutAWorkspacesScopeBeforeTheLookup(t *testing.T) {
 	if a := w.get(t, writer, "demo"); a.status != http.StatusOK {
 		t.Errorf("a PAT with workspaces:write = %d %s, want 200", a.status, a.body)
 	}
-	if a := w.list(t, other, ""); a.status != http.StatusForbidden || a.errorType(t) != "insufficient_scope" {
+	if a := w.list(t, other, ""); a.status != http.StatusForbidden || hubtest.ErrorType(t, a.body) != "insufficient_scope" {
 		t.Errorf("the list = %d %s, want 403 insufficient_scope", a.status, a.body)
 	}
 	if slugs, _, _ := w.list(t, writer, "").page(t); !slices.Equal(slugs, []string{"demo"}) {
@@ -223,7 +224,7 @@ func TestRead_ListRefusesABooleanOtherThanTrueOrFalse(t *testing.T) {
 	w := newWorld(t)
 	for _, query := range []string{"include_archived=yes", "include_archived=1", "include_forks=TRUE", "include_forks=",
 		"include_archived=true&include_archived=yes", "include_forks=true&include_forks=true"} {
-		if a := w.list(t, w.uKey, query); a.status != http.StatusBadRequest || a.errorType(t) != "invalid_request" {
+		if a := w.list(t, w.uKey, query); a.status != http.StatusBadRequest || hubtest.ErrorType(t, a.body) != "invalid_request" {
 			t.Errorf("?%s = %d %s, want 400 invalid_request", query, a.status, a.body)
 		}
 	}

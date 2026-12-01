@@ -797,7 +797,7 @@ func TestOpen_AnswersTheFirstFailingCheckOfTheSourceAndTarget(t *testing.T) {
 	gitrepotest.CommitOn(t, cp, "patch", "refs/heads/main", "Patch\n\nWhy.\n", map[string]string{"p.txt": "p\n"})
 	side := gitrepotest.CommitOn(t, w.demo, "side", w.base, "Side\n", map[string]string{"s.txt": "s\n"})
 	first := gitrepotest.CommitOn(t, w.demo, "merged", w.base, "First\n", map[string]string{"f.txt": "f\n"})
-	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/merged\n"+committer+data("Merge side\n\nWhy.\n")+
+	if _, err := gitrepotest.Run(w.demo, "commit refs/heads/merged\n"+gitrepotest.Committer+gitrepotest.Data("Merge side\n\nWhy.\n")+
 		"from "+first+"\nmerge "+side+"\n\n", "fast-import", "--quiet"); err != nil {
 		t.Fatal(err)
 	}

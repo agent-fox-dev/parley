@@ -335,7 +335,7 @@ func TestPushChange_GivesThePushSessionToVersionsAndOpenedChanges(t *testing.T) 
 		name    string
 		session *string
 	}{
-		{"the push's session", ptr(pushSession)},
+		{"the push's session", new(pushSession)},
 		{"no session", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -118,7 +118,7 @@ func (w *world) patch(t *testing.T, id string, body map[string]any) map[string]a
 	if status != http.StatusOK {
 		t.Fatalf("PATCH %v = %d %s, want 200", body, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // giveUpFirst moves the clock from attempt to attempt until the first

@@ -113,8 +113,8 @@ func (w *world) addWorkspace(t *testing.T, slug string) string {
 	t.Helper()
 	ctx, now, dir := context.Background(), time.Now().UTC(), w.workspaces.RepoPath(slug)
 	gitrepotest.InitBare(t, dir, "main")
-	head, err := gitrepotest.Run(dir, "commit refs/heads/main\nmark :1\n"+committer+data("base")+
-		"M 100644 inline a.txt\n"+data("l1\nl2\nl3\n")+"\nreset refs/heads/release\nfrom refs/heads/main\n\nget-mark :1\n",
+	head, err := gitrepotest.Run(dir, "commit refs/heads/main\nmark :1\n"+gitrepotest.Committer+gitrepotest.Data("base")+
+		"M 100644 inline a.txt\n"+gitrepotest.Data("l1\nl2\nl3\n")+"\nreset refs/heads/release\nfrom refs/heads/main\n\nget-mark :1\n",
 		"fast-import", "--quiet")
 	if err != nil {
 		t.Fatal(err)
@@ -151,11 +151,6 @@ func (w *world) addFork(t *testing.T, slug, base string, purpose, session *strin
 	}
 	return dir
 }
-
-const committer = "committer T <t@example.invalid> 1700000000 +0000\n"
-
-// data is a fast-import data command for s.
-func data(s string) string { return "data " + strconv.Itoa(len(s)) + "\n" + s + "\n" }
 
 // deref is the string p points to, "" for nil.
 func deref(p *string) string {

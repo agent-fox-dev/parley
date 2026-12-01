@@ -267,16 +267,13 @@ func (f *fixture) hasRow(name string) bool {
 	return n == 1
 }
 
-// ptr returns a pointer to v, for the optional fields of an Input.
-func ptr[T any](v T) *T { return &v }
-
 // valid is a valid input of type typ: a PAT acting on the workspace api.
 func valid(typ string) Input {
 	return Input{
 		Type:         typ,
-		Workspace:    ptr("api"),
+		Workspace:    new("api"),
 		ActorType:    "pat",
-		ActorID:      ptr("u_1"),
+		ActorID:      new("u_1"),
 		ResourceType: "change",
 		ResourceID:   "42",
 	}
@@ -285,7 +282,7 @@ func valid(typ string) Input {
 // on is a valid input of type typ on the workspace slug.
 func on(typ, slug string) Input {
 	in := valid(typ)
-	in.Workspace = ptr(slug)
+	in.Workspace = new(slug)
 	return in
 }
 

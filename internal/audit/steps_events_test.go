@@ -13,6 +13,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/audit"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 func TestEventSteps_MoveTheLogStartAndDeleteOldEventsButKeepTheNewest(t *testing.T) {
@@ -79,7 +80,7 @@ func TestEventSteps_MoveTheLogStartAndDeleteOldEventsButKeepTheNewest(t *testing
 			t.Errorf("bounds after event_log = %+v, want oldest_seq %d, last_seq %d", b, s3, s4)
 		}
 		status, body := w.Call(t, http.MethodGet, fmt.Sprintf("/api/v1/events/log?after=%d", s1), w.Token, nil)
-		if status != http.StatusGone || errorOf(t, body) != "cursor_expired" {
+		if status != http.StatusGone || hubtest.ErrorType(t, body) != "cursor_expired" {
 			t.Errorf("GET /events/log?after=%d = %d %s, want 410 cursor_expired", s1, status, body)
 		}
 		if got, want := audited(t), named("e4", "e3", "e2", "e1", "e0"); !slices.Equal(got, want) {

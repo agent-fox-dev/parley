@@ -1873,7 +1873,14 @@ const provisionProfile = "[[sandbox.profiles]]\nname = \"full\"\nimage = \"img:1
 // makes dana a member of acme and sets MODEL_KEY and NPM_TOKEN on acme.
 func startProvisionWorld(t *testing.T, adjust ...func(*sandbox.Deps)) *createHub {
 	t.Helper()
-	h := startProvisionHub(t, agentProfile+provisionProfile+plainProfile+credentialTables, adjust...)
+	return provisionWorld(t, "", adjust...)
+}
+
+// provisionWorld is startProvisionWorld with the profiles extra besides
+// agent, full and plain.
+func provisionWorld(t *testing.T, extra string, adjust ...func(*sandbox.Deps)) *createHub {
+	t.Helper()
+	h := startProvisionHub(t, agentProfile+provisionProfile+plainProfile+extra+credentialTables, adjust...)
 	h.world(t)
 	h.AddMember(t, h.org, h.dana)
 	h.putSecret(t, secret.ScopeOrg, h.org, "MODEL_KEY", modelSecret)
@@ -1888,16 +1895,11 @@ const (
 	nohubProfile = "[[sandbox.profiles]]\nname = \"nohub\"\nttl = \"4h\"\nhub_access = \"none\"\ncredentials = [\"model\"]\n"
 )
 
-// startPolicyWorld is startProvisionWorld with the [sandbox] settings given
-// as TOML, the profiles leaky and nohub besides agent, full and plain, and
-// no sandbox limit a test reaches.
-func startPolicyWorld(t *testing.T, settings string) *createHub {
+// startPolicyWorld is startProvisionWorld with the profiles leaky and nohub
+// too, and no sandbox limit a test reaches.
+func startPolicyWorld(t *testing.T) *createHub {
 	t.Helper()
-	h := startProvisionHub(t, settings+agentProfile+provisionProfile+plainProfile+leakyProfile+nohubProfile+credentialTables)
-	h.world(t)
-	h.AddMember(t, h.org, h.dana)
-	h.putSecret(t, secret.ScopeOrg, h.org, "MODEL_KEY", modelSecret)
-	h.putSecret(t, secret.ScopeOrg, h.org, "NPM_TOKEN", npmSecret)
+	h := provisionWorld(t, leakyProfile+nohubProfile)
 	h.setLimits(limits{100, 100, 100, 100})
 	return h
 }
@@ -2588,14 +2590,7 @@ type execHub struct {
 // is its default, 30m.
 func startExecHub(t *testing.T, maxExecs int) *execHub {
 	t.Helper()
-	return startUseSandboxHub(t, "max_concurrent_execs = "+strconv.Itoa(maxExecs)+"\n")
-}
-
-// startUseSandboxHub starts an exec hub whose [sandbox] section also holds
-// the lines settings.
-func startUseSandboxHub(t *testing.T, settings string) *execHub {
-	t.Helper()
-	return newExecHub(t, settings, nil)
+	return newExecHub(t, "max_concurrent_execs = "+strconv.Itoa(maxExecs)+"\n", nil)
 }
 
 // newExecHub starts an exec hub whose [sandbox] section also holds the lines
@@ -3213,7 +3208,7 @@ func (s *frameReader) rest(t *testing.T) []frame {
 // 1 MiB, with a ready sandbox, whose id it returns.
 func startFilesHub(t *testing.T) (*execHub, string) {
 	t.Helper()
-	h := startUseSandboxHub(t, "max_transfer_size = \"1mb\"\n")
+	h := newExecHub(t, "max_transfer_size = \"1mb\"\n", nil)
 	return h, h.sandbox(t, nil)
 }
 

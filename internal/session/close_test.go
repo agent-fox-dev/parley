@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
 
@@ -71,7 +72,7 @@ func (w *world) session(t *testing.T, id string) map[string]any {
 	if status != http.StatusOK {
 		t.Fatalf("GET /sessions/%s = %d %s, want 200", id, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // wantActive fails the test unless every session ids is still active and
@@ -360,7 +361,7 @@ func TestCloseActive_RacesWithACompleteAndOneWins(t *testing.T) {
 			t.Fatalf("POST complete = %d %s, want 200", status, answer)
 		}
 		s := w.session(t, id)
-		if got := decode(t, answer)["status"]; got != s["status"] {
+		if got := hubtest.Decode(t, answer)["status"]; got != s["status"] {
 			t.Errorf("the complete answered status %v, stored %v", got, s["status"])
 		}
 		recs := w.forceClosed(t, id)

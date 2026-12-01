@@ -37,9 +37,9 @@ func TestLoad_ReadsTheFileFromXDGConfigHomeOrTheWorkingDirectory(t *testing.T) {
 		wantPort int
 	}{
 		{name: "unset", wantPort: 1111},
-		{name: "empty", xdg: ptr(""), wantPort: 1111},
-		{name: "set with both files", xdg: ptr("xdg"), xdgFile: true, wantXDG: true, wantPort: 2222},
-		{name: "set with only the working directory's file", xdg: ptr("xdg"), wantXDG: true, wantPort: 8080},
+		{name: "empty", xdg: new(""), wantPort: 1111},
+		{name: "set with both files", xdg: new("xdg"), xdgFile: true, wantXDG: true, wantPort: 2222},
+		{name: "set with only the working directory's file", xdg: new("xdg"), wantXDG: true, wantPort: 8080},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,14 +77,12 @@ func TestLoad_ReadsTheFileFromXDGConfigHomeOrTheWorkingDirectory(t *testing.T) {
 	}
 }
 
-func ptr(s string) *string { return &s }
-
 func TestLoad_UsesTheDefaultOfEveryKeyTheFileDoesNotSet(t *testing.T) {
 	t.Parallel()
 	cases := map[string]*string{
 		"no file":             nil,
-		"an empty file":       ptr(""),
-		"only a comment line": ptr("# nothing to see\n"),
+		"an empty file":       new(""),
+		"only a comment line": new("# nothing to see\n"),
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -288,10 +286,10 @@ func TestRegistry_LoadsTheKeysOtherPackagesRegister(t *testing.T) {
 		wantErr   string
 	}{
 		{name: "no file", wantQuota: 200, wantThing: 5, wantRPM: 600},
-		{name: "own section", file: ptr("[quotas]\nmax_per_workspace = 9"), wantQuota: 9, wantThing: 5, wantRPM: 600},
-		{name: "shared section", file: ptr("[limits]\nmax_things = 2\nrequests_per_minute = 3"), wantQuota: 200, wantThing: 2, wantRPM: 3},
-		{name: "refused by its rule", file: ptr("[quotas]\nmax_per_workspace = 0"), wantErr: "quotas.max_per_workspace"},
-		{name: "unregistered key in a registered section", file: ptr("[quotas]\nother = 1"), wantErr: "quotas.other"},
+		{name: "own section", file: new("[quotas]\nmax_per_workspace = 9"), wantQuota: 9, wantThing: 5, wantRPM: 600},
+		{name: "shared section", file: new("[limits]\nmax_things = 2\nrequests_per_minute = 3"), wantQuota: 200, wantThing: 2, wantRPM: 3},
+		{name: "refused by its rule", file: new("[quotas]\nmax_per_workspace = 0"), wantErr: "quotas.max_per_workspace"},
+		{name: "unregistered key in a registered section", file: new("[quotas]\nother = 1"), wantErr: "quotas.other"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -402,12 +400,12 @@ func TestLoad_ResolvesTheDatabaseAndWorkspacePaths(t *testing.T) {
 		wantDB, wantW string // relative to work, or to xdg with a leading "xdg/", or absolute
 	}{
 		{name: "defaults without XDG_DATA_HOME", wantDB: "data/parley.db", wantW: "data/workspaces"},
-		{name: "defaults with an empty XDG_DATA_HOME", xdg: ptr(""), wantDB: "data/parley.db", wantW: "data/workspaces"},
-		{name: "defaults under XDG_DATA_HOME", xdg: ptr("xdg"), wantDB: "xdg/parley.db", wantW: "xdg/workspaces"},
-		{name: "bare names under XDG_DATA_HOME", xdg: ptr("xdg"), db: "hub.db", ws: "repos", wantDB: "xdg/hub.db", wantW: "xdg/repos"},
+		{name: "defaults with an empty XDG_DATA_HOME", xdg: new(""), wantDB: "data/parley.db", wantW: "data/workspaces"},
+		{name: "defaults under XDG_DATA_HOME", xdg: new("xdg"), wantDB: "xdg/parley.db", wantW: "xdg/workspaces"},
+		{name: "bare names under XDG_DATA_HOME", xdg: new("xdg"), db: "hub.db", ws: "repos", wantDB: "xdg/hub.db", wantW: "xdg/repos"},
 		{name: "bare names without XDG_DATA_HOME", db: "hub.db", ws: "repos", wantDB: "hub.db", wantW: "repos"},
-		{name: "relative paths with a directory", xdg: ptr("xdg"), db: "var/hub.db", ws: "var/repos", wantDB: "var/hub.db", wantW: "var/repos"},
-		{name: "absolute paths", xdg: ptr("xdg"), db: "/abs/hub.db", ws: "/abs/repos", wantDB: "/abs/hub.db", wantW: "/abs/repos"},
+		{name: "relative paths with a directory", xdg: new("xdg"), db: "var/hub.db", ws: "var/repos", wantDB: "var/hub.db", wantW: "var/repos"},
+		{name: "absolute paths", xdg: new("xdg"), db: "/abs/hub.db", ws: "/abs/repos", wantDB: "/abs/hub.db", wantW: "/abs/repos"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

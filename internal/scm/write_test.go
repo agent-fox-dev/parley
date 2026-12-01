@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/scm"
@@ -84,7 +85,7 @@ func TestWriteGate(t *testing.T) {
 	})
 
 	t.Run("refuses a workspace that cannot take a write", func(t *testing.T) {
-		const stream = "commit refs/heads/main\n" + testCommitter + "data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n"
+		const stream = "commit refs/heads/main\n" + gitrepotest.Committer + "data 2\nc1\nM 100644 inline f.txt\ndata 3\nc1\n\n"
 		for slug, status := range map[string]workspace.Status{
 			"pending": workspace.StatusPending, "cloning": workspace.StatusCloning, "failed": workspace.StatusFailed,
 		} {

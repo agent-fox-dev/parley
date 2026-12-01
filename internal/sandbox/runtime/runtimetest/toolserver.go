@@ -115,9 +115,6 @@ func NewToolServer(f *Fake, path string) *ToolServer {
 	return &ToolServer{f: f, path: path}
 }
 
-// Path is the path the stand-in answers at.
-func (s *ToolServer) Path() string { return s.path }
-
 // SetTools makes fn answer every later run of the tools form; nil restores
 // the stand-in's own answer.
 func (s *ToolServer) SetTools(fn func(ctx context.Context, l ToolListing, stdout, stderr io.Writer) int) {

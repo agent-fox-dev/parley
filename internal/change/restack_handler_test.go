@@ -239,7 +239,7 @@ func TestRestackRoute_RefusesAChangeItCannotRestack(t *testing.T) {
 			x := gitrepotest.CommitOn(t, w.demo, p+"m", w.base, "X\n\nWhy.\n", map[string]string{p + "x.txt": "x\n"})
 			ch := w.openBranch(t, p+"m", nil)
 			y := gitrepotest.CommitOn(t, w.demo, p+"y", w.base, "Y\n", map[string]string{p + "y.txt": "y\n"})
-			if _, err := gitrepotest.Run(w.demo, "commit refs/heads/"+p+"m\n"+committer+data("Merge\n")+"from "+x+"\nmerge "+y+"\n\n",
+			if _, err := gitrepotest.Run(w.demo, "commit refs/heads/"+p+"m\n"+gitrepotest.Committer+gitrepotest.Data("Merge\n")+"from "+x+"\nmerge "+y+"\n\n",
 				"fast-import", "--quiet", "--force"); err != nil {
 				t.Fatal(err)
 			}

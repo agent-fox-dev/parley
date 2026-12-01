@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestPostmortemRead reads postmortems back on one hub, alice's postmortem
@@ -21,7 +23,7 @@ func TestPostmortemRead(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("POST /postmortem = %d %s, want 201", status, raw)
 	}
-	stored := decode(t, raw)
+	stored := hubtest.Decode(t, raw)
 	get := func(t *testing.T, credential, slug, run string) (int, []byte) {
 		t.Helper()
 		return w.Call(t, http.MethodGet, "/api/v1/workspaces/"+slug+"/runs/"+run+"/postmortem", credential, nil)
@@ -33,7 +35,7 @@ func TestPostmortemRead(t *testing.T) {
 			if status != http.StatusOK {
 				t.Fatalf("GET /postmortem = %d %s, want 200", status, raw)
 			}
-			got := decode(t, raw)
+			got := hubtest.Decode(t, raw)
 			if !reflect.DeepEqual(got, stored) {
 				t.Errorf("GET /postmortem = %v, want the stored postmortem %v", got, stored)
 			}
@@ -57,7 +59,7 @@ func TestPostmortemRead(t *testing.T) {
 		}
 		for _, c := range cases {
 			status, raw := get(t, w.aliceKey, c.slug, c.run)
-			if typ, _ := errorOf(t, raw); status != http.StatusNotFound || typ != "postmortem_not_found" {
+			if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusNotFound || typ != "postmortem_not_found" {
 				t.Errorf("%s: GET /postmortem = %d %s, want 404 postmortem_not_found", c.name, status, raw)
 			}
 		}

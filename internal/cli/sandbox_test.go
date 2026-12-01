@@ -81,12 +81,7 @@ func TestSandboxProfiles_PrintsTheRefusalOfAHubWithoutSandboxesOnStderr(t *testi
 	if stdout != "" {
 		t.Errorf("stdout = %q, want it empty", stdout)
 	}
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(stderr), &env); err != nil || env.Error.ErrorType != "sandboxes_disabled" {
+	if errorTypeOf([]byte(stderr)) != "sandboxes_disabled" {
 		t.Errorf("stderr = %q, want the envelope with error_type sandboxes_disabled", stderr)
 	}
 	if n := len(hub.recorded()); n != 1 {

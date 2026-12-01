@@ -50,13 +50,9 @@ func (r ran) json(t *testing.T) map[string]any {
 }
 
 // errorType is the error_type of the envelope on stderr.
-func (r ran) errorType(t *testing.T) any {
+func (r ran) errorType(t *testing.T) string {
 	t.Helper()
-	var v map[string]map[string]any
-	if err := json.Unmarshal([]byte(r.stderr), &v); err != nil {
-		t.Fatalf("stderr is not one error envelope (%v): %q", err, r.stderr)
-	}
-	return v["error"]["error_type"]
+	return hubtest.ErrorType(t, []byte(r.stderr))
 }
 
 // cli runs parley against the hub with credential and args.

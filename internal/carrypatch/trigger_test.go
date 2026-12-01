@@ -61,13 +61,13 @@ type triggerFixture struct {
 
 func newTrigger(t *testing.T, settings map[string]any) *triggerFixture {
 	t.Helper()
-	demo := controlRecord(ptr("deploy"), ptr("https://example.test/acme/demo.git"))
+	demo := controlRecord(new("deploy"), new("https://example.test/acme/demo.git"))
 	other := demo
 	other.Slug = "other"
 	std := demo
 	std.Slug, std.Mode = "std", workspace.ModeStandard
 	fork := std
-	fork.Slug, fork.Kind, fork.ParentSlug = "fork", access.KindFork, ptr("demo")
+	fork.Slug, fork.Kind, fork.ParentSlug = "fork", access.KindFork, new("demo")
 	otherPatch := controlPatch("patch/a", carrypatch.StatusActive, 1)
 	otherPatch.Workspace = "other"
 	f := &triggerFixture{
@@ -208,11 +208,11 @@ func TestTrigger_QueuesOneRebuildPerRequestThatMovedAPatchBranch(t *testing.T) {
 		{"an update of a patch branch by a push", []pushrule.Update{updateOf("patch/a")}, carrypatch.SourcePush, nil, true,
 			[]wantCall{{"demo", "system:push", nil}}},
 		{"two patch branches and another branch in one push", []pushrule.Update{updateOf("patch/a"), updateOf("patch/b"), createOf("feature/x")},
-			carrypatch.SourcePush, ptr("sess-1"), true, []wantCall{{"demo", "system:push", ptr("sess-1")}}},
+			carrypatch.SourcePush, new("sess-1"), true, []wantCall{{"demo", "system:push", new("sess-1")}}},
 		{"a create of a patch branch with the setting missing", []pushrule.Update{createOf("patch/b")}, carrypatch.SourcePush, nil, nil,
 			[]wantCall{{"demo", "system:push", nil}}},
-		{"an update of a patch branch by a land", []pushrule.Update{updateOf("patch/a")}, carrypatch.SourceLand, ptr("sess-2"), true,
-			[]wantCall{{"demo", "system:land", ptr("sess-2")}}},
+		{"an update of a patch branch by a land", []pushrule.Update{updateOf("patch/a")}, carrypatch.SourceLand, new("sess-2"), true,
+			[]wantCall{{"demo", "system:land", new("sess-2")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -391,8 +391,8 @@ func TestTrigger_PostPushListenerTriggersForGitPushesAndAPIWritesAndNotForLands(
 		session *string
 		want    []wantCall
 	}{
-		{"an API write that updates a patch branch", pushrule.ViaAPI, []pushrule.Update{updateOf("patch/a")}, ptr("sess-3"),
-			[]wantCall{{"demo", "system:push", ptr("sess-3")}}},
+		{"an API write that updates a patch branch", pushrule.ViaAPI, []pushrule.Update{updateOf("patch/a")}, new("sess-3"),
+			[]wantCall{{"demo", "system:push", new("sess-3")}}},
 		{"an API write that creates a patch branch", pushrule.ViaAPI, []pushrule.Update{createOf("patch/a")}, nil,
 			[]wantCall{{"demo", "system:push", nil}}},
 		{"an API write of another branch", pushrule.ViaAPI, []pushrule.Update{updateOf("feature/x")}, nil, nil},

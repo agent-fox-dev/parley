@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
 
@@ -135,7 +136,7 @@ func TestCreate_RefusesAnInvalidBody(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.post(t, w.aliceKey, c.body)
-			errorType, message := errorOf(t, raw)
+			errorType, message := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || errorType != "invalid_request" {
 				t.Fatalf("POST /sessions = %d %s, want 400 invalid_request", status, raw)
 			}
@@ -186,7 +187,7 @@ func TestCreate_RefusesACallerWithoutWriteAccess(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.post(t, c.credential, map[string]any{"workspace_slug": c.slug})
-			errorType, message := errorOf(t, raw)
+			errorType, message := hubtest.ErrorOf(t, raw)
 			if status != c.status || errorType != c.errorType {
 				t.Fatalf("POST /sessions = %d %s, want %d %s", status, raw, c.status, c.errorType)
 			}
@@ -215,11 +216,11 @@ func TestCreate_RefusesAnArchivedWorkspace(t *testing.T) {
 	w := newWorld(t)
 	w.setStatus(t, demo, access.StatusArchived)
 	status, raw := w.post(t, w.aliceKey, map[string]any{"workspace_slug": demo})
-	if errorType, _ := errorOf(t, raw); status != http.StatusConflict || errorType != "workspace_archived" {
+	if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || errorType != "workspace_archived" {
 		t.Errorf("alice: POST /sessions = %d %s, want 409 workspace_archived", status, raw)
 	}
 	status, raw = w.post(t, w.bobKey, map[string]any{"workspace_slug": demo})
-	if errorType, _ := errorOf(t, raw); status != http.StatusForbidden || errorType != "forbidden" {
+	if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusForbidden || errorType != "forbidden" {
 		t.Errorf("bob: POST /sessions = %d %s, want 403 forbidden", status, raw)
 	}
 	if n := w.count(t, "sessions"); n != 0 {
@@ -259,7 +260,7 @@ func TestCreate_ReplaysAStoredSession(t *testing.T) {
 				if status != http.StatusOK {
 					t.Fatalf("POST /sessions = %d %s, want 200", status, raw)
 				}
-				got, want := decode(t, raw), first[strings.ToLower(r.id)]
+				got, want := hubtest.Decode(t, raw), first[strings.ToLower(r.id)]
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("replay = %v, want the first answer %v", got, want)
 				}
@@ -290,13 +291,13 @@ func TestCreate_RefusesAnIdOfAnotherCreatorOrWorkspace(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.post(t, c.credential, map[string]any{"workspace_slug": c.slug, "id": c.id, "model": "m2"})
-			if errorType, _ := errorOf(t, raw); status != http.StatusConflict || errorType != "conflict" {
+			if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || errorType != "conflict" {
 				t.Errorf("POST /sessions = %d %s, want 409 conflict", status, raw)
 			}
 		})
 	}
 	status, raw := w.post(t, w.aliceKey, map[string]any{"workspace_slug": demo, "id": x})
-	if status != http.StatusOK || !reflect.DeepEqual(decode(t, raw), first) {
+	if status != http.StatusOK || !reflect.DeepEqual(hubtest.Decode(t, raw), first) {
 		t.Errorf("replay = %d %s, want 200 with %v", status, raw, first)
 	}
 	if n := w.count(t, "sessions"); n != 2 {
@@ -327,7 +328,7 @@ func TestCreate_ConcurrentCreatesStoreOneSession(t *testing.T) {
 		default:
 			t.Errorf("POST /sessions = %d %s, want 201 or 200", statuses[i], bodies[i])
 		}
-		if s := decode(t, bodies[i]); s["started_at"] != decode(t, bodies[0])["started_at"] || s["id"] != sessionID(1) {
+		if s := hubtest.Decode(t, bodies[i]); s["started_at"] != hubtest.Decode(t, bodies[0])["started_at"] || s["id"] != sessionID(1) {
 			t.Errorf("answer %s differs from %s", bodies[i], bodies[0])
 		}
 	}

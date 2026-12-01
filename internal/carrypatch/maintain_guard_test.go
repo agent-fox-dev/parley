@@ -69,7 +69,7 @@ func (h *patchHub) untouched(t *testing.T, slug string, before []carrypatch.Patc
 	if e := h.patchEvents(t, slug, ""); len(e) != 0 {
 		t.Errorf("%s has %d parley.patch.* events, want none: %+v", slug, len(e), e)
 	}
-	if n := h.secretReads.Load(); n != 0 {
+	if n := h.origins.total(); n != 0 {
 		t.Errorf("the component read %d secrets, want none: origin was not to be contacted", n)
 	}
 }
