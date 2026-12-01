@@ -3,11 +3,88 @@
   "spec_id": "67",
   "spec_name": "forge_resolution_by_registry",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T11:20:32Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/workspace:TestSettings_ShowsEveryKeyWithItsStoredValueOrItsDefault",
+              "failed": {
+                "at": "2026-12-01T11:16:51Z",
+                "tree": "39327b75fed8c3890c116f82c57fbb91eb1eaf65"
+              },
+              "passed": {
+                "at": "2026-12-01T11:20:30Z",
+                "tree": "a248bdde08908308a2b4ebef4ea46d56ba6d5aa9"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/workspace:TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther",
+              "failed": {
+                "at": "2026-12-01T11:16:51Z",
+                "tree": "39327b75fed8c3890c116f82c57fbb91eb1eaf65"
+              },
+              "passed": {
+                "at": "2026-12-01T11:20:30Z",
+                "tree": "a248bdde08908308a2b4ebef4ea46d56ba6d5aa9"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/workspace:TestSettings_StoresAValueItsKeyAcceptsAndRefusesAnyOther",
+              "failed": {
+                "at": "2026-12-01T11:16:51Z",
+                "tree": "39327b75fed8c3890c116f82c57fbb91eb1eaf65"
+              },
+              "passed": {
+                "at": "2026-12-01T11:20:30Z",
+                "tree": "a248bdde08908308a2b4ebef4ea46d56ba6d5aa9"
+              }
+            },
+            {
+              "test": "./internal/workspace:TestUpdate_RefusesAnInvalidSettingsValueChangingNothing",
+              "failed": {
+                "at": "2026-12-01T11:16:51Z",
+                "tree": "39327b75fed8c3890c116f82c57fbb91eb1eaf65"
+              },
+              "passed": {
+                "at": "2026-12-01T11:20:30Z",
+                "tree": "a248bdde08908308a2b4ebef4ea46d56ba6d5aa9"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/workspace:TestSettings_AcceptsAForgeRegisteredAfterTheKeys",
+              "failed": {
+                "at": "2026-12-01T11:16:51Z",
+                "tree": "39327b75fed8c3890c116f82c57fbb91eb1eaf65"
+              },
+              "passed": {
+                "at": "2026-12-01T11:20:30Z",
+                "tree": "a248bdde08908308a2b4ebef4ea46d56ba6d5aa9"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
