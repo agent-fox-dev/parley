@@ -123,6 +123,11 @@ grepping for declarations.
   `URL(path)` and `Call(t, method, path, credential, body)`, which sends a
   request with a bearer credential and returns the answer's status and
   body), `hubtest.LogBuffer` is the buffer a running hub may write its
-  log to while the test reads it, and `hubtest.Eventually` waits for a
-  condition to hold. A test that needs a running hub starts it
-  with these.
+  log to while the test reads it, `hubtest.Eventually` waits for a
+  condition to hold, and `hubtest.ErrorOf`, `hubtest.ErrorType` and
+  `hubtest.Decode` read an answer's error envelope or JSON object. A test
+  that needs a running hub starts it with these. A test that controls
+  time uses `internal/clock/clocktest` (`hubtest.JobClock` is its
+  `Clock`), and a test that builds commits uses
+  `internal/gitrepo/gitrepotest` (`Committer`, `Data`, `CommitOn`,
+  `InitBare`).
