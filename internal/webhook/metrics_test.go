@@ -57,10 +57,10 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 	twice := w.subscribe(t, demo, map[string]any{"url": newInbox(t, flaky.answer).url(), "types": []string{"parley.test.twice"}})
 	w.emit(t, demo, "parley.test.twice", "")
 	first := w.retrying(t, twice, 1)
-	w.clock.advance(timeAt(first.nextAttemptAt.Int64).Sub(w.clock.Now()))
+	w.clock.Advance(timeAt(first.nextAttemptAt.Int64).Sub(w.clock.Now()))
 	second := w.retrying(t, twice, 2)
 	flaky.set(http.StatusOK)
-	w.clock.advance(timeAt(second.nextAttemptAt.Int64).Sub(w.clock.Now()))
+	w.clock.Advance(timeAt(second.nextAttemptAt.Int64).Sub(w.clock.Now()))
 	hubtest.Eventually(t, "the third attempt to deliver the event", func() bool { return w.settled(t, twice) })
 
 	// Given up a day after its first attempt.

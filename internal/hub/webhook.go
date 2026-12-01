@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/metrics"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/webhook"
@@ -70,7 +70,7 @@ func composeWebhooks(c *Composition) {
 			Events:    c.events,
 			Keys:      func() secret.Keys { return c.secretKeys },
 			Available: c.secrets.Available,
-			Clock:     event.SystemClock(rt.Now),
+			Clock:     clock.System(rt.Now),
 			Logger:    rt.Logger,
 			Settings:  webhook.SettingsFrom(rt.Config),
 			Recorder:  c.metrics,

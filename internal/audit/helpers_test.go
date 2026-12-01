@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
@@ -316,7 +317,7 @@ func openStores(t *testing.T) *stores {
 	}
 	t.Cleanup(func() { st.Close() })
 	eventClock := hubtest.NewClock(retentionNow)
-	ev, err := event.New(event.Deps{Store: st, Clock: event.SystemClock(eventClock.Now)})
+	ev, err := event.New(event.Deps{Store: st, Clock: clock.System(eventClock.Now)})
 	if err != nil {
 		t.Fatal(err)
 	}

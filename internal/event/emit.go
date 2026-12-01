@@ -17,50 +17,12 @@ import (
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/scrub"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
-
-// Clock is the component's time: the time an event is stamped with, and the
-// timers its waits run on, so that a test controls both.
-type Clock interface {
-	// Now is the current time.
-	Now() time.Time
-	// NewTimer returns a timer that fires once, d from now.
-	NewTimer(d time.Duration) Timer
-}
-
-// Timer is a timer of a Clock.
-type Timer interface {
-	// C is the channel the timer sends the time on when it fires.
-	C() <-chan time.Time
-	// Stop prevents the timer from firing; it reports whether the timer was
-	// still pending.
-	Stop() bool
-}
-
-// SystemClock is the Clock of a running hub: now for the time (time.Now when
-// nil) and the runtime's timers.
-func SystemClock(now func() time.Time) Clock {
-	if now == nil {
-		now = time.Now
-	}
-	return systemClock{now: now}
-}
-
-type systemClock struct{ now func() time.Time }
-
-func (c systemClock) Now() time.Time { return c.now() }
-
-func (c systemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.NewTimer(d)} }
-
-type systemTimer struct{ t *time.Timer }
-
-func (t systemTimer) C() <-chan time.Time { return t.t.C }
-
-func (t systemTimer) Stop() bool { return t.t.Stop() }
 
 // Querier is what a read of the store goes through: the store's *sql.DB or
 // an open *sql.Tx.
@@ -91,7 +53,7 @@ type Deps struct {
 	// Store is the transactional store the events live in.
 	Store *store.Store
 	// Clock stamps the events and runs the component's timers.
-	Clock Clock
+	Clock clock.Clock
 	// Scrubber is the hub's credential scrubber, which every string of an
 	// event's metadata passes through before it is stored; nil stores the
 	// metadata as given.

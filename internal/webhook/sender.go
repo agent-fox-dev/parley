@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/clock"
 )
 
 // The error of an attempt that ended without a 2xx status, as a delivery
@@ -72,7 +72,7 @@ type outcome struct {
 // verification off.
 type sender struct {
 	settings  Settings
-	clock     event.Clock
+	clock     clock.Clock
 	userAgent string
 	resolver  Resolver
 	dialer    Dialer

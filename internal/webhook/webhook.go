@@ -24,6 +24,7 @@ import (
 	"net"
 
 	"github.com/agent-fox-dev/parley/internal/buildinfo"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/metrics"
 	"github.com/agent-fox-dev/parley/internal/scrub"
@@ -50,7 +51,7 @@ type Deps struct {
 	Events    *event.Component
 	Keys      func() secret.Keys
 	Available func() bool
-	Clock     event.Clock
+	Clock     clock.Clock
 	Logger    *slog.Logger
 	Settings  Settings
 	Resolver  Resolver
@@ -72,7 +73,7 @@ type Component struct {
 // optional ones.
 func (c *Component) Bind(d Deps) {
 	if d.Clock == nil {
-		d.Clock = event.SystemClock(nil)
+		d.Clock = clock.System(nil)
 	}
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)

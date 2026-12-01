@@ -68,13 +68,13 @@ func TestList_AnswersTheWorkspaceSubscriptionsInCreationOrder(t *testing.T) {
 		return id
 	}
 	want = append(want, created())
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	pair := []string{created(), created()}
 	slices.Sort(pair)
 	want = append(want, pair...)
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	want = append(want, created())
-	w.clock.advance(time.Second)
+	w.clock.Advance(time.Second)
 	disabled := created()
 	want = append(want, disabled)
 	if _, err := w.Store.Main().Exec(`UPDATE webhook_subscriptions SET state = 'disabled' WHERE id = ?`, disabled); err != nil {

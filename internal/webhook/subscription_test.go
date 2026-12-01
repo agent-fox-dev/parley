@@ -62,7 +62,7 @@ func TestCreate_StoresTheSubscriptionAndShowsItsSecretOnce(t *testing.T) {
 			want := map[string]any{
 				"id": id, "workspace": demo, "url": url, "types": tc.types, "include_forks": tc.forks,
 				"description": tc.desc, "state": "active", "created_by": tc.createdBy,
-				"created_at": w.clock.stamp(), "updated_at": w.clock.stamp(),
+				"created_at": w.stamp(), "updated_at": w.stamp(),
 				"last_delivery_at": nil, "last_status": nil, "failing_since": nil, "secret": got["secret"],
 			}
 			if !reflect.DeepEqual(got, want) {
@@ -561,7 +561,7 @@ func TestDelete_RemovesTheSubscriptionWithItsDeliveriesInAnyStatus(t *testing.T)
 			// receiver has had no request since the delete, while the other
 			// subscription delivers the next event.
 			sent := len(failing.requests())
-			w.clock.advance(time.Hour)
+			w.clock.Advance(time.Hour)
 			seq := w.emit(t, tc.slug, "parley.test.two", "")
 			hubtest.Eventually(t, "the other subscription to deliver the next event", func() bool { return slices.Contains(healthy.seqs(), seq) })
 			time.Sleep(20 * time.Millisecond)
@@ -591,8 +591,8 @@ func TestUpdate_AppliesTheChangeFromTheNextAttemptAndKeepsThePendingDelivery(t *
 	before := len(failing.requests())
 	obj := decode(t, raw)
 	if obj["url"] != healthy.url() || obj["description"] != "d" || obj["include_forks"] != true ||
-		!reflect.DeepEqual(obj["types"], []any{"parley.change.*"}) || obj["updated_at"] != w.clock.stamp() {
-		t.Errorf("PATCH answered %v, want the new url, types and description, include_forks true as before, updated_at %s", obj, w.clock.stamp())
+		!reflect.DeepEqual(obj["types"], []any{"parley.change.*"}) || obj["updated_at"] != w.stamp() {
+		t.Errorf("PATCH answered %v, want the new url, types and description, include_forks true as before, updated_at %s", obj, w.stamp())
 	}
 	updates := w.events(t, "parley.webhook.update")
 	if len(updates) != 1 {
@@ -652,7 +652,7 @@ func TestRotate_SignsTheNextAttemptOfAPendingDeliveryWithTheNewSecret(t *testing
 		t.Errorf("the receiver got %d requests before the next attempt was due, want 1", n)
 	}
 
-	w.clock.advance(10 * time.Second)
+	w.clock.Advance(10 * time.Second)
 	w.retrying(t, id, 2)
 	got := in.requests()
 	if len(got) != 2 {
