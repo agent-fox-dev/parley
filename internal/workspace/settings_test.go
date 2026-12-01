@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -232,6 +233,22 @@ func TestSettings_AcceptsAForgeRegisteredAfterTheKeys(t *testing.T) {
 		got, err := applied(r, `{"`+key+`":"`+name+`"}`)
 		if err != nil || got[key] != name {
 			t.Errorf("%s = %q once the forge is registered: %v (%v), want it stored", key, name, got[key], err)
+		}
+	}
+}
+
+// registerUnknown registers a forge under the name the hub reports for a
+// forge it cannot decide, once in the process.
+var registerUnknown = sync.OnceFunc(func() { forgetest.Register("unknown") })
+
+func TestSettings_RefusesAForgeRegisteredUnderTheNameUnknown(t *testing.T) {
+	t.Parallel()
+	registerUnknown()
+	r := settingKeys(t)
+	for _, key := range []string{"forge_kind", "upstream_forge_kind"} {
+		_, err := applied(r, `{"`+key+`":"unknown"}`)
+		if msg := invalidRequest(t, err); !strings.Contains(msg, "must be one of") || strings.Contains(msg, `"unknown"`) {
+			t.Errorf("%s = \"unknown\": message %q, want the values it may take, without unknown", key, msg)
 		}
 	}
 }

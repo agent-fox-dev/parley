@@ -73,7 +73,7 @@ func ParseRemote(raw string) (Repository, bool) {
 // recognises, or more than one, decides nothing. It is KindUnknown when
 // neither decides.
 func Kind(setting, host string) ForgeKind {
-	forges := issuex.Forges()
+	forges := registered()
 	if setting != "" {
 		if kind, ok := recognisedBy(forges, func(f issuex.Forge) bool {
 			return f.RecognisesAPIURL != nil && f.RecognisesAPIURL(setting)
@@ -103,10 +103,18 @@ func recognisedBy(forges []issuex.Forge, recognises func(issuex.Forge) bool) (Fo
 	return found[0], true
 }
 
+// registered is the forges registered in issuex in registration order but
+// one named KindUnknown: the hub reports that name for a forge it cannot
+// decide, so a forge of that name could not be told from none, and it is
+// no forge to the hub.
+func registered() []issuex.Forge {
+	return slices.DeleteFunc(issuex.Forges(), func(f issuex.Forge) bool { return ForgeKind(f.Name) == KindUnknown })
+}
+
 // registration is the registration of the forge kind in issuex; false when
-// no forge is registered under its name.
+// no forge the hub takes is registered under its name.
 func registration(kind ForgeKind) (issuex.Forge, bool) {
-	forges := issuex.Forges()
+	forges := registered()
 	i := slices.IndexFunc(forges, func(f issuex.Forge) bool { return ForgeKind(f.Name) == kind })
 	if i < 0 {
 		return issuex.Forge{}, false
@@ -241,7 +249,8 @@ func readCredential(ctx context.Context, secrets workspace.SecretReader, slug, p
 // (forge_api_url_invalid); the URL names no repository, or the forge cannot
 // be decided, its forge setting naming no registered forge included
 // (forge_unknown), so that the forge setting rescues neither of the
-// failures before it. The
+// failures before it; the API URL setting is "" and the forge's
+// registration gives no default (forge_api_url_invalid). The
 // credential is read only then; a secret that cannot be read is another
 // error. Which workspace's record, settings and secrets apply, such as a
 // fork's parent's, is the caller's choice.
@@ -267,9 +276,14 @@ func Resolve(ctx context.Context, secrets workspace.SecretReader, ws workspace.W
 	if rerr != nil {
 		return Resolution{}, rerr
 	}
+	api := APIURL(kind, setting, repo.Host)
+	if api == "" {
+		return Resolution{}, &ResolveError{Type: ErrorTypeAPIURLInvalid,
+			Message: fmt.Sprintf("the forge %s gives no default API URL; set %s to its API URL", kind, target.SettingName())}
+	}
 	cred, err := ResolveCredential(ctx, secrets, ws.Slug, target)
 	if err != nil {
 		return Resolution{}, err
 	}
-	return Resolution{Target: target, Repository: repo, Kind: kind, APIURL: APIURL(kind, setting, repo.Host), Credential: cred}, nil
+	return Resolution{Target: target, Repository: repo, Kind: kind, APIURL: api, Credential: cred}, nil
 }

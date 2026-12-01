@@ -18,7 +18,8 @@ const SecretWebhook = "FORGE_WEBHOOK_SECRET"
 // remoteStatus is how the hub reaches the forge of one remote target.
 type remoteStatus struct {
 	Forge ForgeKind `json:"forge"`
-	// APIURL is nil when the forge is unknown.
+	// APIURL is nil when the forge is unknown, or has no API URL: its
+	// setting is "" and its registration gives no default.
 	APIURL *string `json:"api_url"`
 	// Repository is nil when the remote URL names none.
 	Repository *repositoryStatus `json:"repository"`
@@ -85,8 +86,9 @@ func (c *Component) serveStatus(w http.ResponseWriter, r *http.Request, call *Ca
 // describe derives the forge of the target t of ws from the settings, whose
 // API URL setting for t has passed its check, as a forge route would: a
 // forge that cannot be decided, a forge setting naming no registered forge
-// included, is reported as unknown. The credential is reported by its kind
-// alone.
+// included, is reported as unknown, and a forge that has no API URL, its
+// setting "" and its registration giving no default, with none. The
+// credential is reported by its kind alone.
 func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Target, settings Settings) (remoteStatus, error) {
 	d := remoteStatus{Forge: KindUnknown}
 	remote := ws.GitURL
@@ -97,7 +99,10 @@ func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Targ
 		if repo, ok := ParseRemote(*remote); ok {
 			d.Repository = &repositoryStatus{Host: repo.Host, Owner: repo.Owner, Name: repo.Name}
 			if kind, rerr := forgeOf(t, settings, repo.Host); rerr == nil {
-				d.Forge, d.APIURL = kind, new(APIURL(kind, settings.For(t), repo.Host))
+				d.Forge = kind
+				if api := APIURL(kind, settings.For(t), repo.Host); api != "" {
+					d.APIURL = &api
+				}
 			}
 		}
 	}

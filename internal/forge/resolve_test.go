@@ -3,6 +3,7 @@ package forge_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
@@ -225,5 +226,65 @@ func TestResolve_DecidesTheForgeBySettingThenAPIURLThenHost(t *testing.T) {
 				t.Errorf("%s: Resolve(%s) = %q, %v, want %q", c.name, target, got.Kind, err, c.want)
 			}
 		}
+	}
+}
+
+func TestResolve_RefusesAForgeWithoutADefaultAPIURLUntilItsSettingIsSet(t *testing.T) {
+	t.Parallel()
+	registerOddForges()
+	ws := workspace.Workspace{Slug: "w", GitURL: new("https://code.example.com/acme/widgets.git"),
+		UpstreamURL: new("https://nodefault.example.com/up/proj.git")}
+	cases := []struct {
+		name     string
+		target   forge.Target
+		settings forge.Settings
+	}{
+		{"origin, its forge named by the kind setting", forge.TargetOrigin, forge.Settings{Kind: noDefault}},
+		{"upstream, its forge told by the host", forge.TargetUpstream, forge.Settings{APIURL: "https://nodefault.example.com/api"}},
+	}
+	for _, c := range cases {
+		_, err := forge.Resolve(t.Context(), secretMap{}, ws, c.target, c.settings)
+		rerr, ok := errors.AsType[*forge.ResolveError](err)
+		if !ok || rerr.Type != forge.ErrorTypeAPIURLInvalid || !strings.Contains(rerr.Message, c.target.SettingName()) {
+			t.Errorf("%s: Resolve = %v, want %s naming %s", c.name, err, forge.ErrorTypeAPIURLInvalid, c.target.SettingName())
+		}
+	}
+	set := forge.Settings{Kind: noDefault, APIURL: "https://nodefault.example.com/api/", UpstreamAPIURL: "https://nodefault.example.com/api"}
+	for _, target := range []forge.Target{forge.TargetOrigin, forge.TargetUpstream} {
+		got, err := forge.Resolve(t.Context(), secretMap{}, ws, target, set)
+		if err != nil || got.Kind != noDefault || got.APIURL != "https://nodefault.example.com/api" {
+			t.Errorf("Resolve(%s) with the API URL set = %+v, %v, want %s at https://nodefault.example.com/api", target, got, err, noDefault)
+		}
+	}
+}
+
+func TestResolve_IgnoresAForgeRegisteredUnderTheNameUnknown(t *testing.T) {
+	t.Parallel()
+	registerOddForges()
+	cases := []struct {
+		name, host string
+		settings   forge.Settings
+		want       forge.ForgeKind // KindUnknown for a forge_unknown refusal
+	}{
+		{"named by the kind setting", "github.com", forge.Settings{Kind: string(forge.KindUnknown)}, forge.KindUnknown},
+		{"told by the host", "unknown.example.com", forge.Settings{}, forge.KindUnknown},
+		{"beside GitHub in the API URL setting", "code.example.com", forge.Settings{APIURL: "https://github.unknown.example.com"}, forge.KindGitHub},
+		{"beside GitLab in the host", "gitlab.unknown.example.com", forge.Settings{}, forge.KindGitLab},
+	}
+	for _, c := range cases {
+		ws := workspace.Workspace{Slug: "w", GitURL: new("https://" + c.host + "/acme/widgets.git")}
+		got, err := forge.Resolve(t.Context(), secretMap{}, ws, forge.TargetOrigin, c.settings)
+		if c.want == forge.KindUnknown {
+			if rerr, ok := errors.AsType[*forge.ResolveError](err); !ok || rerr.Type != forge.ErrorTypeUnknown {
+				t.Errorf("%s: Resolve = %+v, %v, want %s", c.name, got, err, forge.ErrorTypeUnknown)
+			}
+			continue
+		}
+		if err != nil || got.Kind != c.want {
+			t.Errorf("%s: Resolve = %+v, %v, want %s", c.name, got, err, c.want)
+		}
+	}
+	if got := forge.APIURL(forge.KindUnknown, "", "unknown.example.com"); got != "" {
+		t.Errorf("APIURL(unknown) = %q, want \"\"", got)
 	}
 }

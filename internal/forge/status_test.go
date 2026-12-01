@@ -96,6 +96,9 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "carry-named", Mode: carry, GitURL: gh, UpstreamURL: new("https://up.example.com/up/proj.git"),
 		Settings: settings(forge.SettingUpstreamKind, "gitlab")})
 	w.addWorkspace(t, workspace.Workspace{Slug: "retired", GitURL: gh, Settings: settings(forge.SettingKind, "retired")})
+	registerOddForges()
+	w.addWorkspace(t, workspace.Workspace{Slug: "no-default", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, noDefault)})
 
 	t.Run("the document", func(t *testing.T) {
 		cases := []struct {
@@ -119,6 +122,8 @@ func TestStatus_DescribesTheForgeWithoutCallingIt(t *testing.T) {
 				`"api_url":"https://up.example.com/api/v4","repository":{"host":"up.example.com","owner":"up","name":"proj"},"credential":"none"}}`},
 			{"a kind setting naming no registered forge", "retired", "",
 				`{"forge":"unknown","api_url":null,"repository":{"host":"github.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
+			{"a forge that gives no default API URL", "no-default", "",
+				`{"forge":"nodefault","api_url":null,"repository":{"host":"code.example.com","owner":"acme","name":"widgets"},"credential":"none","upstream":null}`},
 		}
 		for _, c := range cases {
 			status, body, _ := w.get(t, c.slug, "/forge"+c.query, w.ownerKey)
