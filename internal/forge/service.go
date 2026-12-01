@@ -30,10 +30,10 @@ type AccessDecider interface {
 	Decide(ctx context.Context, c access.Caller, slug string, need access.Need) (access.Decision, error)
 }
 
-// SettingsReader gives a workspace's settings with their defaults, as the
+// SettingsReader gives a workspace's setting with its default, as the
 // workspace service's settings registry does.
 type SettingsReader interface {
-	EffectiveSettings(stored map[string]json.RawMessage, defaultBranch *string) map[string]any
+	EffectiveSetting(stored map[string]json.RawMessage, defaultBranch *string, name string) any
 }
 
 // EventEmitter records a hub event in a store transaction of its own, as
@@ -143,9 +143,8 @@ func (c *Component) Routes() []server.Route {
 // settings reads the forge settings of w. A stored value that is not a
 // string is its JSON text, which the check at use refuses.
 func (c *Component) settings(w workspace.Workspace) Settings {
-	effective := c.deps.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)
 	read := func(name string) string {
-		switch v := effective[name].(type) {
+		switch v := c.deps.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, name).(type) {
 		case string:
 			return v
 		case json.RawMessage:
