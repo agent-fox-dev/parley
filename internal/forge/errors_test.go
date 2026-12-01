@@ -1,7 +1,6 @@
 package forge_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
@@ -53,8 +54,8 @@ func notTLSURL(t *testing.T) string {
 
 func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 	t.Parallel()
-	answered := func(status int, body string) *forge.Failure {
-		return &forge.Failure{Kind: forge.FailureStatus, Status: status, Body: []byte(body)}
+	answered := func(status int, body string) *issuex.Error {
+		return &issuex.Error{Kind: issuex.KindStatus, Method: http.MethodGet, Path: "/x", Status: status, Body: []byte(body)}
 	}
 	cases := []struct {
 		name           string
@@ -75,11 +76,12 @@ func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 		{"a body that is no JSON", answered(500, "oops"), "the forge answered 500*", false},
 		{"a wrapped failure", fmt.Errorf("read the issue: %w", answered(410, `{"message":"Gone"}`)),
 			"the forge answered 410: Gone", false},
-		{"no answer before the deadline", &forge.Failure{Kind: forge.FailureTimeout, Err: context.DeadlineExceeded}, "", true},
-		{"a connection refused", &forge.Failure{Kind: forge.FailureUnreachable,
-			Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}}, "", true},
-		{"a rate limit", &forge.Failure{Kind: forge.FailureRateLimited, Status: 429, Body: []byte(`{"message":"slow down"}`)},
-			"the forge answered 429: slow down", false},
+		{"no answer before the deadline", &issuex.Error{Kind: issuex.KindTimeout, Method: http.MethodGet, Path: "/x"},
+			"the forge did not answer within the request's deadline", true},
+		{"a connection refused", &issuex.Error{Kind: issuex.KindUnreachable, Method: http.MethodGet, Path: "/x"},
+			"the forge could not be reached", true},
+		{"a rate limit", &issuex.Error{Kind: issuex.KindRateLimited, Method: http.MethodGet, Path: "/x",
+			Status: 429, Body: []byte(`{"message":"slow down"}`)}, "the forge answered 429: slow down", false},
 	}
 	for _, c := range cases {
 		got, ok := forge.MapError(c.err, scrub.New(), "")
@@ -88,16 +90,31 @@ func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 			continue
 		}
 		switch prefix, isPrefix := strings.CutSuffix(c.wantMessage, "*"); {
-		case c.wantUnanswered:
-			if got.Message == "" || strings.Contains(got.Message, "the forge answered") {
-				t.Errorf("%s: message %q, want a description of the missing answer", c.name, got.Message)
-			}
+		case c.wantUnanswered && strings.Contains(got.Message, "the forge answered"):
+			t.Errorf("%s: message %q, want a description of the missing answer", c.name, got.Message)
 		case isPrefix && !strings.HasPrefix(got.Message, prefix), !isPrefix && got.Message != c.wantMessage:
 			t.Errorf("%s: message %q, want %q", c.name, got.Message, c.wantMessage)
 		}
 	}
-	if _, ok := forge.MapError(errors.New("the hub broke"), scrub.New(), ""); ok {
-		t.Error("MapError mapped an error that is no forge failure")
+}
+
+func TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal(t *testing.T) {
+	t.Parallel()
+	const token = "s3cr3t-token-value"
+	if e, ok := forge.MapError(errors.New("x"), scrub.New(), token); ok {
+		t.Errorf("MapError mapped an error that is no forge failure to %+v", e)
+	}
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "lost", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
+	w.putSecret(t, "lost", "GIT_PAT", token)
+
+	status, body, sent := w.get(t, "lost", "/forge-probe?fail", w.Token)
+
+	if e := errorOf(t, body); status != http.StatusInternalServerError || e.Type != "internal" || sent != 0 {
+		t.Errorf("a probe that fails: %d %s after %d forge requests, want 500 internal after none", status, body, sent)
+	}
+	if logLine(w, "lost", errProbe.Error()) == "" {
+		t.Errorf("the hub's log has no line with the slug and the cause:\n%s", w.Log.String())
 	}
 }
 
@@ -195,65 +212,76 @@ func TestForgeRoute_AnswersAForgeFailureAsItsHubError(t *testing.T) {
 
 func TestForgeRoute_LetsNoForgeCredentialOut(t *testing.T) {
 	t.Parallel()
-	const token = "s3cr3t-token-value"
+	// padded is stored with white space around it, and sent, so kept out,
+	// without it.
+	const token, padded = "s3cr3t-token-value", "p4dd3d-token-value"
 	w := newWorldWith(t, hubtest.Config{TOML: "[logging]\nlevel = \"debug\"\n"}, nil)
-	for slug, apiURL := range map[string]string{"w": w.fake.GitHubURL(), "closed": closedURL(t) + "/github"} {
-		w.addWorkspace(t, workspace.Workspace{Slug: slug, GitURL: new("https://github.com/acme/widgets.git"),
-			Settings: settings(forge.SettingAPIURL, apiURL)})
-		w.putSecret(t, slug, "GIT_PAT", token)
+	for _, ws := range []struct{ slug, apiURL, secret string }{
+		{"w", w.fake.GitHubURL(), token},
+		{"closed", closedURL(t) + "/github", token},
+		{"padded", w.fake.GitHubURL(), " " + padded + "\n"},
+	} {
+		w.addWorkspace(t, workspace.Workspace{Slug: ws.slug, GitURL: new("https://github.com/acme/widgets.git"),
+			Settings: settings(forge.SettingAPIURL, ws.apiURL)})
+		w.putSecret(t, ws.slug, "GIT_PAT", ws.secret)
 	}
-	messages := []struct {
-		name, message string
-		check         func(message string) bool
-	}{
-		{"the token", "bad credentials for " + token,
-			func(m string) bool { return strings.Contains(m, scrub.Marker) }},
-		{"the token as a URL's userinfo", "see https://user:" + token + "@forge.example.com/x",
-			func(m string) bool {
-				return strings.Contains(m, "https://forge.example.com/x") && !strings.Contains(m, "user:")
-			}},
-		{"5,000 letters", strings.Repeat("a", 5000),
-			func(m string) bool { return len(m) <= scrub.MaxLen }},
-	}
-	for _, c := range messages {
-		refusal := forgetest.Answer{Status: 422, Body: fmt.Sprintf(`{"message":%q}`, c.message)}
-		w.fake.Script(refusal)
-		status, body, _ := w.get(t, "w", issuePath, w.Token)
-		if status != http.StatusUnprocessableEntity || strings.Contains(string(body), token) {
-			t.Errorf("%s: %d %.300s, want 422 without the token", c.name, status, body)
-		} else if m := errorOf(t, body).Message; !c.check(m) {
-			t.Errorf("%s: message %.300q", c.name, m)
+	for _, ws := range []struct{ slug, token string }{{"w", token}, {"padded", padded}} {
+		messages := []struct {
+			name, message string
+			check         func(message string) bool
+		}{
+			{"the token", "bad credentials for " + ws.token,
+				func(m string) bool { return strings.Contains(m, scrub.Marker) }},
+			{"the token as a URL's userinfo", "see https://user:" + ws.token + "@forge.example.com/x",
+				func(m string) bool {
+					return strings.Contains(m, "https://forge.example.com/x") && !strings.Contains(m, "user:")
+				}},
+			{"5,000 letters", strings.Repeat("a", 5000),
+				func(m string) bool { return len(m) <= scrub.MaxLen }},
 		}
+		for _, c := range messages {
+			refusal := forgetest.Answer{Status: 422, Body: fmt.Sprintf(`{"message":%q}`, c.message)}
+			w.fake.Script(refusal)
+			status, body, _ := w.get(t, ws.slug, issuePath, w.Token)
+			if status != http.StatusUnprocessableEntity || strings.Contains(string(body), ws.token) {
+				t.Errorf("%s of %s: %d %.300s, want 422 without the token", c.name, ws.slug, status, body)
+			} else if m := errorOf(t, body).Message; !c.check(m) {
+				t.Errorf("%s of %s: message %.300q", c.name, ws.slug, m)
+			}
 
-		// The same message for the comments of an issue thread.
-		w.fake.Script(forgetest.Answer{Body: `{"number":1}`}, refusal)
-		status, body, _ = w.get(t, "w", issuePath, w.Token)
-		var thread struct {
-			CommentsError *hubError `json:"comments_error"`
-		}
-		if status != http.StatusOK || strings.Contains(string(body), token) || json.Unmarshal(body, &thread) != nil || thread.CommentsError == nil {
-			t.Errorf("%s for the comments: %d %.300s, want 200 with comments_error and without the token", c.name, status, body)
-		} else if m := thread.CommentsError.Message; !c.check(m) {
-			t.Errorf("%s for the comments: comments_error.message %.300q", c.name, m)
+			// The same message for the comments of an issue thread.
+			w.fake.Script(forgetest.Answer{Body: `{"number":1}`}, refusal)
+			status, body, _ = w.get(t, ws.slug, issuePath, w.Token)
+			var thread struct {
+				CommentsError *hubError `json:"comments_error"`
+			}
+			if status != http.StatusOK || strings.Contains(string(body), ws.token) || json.Unmarshal(body, &thread) != nil || thread.CommentsError == nil {
+				t.Errorf("%s of %s for the comments: %d %.300s, want 200 with comments_error and without the token", c.name, ws.slug, status, body)
+			} else if m := thread.CommentsError.Message; !c.check(m) {
+				t.Errorf("%s of %s for the comments: comments_error.message %.300q", c.name, ws.slug, m)
+			}
 		}
 	}
 
-	w.fake.Script(
-		forgetest.Answer{Body: `{"number":1}`}, forgetest.Answer{Body: "[]"},
-		forgetest.Answer{Status: 401, Body: `{"message":"Bad credentials: Authorization: Bearer ` + token + `"}`},
-	)
+	unauthenticated := func(token string) forgetest.Answer {
+		return forgetest.Answer{Status: 401, Body: `{"message":"Bad credentials: Authorization: Bearer ` + token + `"}`}
+	}
+	w.fake.Script(forgetest.Answer{Body: `{"number":1}`}, forgetest.Answer{Body: "[]"}, unauthenticated(token), unauthenticated(padded))
 	reads := []struct {
-		slug   string
-		status int
-	}{{"w", http.StatusOK}, {"w", http.StatusBadGateway}, {"closed", http.StatusBadGateway}}
+		slug, token string
+		status      int
+	}{
+		{"w", token, http.StatusOK}, {"w", token, http.StatusBadGateway}, {"padded", padded, http.StatusBadGateway},
+		{"closed", token, http.StatusBadGateway},
+	}
 	for _, r := range reads {
-		if status, body, _ := w.get(t, r.slug, issuePath, w.Token); status != r.status || strings.Contains(string(body), token) {
+		if status, body, _ := w.get(t, r.slug, issuePath, w.Token); status != r.status || strings.Contains(string(body), r.token) {
 			t.Errorf("a read of %s: %d %.300s, want %d without the token", r.slug, status, body, r.status)
 		}
 	}
 	log := w.Log.String()
-	if strings.Contains(log, token) {
-		t.Errorf("the hub's log holds the forge token:\n%s", log)
+	if strings.Contains(log, token) || strings.Contains(log, padded) {
+		t.Errorf("the hub's log holds a forge token:\n%s", log)
 	}
 	for _, failure := range []string{forge.ErrorTypeUnauthenticated, forge.ErrorTypeUnreachable} {
 		if !strings.Contains(log, failure) {

@@ -45,19 +45,21 @@ type EventEmitter interface {
 
 // Deps are what the forge component reads: the workspace records, their
 // settings and secrets, the access rule it asks about a fork's parent, the
-// options of the client it sends forge requests with, the event log a write
-// is recorded in, the hub's scrubber, logger and clock, and the hub's
-// external URL; and what the webhook routes change: the store, in whose
-// transaction a webhook secret and its event are written together, the
-// secret writer and the event log's transactional emitter.
+// options of the issuex clients it builds for its calls and of the one
+// transport they share, the event log a write is recorded in, the hub's
+// scrubber, logger and clock, and the hub's external URL; and what the
+// webhook routes change: the store, in whose transaction a webhook secret
+// and its event are written together, the secret writer and the event
+// log's transactional emitter.
 type Deps struct {
 	// Workspaces reads the workspace record of a slug.
 	Workspaces func(ctx context.Context, slug string) (workspace.Workspace, bool, error)
 	Settings   SettingsReader
 	Secrets    workspace.SecretReader
 	Access     AccessDecider
-	// Client are the options the client is built with when the component
-	// is bound.
+	// Client are the options of the forge requests: the transport and the
+	// proxy built when the component is bound, and the clock, wait,
+	// deadline, body limit and version of every client built on them.
 	Client ClientOptions
 	// Events records the event of every write that reached the forge.
 	Events      EventEmitter
@@ -75,19 +77,25 @@ type Deps struct {
 	Log TxEmitter
 }
 
-// Component is the hub's forge client and the shared checks of its routes.
+// Component serves the hub's forge routes: their shared checks, and for
+// each call an issuex client built over the one transport every forge
+// request goes through.
 // The hub creates its zero value when it is composed, builds the routes
 // with it then, and binds it in a start hook, before the first request.
 type Component struct {
-	deps   Deps
-	client *Client
+	deps Deps
+	// transport is the one transport of every forge request, and agent the
+	// User-Agent they carry.
+	transport http.RoundTripper
+	agent     string
 
 	mu           sync.Mutex
 	lastDelivery LastDeliveryProvider
 }
 
-// Bind gives the component its dependencies and builds its client from
-// d.Client.
+// Bind gives the component its dependencies, and builds from d.Client the
+// transport every forge request goes through, which every issuex client of
+// a call shares.
 func (c *Component) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -95,8 +103,15 @@ func (c *Component) Bind(d Deps) {
 	if d.Client.Now == nil {
 		d.Client.Now = d.Now
 	}
+	if d.Client.Deadline <= 0 {
+		d.Client.Deadline = DefaultDeadline
+	}
+	if d.Client.MaxBody <= 0 {
+		d.Client.MaxBody = DefaultMaxBody
+	}
 	c.deps = d
-	c.client = NewClient(d.Client)
+	c.transport = newTransport(d.Client)
+	c.agent = userAgent(d.Client.Version)
 }
 
 // Routes are the forge component's routes, the reads, the writes, the
@@ -115,10 +130,6 @@ func (c *Component) Routes() []server.Route {
 		read(commentsPattern, readComments, serveComments),
 	}, slices.Concat(c.pullRoutes(), c.writeRoutes(), c.webhookRoutes(), c.deliveryRoutes())...)
 }
-
-// Client is the client the component sends forge requests with, nil before
-// it is bound.
-func (c *Component) Client() *Client { return c.client }
 
 // settings reads the two forge settings of w. A stored value that is not a
 // string is its JSON text, which the check at use refuses.

@@ -164,9 +164,9 @@ func TestForgeRead_AnAgentInATaskForkReadsTheParentsForge(t *testing.T) {
 	if got := decoded(t, merged); status != http.StatusOK || !reflect.DeepEqual(got, want) {
 		t.Errorf("GET …/pulls/12/state = %d %s, want 200 %v", status, merged, want)
 	}
-	if asked.RawPath != project+"/merge_requests/12" || asked.Header.Get("Authorization") != "Bearer "+token {
-		t.Errorf("the forge was asked %s with Authorization %q, want %s/merge_requests/12 with Bearer %s",
-			asked.RawPath, asked.Header.Get("Authorization"), project, token)
+	if asked.RawPath != project+"/merge_requests/12" || asked.Header.Get("Private-Token") != token {
+		t.Errorf("the forge was asked %s with Private-Token %q, want %s/merge_requests/12 with %s",
+			asked.RawPath, asked.Header.Get("Private-Token"), project, token)
 	}
 	refusal, _ := decoded(t, missing)["error"].(map[string]any)
 	if missingStatus != http.StatusNotFound || refusal["error_type"] != "forge_not_found" || refusal["message"] != "the forge answered 404: 404 Not Found" {

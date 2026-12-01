@@ -1,11 +1,15 @@
-// Package forge is the hub's client of the forge, GitHub or GitLab, that
+// Package forge is the hub's access to the forge, GitHub or GitLab, that
 // hosts a workspace's remote repository: it works out which forge a remote
-// target uses, where its API is and which stored credential to send, so that
-// a caller reads the forge through the hub and never holds a forge token.
+// target uses, where its API is and which stored credential to send, and
+// for each call builds an issuex client of them over one transport the
+// hub's forge requests share, so that a caller reads the forge through the
+// hub and never holds a forge token.
 package forge
 
 import (
-	"context"
+	"time"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
@@ -309,41 +313,62 @@ type Author struct {
 	Login string `json:"login"`
 }
 
-// api is one forge's REST API: the reads the forge routes make, each
-// answering in the hub's shape.
-type api interface {
-	repository(ctx context.Context, call *Call) (RepositoryDetails, error)
-	// issues reads the page p of the issues that match f, and the position
-	// of the forge's next page, nil when it names none.
-	issues(ctx context.Context, call *Call, f IssueFilter, p Paging) ([]Issue, *Position, error)
-	// issue reads the issue number.
-	issue(ctx context.Context, call *Call, number int64) (Issue, error)
-	// comments reads the page p of the comments of the issue number, oldest
-	// first, and the position of the forge's next page, nil when it names
-	// none.
-	comments(ctx context.Context, call *Call, number int64, p Paging) ([]Comment, *Position, error)
-	// pull reads the pull request number.
-	pull(ctx context.Context, call *Call, number int64) (PullRequest, error)
-	// files reads the page p of the files the pull request number changes.
-	files(ctx context.Context, call *Call, number int64, p Paging) ([]ChangedFile, *Position, error)
-	// checks reads the page p of the check runs of the pull request
-	// number's head: the head p's anchor names, else the head the forge
-	// names now, which becomes the next position's anchor.
-	checks(ctx context.Context, call *Call, number int64, p Paging) ([]CheckRun, *Position, error)
-	// checkAnchor reports whether anchor can be the anchor of a later
-	// check run page: what the first page found, which a cursor carries
-	// into a request path.
-	checkAnchor(anchor string) bool
-	// reviews reads the page p of the reviews of the pull request number,
-	// oldest first.
-	reviews(ctx context.Context, call *Call, number int64, p Paging) ([]Review, *Position, error)
+// optionalTime is t as a response member, nil when the forge gave no time,
+// which issuex reads as the zero time.
+func optionalTime(t time.Time) *timefmt.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return timefmt.Optional(&t)
 }
 
-// apiOf is the API of the forge kind, which resolution has found to be
-// GitHub or GitLab.
-func apiOf(kind ForgeKind) api {
-	if kind == KindGitLab {
-		return gitlab{}
+// issueOf is the issue i as the hub answers it.
+func issueOf(i issuex.Issue) Issue {
+	return Issue{
+		Number: int64(i.Number), Title: i.Title, Body: i.Body, State: i.State, URL: i.HTMLURL, Author: Author{Login: i.Author.Login},
+		Labels: append(make([]string, 0, len(i.Labels)), i.Labels...), CreatedAt: optionalTime(i.CreatedAt),
+		UpdatedAt: optionalTime(i.UpdatedAt), ClosedAt: timefmt.Optional(i.ClosedAt), IsPR: i.IsPR,
 	}
-	return github{}
+}
+
+// commentOf is the comment c as the hub answers it, at its web page.
+func commentOf(c issuex.Comment) Comment {
+	return Comment{ID: c.ID, Body: c.Body, Author: Author{Login: c.User.Login}, CreatedAt: optionalTime(c.CreatedAt),
+		UpdatedAt: optionalTime(c.UpdatedAt), URL: c.HTMLURL}
+}
+
+// pullOf is the pull request p as the hub answers it.
+func pullOf(p issuex.PullRequest) PullRequest {
+	return PullRequest{
+		Number: int64(p.Number), Title: p.Title, Body: p.Body, State: p.State, URL: p.HTMLURL, Draft: p.Draft, Merged: p.Merged,
+		HeadSHA: p.HeadSHA, HeadBranch: p.HeadBranch, BaseBranch: p.BaseBranch, Author: Author{Login: p.Author.Login},
+		CreatedAt: optionalTime(p.CreatedAt), UpdatedAt: optionalTime(p.UpdatedAt), ClosedAt: timefmt.Optional(p.ClosedAt),
+		MergedAt: timefmt.Optional(p.MergedAt),
+	}
+}
+
+// labelOf is the label l as the hub answers it: issuex gives its colour in
+// lower case without #, as the hub does.
+func labelOf(l issuex.Label) Label {
+	return Label{Name: l.Name, Color: l.Color, Description: l.Description}
+}
+
+// fileOf is the changed file f as the hub answers it.
+func fileOf(f issuex.ChangedFile) ChangedFile {
+	return ChangedFile{Filename: f.Filename, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions}
+}
+
+// checkRunOf is the check run c as the hub answers it, without a
+// conclusion while it has none.
+func checkRunOf(c issuex.CheckRun) CheckRun {
+	run := CheckRun{Name: c.Name, Status: c.Status, Summary: c.Summary, URL: c.URL}
+	if c.Conclusion != "" {
+		run.Conclusion = new(c.Conclusion)
+	}
+	return run
+}
+
+// reviewOf is the review r as the hub answers it.
+func reviewOf(r issuex.Review) Review {
+	return Review{Author: Author{Login: r.Author.Login}, State: r.State, Body: r.Body, SubmittedAt: optionalTime(r.SubmittedAt)}
 }

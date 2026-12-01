@@ -13,7 +13,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,10 +37,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The probe routes: forge routes that make one issue read on the forge
-// through the shared checks, so that the checks are tested on routes of
-// their own. /forge-probe reads like a list (it takes state and limit),
-// /forge-probe/:number like a read of one issue.
+// The probe routes: forge routes that make one repository read on the
+// forge through the shared checks, so that the checks are tested on routes
+// of their own. /forge-probe takes its parameters like a list (state and
+// limit), /forge-probe/:number like a read of one issue.
 const (
 	probeList   = "/workspaces/:slug/forge-probe"
 	probeNumber = "/workspaces/:slug/forge-probe/:number"
@@ -142,11 +141,12 @@ const (
 	commentsPath   = "/issues/1/comments"
 )
 
-// probe is the probe route of pattern: it reads the issues, or the issue
-// :number, of the target's repository on GitHub or GitLab and answers the
-// forge's body, which must be JSON and for an issue an object, as the
-// member forge. Its Check refuses a request with the query parameter
-// refuse, 409 probe_refused.
+// probe is the probe route of pattern: it reads the target's repository
+// through the call's issuex client and answers it as the member forge.
+// Its Check refuses a request with the query parameter refuse, 409
+// probe_refused, and gives the call's resolution the forge the query
+// parameter forge names; its Serve fails with an error that is no forge
+// failure on the query parameter fail, before it reads anything.
 func probe(pattern string) forge.Route {
 	numbered := pattern == probeNumber
 	return forge.Route{
@@ -165,35 +165,37 @@ func probe(pattern string) forge.Route {
 			_, err := server.ReadPage(r)
 			return err
 		},
-		Check: func(r *http.Request, _ *forge.Call) error {
-			if r.URL.Query().Has("refuse") {
+		Check: func(r *http.Request, call *forge.Call) error {
+			q := r.URL.Query()
+			if q.Has("refuse") {
 				return server.NewError("probe_refused", http.StatusConflict, "refused by the route's check")
+			}
+			if q.Has("forge") {
+				call.Resolution.Kind = forge.ForgeKind(q.Get("forge"))
 			}
 			return nil
 		},
 		Serve: func(w http.ResponseWriter, r *http.Request, call *forge.Call) error {
-			repo := call.Resolution.Repository
-			path := "/repos/" + repo.Owner + "/" + repo.Name + "/issues"
-			if call.Resolution.Kind == forge.KindGitLab {
-				path = "/projects/" + url.PathEscape(repo.Owner+"/"+repo.Name) + "/issues"
+			if r.URL.Query().Has("fail") {
+				return errProbe
 			}
-			var answer any = new(any)
-			if n, ok := call.Params.(int64); ok {
-				path += "/" + strconv.FormatInt(n, 10)
-				answer = new(map[string]any)
-			}
-			resp, err := call.Get(r.Context(), path)
+			ctx, client, err := call.Forge(r.Context())
 			if err != nil {
 				return err
 			}
-			if err := forge.Decode(resp, answer); err != nil {
+			repo, err := client.GetRepository(ctx, call.Repo())
+			if err != nil {
 				return err
 			}
-			server.WriteJSON(w, http.StatusOK, map[string]any{"forge": answer})
+			server.WriteJSON(w, http.StatusOK, map[string]any{"forge": repo})
 			return nil
 		},
 	}
 }
+
+// errProbe is the error a probe route fails with on the query parameter
+// fail: no forge failure.
+var errProbe = errors.New("the probe broke")
 
 // watched is the write route rt at /workspaces/:slug/watched/..., in place
 // of /workspaces/:slug/..., whose answer notes whether it has been written,

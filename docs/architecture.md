@@ -1327,6 +1327,15 @@ The token is the workspace's git credential, read from its secrets on each
 call (see [Secrets and variables](#secrets-and-variables)). The hub never
 takes a forge token from its own environment.
 
+The requests themselves are sent by aflib's forge client, `issuex`: the hub
+builds one client per call from that call's forge, API URL and credential
+alone, so a credential changed in the secrets is used by the next call.
+Every client sends through one transport, built when the forge component
+is bound, which carries the proxy of the hub's own environment and counts
+the requests of each call. The hub keeps what it answers: its routes,
+cursors, error types, events and response shapes. `issuex` takes what
+differs between forges: request paths, headers and the forge's answers.
+
 - `target=upstream` selects the upstream repository of a carry-patch
   workspace, with the upstream credential.
 - A task fork has no forge of its own: a call with a fork's slug acts on
@@ -1336,7 +1345,8 @@ takes a forge token from its own environment.
   one is refused before anything is sent.
 - Each request to the forge has a 30-second deadline, follows redirects
   only on the same host, and is retried once when the forge states a
-  rate-limit wait that fits the deadline. A failure comes back as one of a
+  rate-limit wait that, with one second added, fits what is left of the
+  deadline. A failure comes back as one of a
   small set of `forge_*` error types with the token removed from the text.
 - A write is not abandoned when the caller disconnects. A write that
   reached the forge leaves exactly one `parley.forge.*` event, whether it
@@ -2172,7 +2182,7 @@ All packages are under `internal/` except the two programs.
 | `land` | Land requests, the land queue, auto-land and reverts |
 | `policy` | Landing policy by path, approvals and checks |
 | `awareness` | Activity, overlaps and claims: who works on which files |
-| `forge` | The client of GitHub or GitLab and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
+| `forge` | The forge routes, which reach GitHub or GitLab through aflib's `issuex` client, and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
 | **Agents and observation** | |
 | `sandbox` | Sandbox records, provisioning and lifecycle (`sandbox/runtime`: the boundary to the runtime; `runtime/openshell`: the OpenShell implementation; `runtime/runtimetest`, `openshell/openshelltest`: fakes) |
 | `session` | Agent sessions, usage and links |

@@ -115,9 +115,10 @@ func CheckAPIURL(setting string) error {
 
 // ResolveCredential reads the credential of the target from the secrets of
 // the workspace slug, anew on every call so that a changed secret counts at
-// its next use. For origin: a non-empty GIT_PAT is a token; otherwise
-// GIT_USERNAME and GIT_PASSWORD, both set and not empty, are basic with the
-// password as token; otherwise none. For upstream the UPSTREAM_ secrets are
+// its next use. Each secret counts without the white space around it. For
+// origin: a non-empty GIT_PAT is a token; otherwise GIT_USERNAME and
+// GIT_PASSWORD, both set and not empty, are basic with the password as
+// token; otherwise none. For upstream the UPSTREAM_ secrets are
 // tried in the same order first, then the origin's. A secret that cannot be
 // read is an error, never no credential, so that a broken secret store does
 // not turn into an anonymous request.
@@ -136,7 +137,9 @@ func ResolveCredential(ctx context.Context, secrets workspace.SecretReader, slug
 }
 
 // readCredential reads one token secret and one user name and password
-// pair, and reports whether they make a credential.
+// pair, and reports whether they make a credential. Each value is taken
+// without the white space around it, as issuex sends a token, so that the
+// token a forge may echo is the one its error message is scrubbed of.
 func readCredential(ctx context.Context, secrets workspace.SecretReader, slug, patName, userName, passwordName string) (Credential, bool, error) {
 	var values [3]string
 	for i, name := range []string{patName, userName, passwordName} {
@@ -144,6 +147,7 @@ func readCredential(ctx context.Context, secrets workspace.SecretReader, slug, p
 		if err != nil {
 			return Credential{}, false, fmt.Errorf("read the forge credential of %s: %w", slug, err)
 		}
+		v = strings.TrimSpace(v)
 		if i == 0 && v != "" {
 			return Credential{Kind: CredentialPAT, Token: v}, true, nil
 		}

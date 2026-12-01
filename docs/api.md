@@ -6334,14 +6334,17 @@ A `{number}` is a positive decimal integer. Timestamps are RFC 3339 UTC; a
 missing one is `null`, a missing `body` or `summary` is `""`, and `url` is
 always the object's web URL.
 
-Lists take `limit` (1 to 200, default 50) and `cursor`. Two things differ
+Lists take `limit` (1 to 200, default 50) and `cursor`. Three things differ
 from the hub's own lists, because the forge pages by page number:
 
+- A page holds at most 100 entries, the forge's own page limit: a `limit`
+  over 100 answers 100 entries and a `next_cursor` to the rest.
 - An entry added or removed on the forge between two requests can make the
   next page repeat or skip an entry.
-- A `limit` sent together with a `cursor` must equal the page size the
-  cursor was made with; leave it out. A page may hold fewer than `limit`
-  items and still have a `next_cursor`.
+- A `limit` sent together with a `cursor` must give the page size the
+  cursor was made with: the same `limit`, or any `limit` of 100 or more for
+  a cursor of 100. Leave it out. A page may hold fewer
+  than `limit` items and still have a `next_cursor`.
 
 #### `GET /api/v1/workspaces/{slug}/forge`
 
@@ -6566,10 +6569,12 @@ removed from every message before it leaves the hub.
 | `forge_error` | `502` | the forge answered `5xx`, redirected to another host, or sent an answer the hub could not read |
 
 Each request to the forge has 30 seconds. When the forge says it is rate
-limited and its stated wait fits into what is left of those 30 seconds,
+limited (a `429`, or a `403` that says the limit is used up) and its
+stated wait, plus one second, fits into what is left of those 30 seconds,
 the hub waits and asks once more. Otherwise you get `429`
 `forge_rate_limited`, with `Retry-After` in seconds when the forge stated
-a wait: retry after it.
+a wait: retry after it. A `403` that only states `Retry-After` is the
+forge's refusal, `forge_forbidden`.
 
 ```json
 {"error":{"code":404,"message":"the forge answered 404: 404 Not Found","error_type":"forge_not_found"}}

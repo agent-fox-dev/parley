@@ -1,40 +1,26 @@
 package forge
 
 import (
+	"errors"
 	"fmt"
-	"math"
 	"net/http"
-	"net/url"
-	"regexp"
-	"strconv"
-	"strings"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
-// maxPageSize is the largest page a forge list reads, the bound of a list's
-// limit.
-const maxPageSize = 200
+// maxForgePage is the largest page a forge list reads, the largest GitHub
+// and GitLab answer: a limit over it reads a page of this many.
+const maxForgePage = 100
 
-// maxPage is the largest forge page a cursor may name: the place of its
-// first entry, (page-1)*size, then fits in an int32 for every page size, so
-// a forged cursor cannot overflow it, and no forge pages that far.
-const maxPage = math.MaxInt32 / maxPageSize
-
-// Position is where a forge list continues: the number of the forge's page,
-// from 1, the page size, and the anchor of a list that is read from one
-// thing its first page found, such as a commit, "" for none.
-//
-// A list joined from two forge collections, read one after the other, is in
-// its second phase when Phase is set: Page is then the page of the second
-// collection, read PhaseSize entries at a time, which may be fewer than
-// Size, the page size of the list.
+// Position is where a forge list continues: At is the position issuex
+// returned for the next page, which carries what the list's first page
+// found, such as the commit its check runs are read from, and Size is the
+// page size it was returned for.
 type Position struct {
-	Page      int    `json:"page"`
-	Size      int    `json:"size"`
-	Anchor    string `json:"anchor,omitempty"`
-	Phase     string `json:"phase,omitempty"`
-	PhaseSize int    `json:"phase_size,omitempty"`
+	At   string `json:"at"`
+	Size int    `json:"size"`
 }
 
 // Paging is the page of a forge list a request asks for. The forges page by
@@ -43,7 +29,7 @@ type Position struct {
 // changed between two pages would skip or repeat entries.
 type Paging struct {
 	// Position is the forge page to read: the first page of limit
-	// entries, or the cursor's.
+	// entries, at most 100, or the cursor's.
 	Position
 	// Continued is true when the request carried a cursor.
 	Continued bool
@@ -51,50 +37,50 @@ type Paging struct {
 	page server.Page
 }
 
+// cursorRefused is the refusal of a cursor the route cannot continue.
+func cursorRefused() error {
+	return server.InvalidRequest("cursor is malformed or belongs to another query")
+}
+
 // ReadPaging reads the limit and the cursor of a forge list request, as
 // server.ReadPage does (a limit from 1 to 200, by default 50, and a cursor
 // issued for the same route, path parameters and query parameters other
-// than cursor and limit). A limit given with a cursor must equal the
-// cursor's page size. A refusal is 400 invalid_request.
+// than cursor and limit). A cursor must carry a forge position and a page
+// size from 1 to 100, and a limit given with it must read a page of that
+// size: equal it, or exceed 100 when it is 100, so that a client that
+// repeats its limit with every cursor reads on. A refusal is 400
+// invalid_request.
 func ReadPaging(r *http.Request) (Paging, error) {
 	page, err := server.ReadPage(r)
 	if err != nil {
 		return Paging{}, err
 	}
-	p := Paging{Position: Position{Page: 1, Size: page.Limit}, page: page}
+	p := Paging{Position: Position{Size: min(page.Limit, maxForgePage)}, page: page}
 	var pos Position
 	continued, err := page.After(&pos)
 	if err != nil || !continued {
 		return p, err
 	}
-	if pos.Page < 1 || pos.Page > maxPage || pos.Size < 1 || pos.Size > maxPageSize || (pos.Phase == "") != (pos.PhaseSize == 0) ||
-		pos.PhaseSize < 0 || pos.PhaseSize > pos.Size {
-		return Paging{}, server.InvalidRequest("cursor is malformed or belongs to another query")
+	if pos.At == "" || pos.Size < 1 || pos.Size > maxForgePage {
+		return Paging{}, cursorRefused()
 	}
-	if r.URL.Query().Has("limit") && page.Limit != pos.Size {
+	if r.URL.Query().Has("limit") && min(page.Limit, maxForgePage) != pos.Size {
 		return Paging{}, server.InvalidRequest(fmt.Sprintf("limit must be left out or equal the cursor's page size, %d", pos.Size))
 	}
 	p.Position, p.Continued = pos, true
 	return p, nil
 }
 
-// Query sets the page of p on the query of a forge request, in the names
-// both forges use: per_page and page.
-func (p Paging) Query(q url.Values) {
-	q.Set("per_page", strconv.Itoa(p.Size))
-	q.Set("page", strconv.Itoa(p.Page))
-}
+// forgePage is the page p asks issuex for.
+func (p Paging) forgePage() issuex.Page { return issuex.Page{Size: p.Size, Position: p.At} }
 
-// Next is the position of the forge page after p's, with p's size, anchor
-// and phase, when the forge's answer with header h names a next page in its
-// Link header, else nil.
-func (p Paging) Next(h http.Header) *Position {
-	if !namesNext(h) {
+// next is the position that continues p's list at the issuex position at,
+// nil when at is "", the last page.
+func (p Paging) next(at string) *Position {
+	if at == "" {
 		return nil
 	}
-	next := p.Position
-	next.Page++
-	return &next
+	return &Position{At: at, Size: p.Size}
 }
 
 // WriteList answers the page p of a forge list: items, never null, and a
@@ -112,28 +98,27 @@ func WriteList[T any](w http.ResponseWriter, p Paging, items []T, next *Position
 	return server.WriteList(w, items, cursor, members...)
 }
 
-// linkTarget is the target of a link in a Link header, which may hold
-// commas and semicolons of its own.
-var linkTarget = regexp.MustCompile(`<[^>]*>`)
-
-// namesNext reports whether the Link header of h names a link with the
-// relation next (RFC 8288).
-func namesNext(h http.Header) bool {
-	for _, value := range h.Values("Link") {
-		for link := range strings.SplitSeq(linkTarget.ReplaceAllString(value, "<>"), ",") {
-			params := strings.Split(link, ";")
-			for _, param := range params[1:] {
-				name, v, ok := strings.Cut(strings.TrimSpace(param), "=")
-				if !ok || !strings.EqualFold(strings.TrimSpace(name), "rel") {
-					continue
-				}
-				for rel := range strings.FieldsSeq(strings.Trim(strings.TrimSpace(v), `"`)) {
-					if strings.EqualFold(rel, "next") {
-						return true
-					}
-				}
-			}
-		}
+// serveList answers the page p of a forge list that read reads from
+// issuex, each item as the hub answers it. issuex refuses, before it sends
+// anything, a position that is not one it returned for this list, which a
+// cursor carries: that is the caller's cursor, refused like any other the
+// route cannot read.
+func serveList[T, U any](w http.ResponseWriter, p Paging, read func(issuex.Page) (issuex.List[T], error), item func(T) U) error {
+	l, err := read(p.forgePage())
+	if p.Continued && errors.Is(err, issuex.ErrInvalidRequest) {
+		return cursorRefused()
 	}
-	return false
+	if err != nil {
+		return err
+	}
+	return WriteList(w, p, mapItems(l.Items, item), p.next(l.Next))
+}
+
+// mapItems is items, each as item maps it, never nil.
+func mapItems[T, U any](items []T, item func(T) U) []U {
+	out := make([]U, 0, len(items))
+	for _, i := range items {
+		out = append(out, item(i))
+	}
+	return out
 }

@@ -3,27 +3,512 @@
   "spec_id": "66",
   "spec_name": "forge_client_through_issuex",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T10:35:24Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsItsVersionAndTheCredentialsToken",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "the behaviour exists: the hub's own client already sends a read with no credential and reads no process environment; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnonymouslyWithoutSecretsWhateverTheEnvironmentHolds",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "no_red": "same check as REQ-1.2: the hub already reads no process environment for a forge call; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnonymouslyWithoutSecretsWhateverTheEnvironmentHolds",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "the behaviour exists: the resolution reads the credential from the secrets on every call; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsTheCredentialTheSecretsHoldAtTheCall",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAClientThatCannotBeBuiltAsInternal",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsItsVersionAndTheCredentialsToken",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "the behaviour exists: the hub's own client takes its proxy from the hub's environment alone; kept through issuex on the shared transport",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsThroughTheProxyTheHubsEnvironmentNames",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "no_red": "the behaviour exists: the hub's own client follows same-origin redirects up to ten; issuex's redirect rule is the same",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_FollowsSameOriginRedirectsUpToTen",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the behaviour exists: the hub's own client abandons a request past its deadline; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AbandonsAForgeThatDoesNotAnswerInTime",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "no_red": "the behaviour exists: the hub's own client reads one byte past the body limit and refuses a longer answer; issuex's limit is the same",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnAnswerUpToTheBodyLimit",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_RetriesOnceAfterTheStatedWaitOfARateLimit",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_FailsARateLimitItCannotWaitFor",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "no_red": "the existing test, unchanged: the mapping exists for the hub's own failures and is kept for issuex's",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAForgeFailureAsItsHubError",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestMapError_BuildsTheMessageFromTheForgesAnswer",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "the existing test, unchanged: messages are already scrubbed of the token; kept for issuex's failures",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_LetsNoForgeCredentialOut",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIssueThread_AnswersGitLabsIssueAndNotes",
+              "failed": {
+                "at": "2026-12-01T10:07:11Z",
+                "tree": "9dbe0041b248c04904cf4c06478c9edc07118f22"
+              },
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            },
+            {
+              "test": "./internal/forge:TestIssueList",
+              "failed": {
+                "at": "2026-12-01T10:07:11Z",
+                "tree": "9dbe0041b248c04904cf4c06478c9edc07118f22"
+              },
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeList/reads_one_forge_page_of_at_most_a_hundred_entries",
+              "failed": {
+                "at": "2026-12-01T10:07:11Z",
+                "tree": "9dbe0041b248c04904cf4c06478c9edc07118f22"
+              },
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "no_red": "the behaviour exists: the hub's own reads already follow the forge's pages with the cursor's page size; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeList/pages_by_the_forge's_next_link_with_the_cursor's_page_size",
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeList/refuses_a_limit_out_of_bounds_or_a_cursor_of_another_query_or_page_size",
+              "failed": {
+                "at": "2026-12-01T10:07:11Z",
+                "tree": "9dbe0041b248c04904cf4c06478c9edc07118f22"
+              },
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.5",
+          "no_red": "the behaviour exists: the hub's own check run reads already carry the first page's head or pipeline in the cursor; kept through issuex's position",
+          "tests": [
+            {
+              "test": "./internal/forge:TestPullRequest/lists_the_check_runs_of_the_head_the_first_page_was_read_from",
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.6",
+          "no_red": "the behaviour exists: the hub already answers the issue with comments_error when its comments fail; kept through issuex's CommentsErr",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIssueThread/answers_the_issue_when_its_comments_fail",
+              "passed": {
+                "at": "2026-12-01T10:12:04Z",
+                "tree": "d19a4c0ca8659b04cbdd4e7e3af97a1e21ac3415"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.2",
+          "no_red": "the behaviour exists: a write that handed a request to the forge transport records one event before it answers, failed writes with the mapped error_type; kept through issuex, the count taken at the shared transport",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RecordsOneEventBeforeItAnswers",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestWriteRoute_AnswersAFailedForgeCallAsItsMappedError",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "no_red": "the behaviour exists: a write refused before anything is sent records no event; kept through issuex, whose own refusals count no request",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RefusesWithoutSendingAnything",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestWriteRoute_AnswersTheFirstFailingCheck",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "no_red": "the behaviour exists: a write runs under a context the caller's leaving does not end; kept for every issuex write",
+          "tests": [
+            {
+              "test": "./internal/forge:TestWriteRoute_RunsToItsEndWhenTheCallerLeaves",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCloseIssue_PostsTheCommentBeforeItCloses",
+              "failed": {
+                "at": "2026-12-01T10:15:28Z",
+                "tree": "726e82f5ad1f25c5d6b92fcc2fc4455df18923d9"
+              },
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            },
+            {
+              "test": "./internal/forge:TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose",
+              "failed": {
+                "at": "2026-12-01T10:15:28Z",
+                "tree": "726e82f5ad1f25c5d6b92fcc2fc4455df18923d9"
+              },
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.7",
+          "no_red": "the behaviour exists: the hub's own update already sends an empty body, label list and assignee list, and the forge clears them; the test now asserts the issue the fake holds and passes before and after",
+          "tests": [
+            {
+              "test": "./internal/forge:TestUpdateIssue_SendsOnlyTheSetFields",
+              "passed": {
+                "at": "2026-12-01T10:19:32Z",
+                "tree": "6dc3ad0983848102b89beba46fbea0bba128f766"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestOpenPull_OpensItWithTheHeadAsGivenAndTheDraftAsAsked",
+              "failed": {
+                "at": "2026-12-01T10:22:57Z",
+                "tree": "28b9157f20e8e31d7797e72ae9a9fd8f691929a7"
+              },
+              "passed": {
+                "at": "2026-12-01T10:31:14Z",
+                "tree": "da62f1188e2aa90504e7f87178bbcafdf34dbc6b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.6",
+          "no_red": "the behaviour exists: the hub's own ensure already reads the label, creates it on a 404 (201) and reads it again when the create is refused because it exists (200); issuex's EnsureLabel is the same sequence, so the test is unchanged in its rows",
+          "tests": [
+            {
+              "test": "./internal/forge:TestEnsureLabel",
+              "passed": {
+                "at": "2026-12-01T10:31:14Z",
+                "tree": "da62f1188e2aa90504e7f87178bbcafdf34dbc6b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "a smoke check of the finished path, written after the tasks that built it; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIssueList_PagesThroughTheForgeWithTheStoredCredential",
+              "passed": {
+                "at": "2026-12-01T10:35:22Z",
+                "tree": "a2b3e539f70d787d4ee748ed40cd72dd5194003b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "a smoke check of the finished path, written after the tasks that built it; it need not fail first",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCreateIssue_FilesItOnGitLabAndRecordsOneEvent",
+              "passed": {
+                "at": "2026-12-01T10:35:22Z",
+                "tree": "a2b3e539f70d787d4ee748ed40cd72dd5194003b"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

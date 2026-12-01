@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"strings"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/server"
 )
@@ -41,12 +42,29 @@ func readIssueCreate(r *http.Request, call *Call) error {
 // as the forge returns it; its event has the new number and the issue's
 // web URL.
 func createIssue(ctx context.Context, call *Call) (written, error) {
-	issue, err := writerOf(call.Resolution.Kind).createIssue(ctx, call, call.Params.(issueInput))
+	in := call.Params.(issueInput)
+	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{}, err
 	}
+	created, err := client.CreateIssue(ctx, call.Repo(), issuex.CreateIssueRequest{
+		Title: *in.Title, Body: valueOf(in.Body), Labels: valueOf(in.Labels), Assignees: valueOf(in.Assignees),
+	})
+	if err != nil {
+		return written{}, err
+	}
+	issue := issueOf(created)
 	return written{status: http.StatusCreated, body: issue,
 		event: writeEvent{number: issue.Number, url: issue.URL}}, nil
+}
+
+// valueOf is the value p points to, or the zero value when p is nil.
+func valueOf[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
 }
 
 // issueUpdate is the body of an issue update, and the number of the issue
@@ -114,90 +132,31 @@ func refuseAssigneesAlone(_ *http.Request, call *Call) error {
 }
 
 // updateIssue updates the issue the request names with the fields its body
-// sets and answers the issue as the forge returns it; its event has the
-// number, the issue's web URL and the fields sent.
+// sets, an empty body, label list or assignee list clearing the issue's,
+// and answers the issue as the forge returns it; its event has the number,
+// the issue's web URL and the fields sent.
 func updateIssue(ctx context.Context, call *Call) (written, error) {
 	u := call.Params.(issueUpdate)
 	ev := writeEvent{number: u.number, extra: map[string]any{"fields": u.fields(call.Resolution.Kind)}}
-	issue, err := writerOf(call.Resolution.Kind).updateIssue(ctx, call, u)
+	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{event: ev}, err
 	}
+	updated, err := client.UpdateIssue(ctx, call.ref(u.number, false), issuex.UpdateIssueRequest{
+		Title: u.Title, Body: u.Body, State: u.State, Labels: u.Labels, Assignees: u.Assignees,
+	})
+	if err != nil {
+		return written{event: ev}, err
+	}
+	issue := issueOf(updated)
 	ev.url = issue.URL
 	return written{status: http.StatusOK, body: issue, event: ev}, nil
 }
 
-// githubIssueWrite is the body of an issue create or update on GitHub: the
-// fields that are set.
-type githubIssueWrite struct {
-	Title     *string   `json:"title,omitempty"`
-	Body      *string   `json:"body,omitempty"`
-	State     *string   `json:"state,omitempty"`
-	Labels    *[]string `json:"labels,omitempty"`
-	Assignees *[]string `json:"assignees,omitempty"`
-}
-
-func (github) createIssue(ctx context.Context, call *Call, in issueInput) (Issue, error) {
-	var g githubIssue
-	body := githubIssueWrite{Title: in.Title, Body: in.Body, Labels: in.Labels, Assignees: in.Assignees}
-	if err := call.sendJSON(ctx, http.MethodPost, githubRepo(call.Resolution.Repository)+"/issues", body, &g); err != nil {
-		return Issue{}, err
-	}
-	return g.issue(), nil
-}
-
-func (github) updateIssue(ctx context.Context, call *Call, in issueUpdate) (Issue, error) {
-	var g githubIssue
-	body := githubIssueWrite{Title: in.Title, Body: in.Body, State: in.State, Labels: in.Labels, Assignees: in.Assignees}
-	if err := call.sendJSON(ctx, http.MethodPatch, githubIssuePath(call.Resolution.Repository, in.number), body, &g); err != nil {
-		return Issue{}, err
-	}
-	return g.issue(), nil
-}
-
-// gitlabIssueWrite is the body of an issue create or update on GitLab: the
-// fields that are set, the labels as one string of names separated by
-// commas, which is how GitLab takes them, and a state as the event that
-// leads to it. GitLab assigns by user id, not by name, so the assignees are
-// not sent.
-type gitlabIssueWrite struct {
-	Title       *string `json:"title,omitempty"`
-	Description *string `json:"description,omitempty"`
-	StateEvent  *string `json:"state_event,omitempty"`
-	Labels      *string `json:"labels,omitempty"`
-}
-
-// gitlabLabels is the label names in GitLab's form; nil when they are not
-// set.
-func gitlabLabels(labels *[]string) *string {
-	if labels == nil {
-		return nil
-	}
-	return new(strings.Join(*labels, ","))
-}
-
-func (gitlab) createIssue(ctx context.Context, call *Call, in issueInput) (Issue, error) {
-	var g gitlabIssue
-	body := gitlabIssueWrite{Title: in.Title, Description: in.Body, Labels: gitlabLabels(in.Labels)}
-	if err := call.sendJSON(ctx, http.MethodPost, gitlabProject(call.Resolution.Repository)+"/issues", body, &g); err != nil {
-		return Issue{}, err
-	}
-	return g.issue(), nil
-}
-
-func (gitlab) updateIssue(ctx context.Context, call *Call, in issueUpdate) (Issue, error) {
-	var g gitlabIssue
-	body := gitlabIssueWrite{Title: in.Title, Description: in.Body, Labels: gitlabLabels(in.Labels)}
-	if in.State != nil {
-		body.StateEvent = new("reopen")
-		if *in.State == IssueClosed {
-			body.StateEvent = new("close")
-		}
-	}
-	if err := call.sendJSON(ctx, http.MethodPut, gitlabIssuePath(call.Resolution.Repository, in.number), body, &g); err != nil {
-		return Issue{}, err
-	}
-	return g.issue(), nil
+// ref is the issue number of the call's repository in issuex's terms, a
+// pull request when pull is true.
+func (c *Call) ref(number int64, pull bool) issuex.IssueRef {
+	return issuex.IssueRef{Repo: c.Repo(), Number: int(number), IsPullRequest: pull}
 }
 
 // issueClose is the number of the issue a close closes, and the comment it
@@ -240,19 +199,24 @@ func readIssueClose(r *http.Request, call *Call) error {
 // then failed, and the issue's web URL.
 func closeIssue(ctx context.Context, call *Call) (written, error) {
 	in := call.Params.(issueClose)
-	f := writerOf(call.Resolution.Kind)
 	ev := writeEvent{number: in.number}
-	if in.Comment != nil {
-		c, err := f.comment(ctx, call, in.number, false, *in.Comment)
-		if err != nil {
-			return written{event: ev}, err
-		}
-		ev.extra = map[string]any{"comment_url": c.URL}
-	}
-	issue, err := f.updateIssue(ctx, call, issueUpdate{number: in.number, State: new(IssueClosed)})
+	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{event: ev}, err
 	}
+	ref := call.ref(in.number, false)
+	if in.Comment != nil {
+		url, err := client.AddComment(ctx, ref, *in.Comment)
+		if err != nil {
+			return written{event: ev}, err
+		}
+		ev.extra = map[string]any{"comment_url": url}
+	}
+	closed, err := client.UpdateIssue(ctx, ref, issuex.UpdateIssueRequest{State: new(IssueClosed)})
+	if err != nil {
+		return written{event: ev}, err
+	}
+	issue := issueOf(closed)
 	ev.url = issue.URL
 	return written{status: http.StatusOK, body: issue, event: ev}, nil
 }
@@ -296,45 +260,19 @@ type commented struct {
 func postComment(ctx context.Context, call *Call, pull bool) (written, error) {
 	in := call.Params.(commentInput)
 	ev := writeEvent{number: in.number}
-	c, err := writerOf(call.Resolution.Kind).comment(ctx, call, in.number, pull, *in.Body)
+	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{event: ev}, err
 	}
-	ev.url = c.URL
-	return written{status: http.StatusCreated, body: commented{c.URL}, event: ev}, nil
+	url, err := client.AddComment(ctx, call.ref(in.number, pull), *in.Body)
+	if err != nil {
+		return written{event: ev}, err
+	}
+	ev.url = url
+	return written{status: http.StatusCreated, body: commented{url}, event: ev}, nil
 }
 
 // commentOnIssue posts a comment on an issue.
 func commentOnIssue(ctx context.Context, call *Call) (written, error) {
 	return postComment(ctx, call, false)
-}
-
-// commentBody is the body of a comment on both forges.
-type commentBody struct {
-	Body string `json:"body"`
-}
-
-// comment posts on GitHub's issue comments, which hold a pull request's
-// conversation too.
-func (github) comment(ctx context.Context, call *Call, number int64, _ bool, body string) (Comment, error) {
-	var g githubComment
-	path := githubIssuePath(call.Resolution.Repository, number) + "/comments"
-	if err := call.sendJSON(ctx, http.MethodPost, path, commentBody{body}, &g); err != nil {
-		return Comment{}, err
-	}
-	return g.comment(), nil
-}
-
-// comment posts a note on the issue, or on the merge request when pull is
-// true.
-func (gitlab) comment(ctx context.Context, call *Call, number int64, pull bool, body string) (Comment, error) {
-	path := gitlabIssuePath(call.Resolution.Repository, number)
-	if pull {
-		path = gitlabMRPath(call.Resolution.Repository, number)
-	}
-	var g gitlabNote
-	if err := call.sendJSON(ctx, http.MethodPost, path+"/notes", commentBody{body}, &g); err != nil {
-		return Comment{}, err
-	}
-	return g.comment(gitlabPage(call.Resolution, number, pull)), nil
 }

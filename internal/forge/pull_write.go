@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"strings"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 )
 
 // commentOnPull posts a comment in the conversation of a pull request.
@@ -45,59 +46,25 @@ func readPullOpen(r *http.Request, call *Call) error {
 // openPull opens the pull request the request's body describes and answers
 // it as the forge returns it. Whether the branches exist and whether such a
 // pull request is open already is the forge's to say: its refusal is the
-// answer. Its event has the head, the base and the draft as asked, and on
-// success the new number and the pull request's web URL.
+// answer. The head is sent as given, so that owner:branch names a branch of
+// a fork; GitLab, which takes a draft from the title, gets the title marked
+// Draft: unless it is already. Its event has the head, the base and the
+// draft as asked, and on success the new number and the pull request's web
+// URL.
 func openPull(ctx context.Context, call *Call) (written, error) {
 	in := call.Params.(pullOpen)
 	ev := writeEvent{extra: map[string]any{"head": *in.Head, "base": *in.Base, "draft": in.Draft}}
-	p, err := writerOf(call.Resolution.Kind).openPull(ctx, call, in)
+	ctx, client, err := call.Forge(ctx)
 	if err != nil {
 		return written{event: ev}, err
 	}
+	created, err := client.CreatePullRequest(ctx, call.Repo(), issuex.CreatePullRequestRequest{
+		Title: *in.Title, Body: valueOf(in.Body), Head: *in.Head, Base: *in.Base, Draft: in.Draft,
+	})
+	if err != nil {
+		return written{event: ev}, err
+	}
+	p := pullOf(created)
 	ev.number, ev.url = p.Number, p.URL
 	return written{status: http.StatusCreated, body: p, event: ev}, nil
-}
-
-// githubPullOpen is the body of a pull request open on GitHub. The head is
-// sent as given, so that owner:branch names a branch of a fork.
-type githubPullOpen struct {
-	Title string  `json:"title"`
-	Head  string  `json:"head"`
-	Base  string  `json:"base"`
-	Body  *string `json:"body,omitempty"`
-	Draft bool    `json:"draft"`
-}
-
-func (github) openPull(ctx context.Context, call *Call, in pullOpen) (PullRequest, error) {
-	var g githubPull
-	body := githubPullOpen{Title: *in.Title, Head: *in.Head, Base: *in.Base, Body: in.Body, Draft: in.Draft}
-	if err := call.sendJSON(ctx, http.MethodPost, githubRepo(call.Resolution.Repository)+"/pulls", body, &g); err != nil {
-		return PullRequest{}, err
-	}
-	return g.pull(), nil
-}
-
-// gitlabDraftPrefix marks a GitLab merge request as a draft, which GitLab
-// takes from its title.
-const gitlabDraftPrefix = "Draft: "
-
-// gitlabMROpen is the body of a merge request open on GitLab.
-type gitlabMROpen struct {
-	Title        string  `json:"title"`
-	SourceBranch string  `json:"source_branch"`
-	TargetBranch string  `json:"target_branch"`
-	Description  *string `json:"description,omitempty"`
-}
-
-func (gitlab) openPull(ctx context.Context, call *Call, in pullOpen) (PullRequest, error) {
-	title := *in.Title
-	if in.Draft && !strings.HasPrefix(title, gitlabDraftPrefix) {
-		title = gitlabDraftPrefix + title
-	}
-	var g gitlabMergeRequest
-	body := gitlabMROpen{Title: title, SourceBranch: *in.Head, TargetBranch: *in.Base, Description: in.Body}
-	if err := call.sendJSON(ctx, http.MethodPost, gitlabProject(call.Resolution.Repository)+"/merge_requests", body, &g); err != nil {
-		return PullRequest{}, err
-	}
-	return g.pull(), nil
 }

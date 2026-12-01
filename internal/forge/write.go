@@ -201,7 +201,7 @@ func (c *Component) serveWrite(w http.ResponseWriter, r *http.Request, call *Cal
 	// leaves, so that a write the forge made is never left unrecorded.
 	ctx := context.WithoutCancel(r.Context())
 	out, err := wr.serve(ctx, call)
-	if call.sent == 0 {
+	if call.sent.Load() == 0 {
 		if err != nil {
 			return err
 		}
@@ -298,55 +298,6 @@ func archived(call *Call) error {
 			fmt.Sprintf("workspace %q is read-only: its parent workspace %q is archived", call.Requested.Slug, call.Workspace.Slug))
 	}
 	return nil
-}
-
-// send sends method <the API URL><path> to the target's forge with the
-// target's credential, and body in JSON unless it is nil. Every forge
-// request of a route goes through it, so that it is counted as sent.
-func (c *Call) send(ctx context.Context, method, path string, body any) (*Response, error) {
-	c.sent++
-	return c.Client.Do(ctx, Request{Method: method, URL: c.Resolution.APIURL + path,
-		Kind: c.Resolution.Kind, Credential: c.Resolution.Credential, Body: body})
-}
-
-// sendJSON sends a write as send does and reads the forge's answer into v.
-func (c *Call) sendJSON(ctx context.Context, method, path string, body, v any) error {
-	resp, err := c.send(ctx, method, path, body)
-	if err != nil {
-		return err
-	}
-	return Decode(resp, v)
-}
-
-// writer is a forge's API for the writes, as api is for the reads.
-type writer interface {
-	// createIssue creates an issue with the fields of in that are set.
-	createIssue(ctx context.Context, call *Call, in issueInput) (Issue, error)
-	// updateIssue updates an issue with the fields of in that are set.
-	updateIssue(ctx context.Context, call *Call, in issueUpdate) (Issue, error)
-	// comment posts body as a comment on the issue number, or in the
-	// conversation of the pull request number when pull is true.
-	comment(ctx context.Context, call *Call, number int64, pull bool, body string) (Comment, error)
-	// addLabels adds the label names to the issue number, leaving the labels
-	// it carries in place.
-	addLabels(ctx context.Context, call *Call, number int64, names []string) error
-	// removeLabel removes the label name from the issue number, which need
-	// not carry it; a missing issue is the forge's 404.
-	removeLabel(ctx context.Context, call *Call, number int64, name string) error
-	// label reads the label name; a label that does not exist is the
-	// forge's 404.
-	label(ctx context.Context, call *Call, name string) (Label, error)
-	// createLabel creates the label in describes.
-	createLabel(ctx context.Context, call *Call, in labelEnsure) (Label, error)
-	// openPull opens the pull request in describes.
-	openPull(ctx context.Context, call *Call, in pullOpen) (PullRequest, error)
-}
-
-func writerOf(kind ForgeKind) writer {
-	if kind == KindGitLab {
-		return gitlab{}
-	}
-	return github{}
 }
 
 // members are the members of a write body, each as its JSON value. A member
