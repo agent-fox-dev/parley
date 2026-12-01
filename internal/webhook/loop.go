@@ -230,6 +230,12 @@ func (c *Component) sleep(ctx context.Context, l *loop, until time.Time) bool {
 	if !until.IsZero() {
 		t := c.deps.Clock.NewTimer(until.Sub(c.deps.Clock.Now()))
 		defer t.Stop()
+		// The timer is armed from a reading of the clock taken before it: a
+		// clock that moved past until in between, as a clock moved in steps
+		// does, arms it past until, where it may never fire.
+		if !c.deps.Clock.Now().Before(until) {
+			return true
+		}
 		fire = t.C()
 	}
 	select {
