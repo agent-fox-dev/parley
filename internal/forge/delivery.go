@@ -29,8 +29,8 @@ type Delivery struct {
 	Forge      ForgeKind
 	// Event is the delivery's event name, cut to 64 bytes.
 	Event string
-	// Action is the payload's action, cut to 64 bytes; "" when it names
-	// none.
+	// Action is the action of the first forge-neutral event the forge
+	// reduced the payload to, cut to 64 bytes; "" when there is none.
 	Action string
 	// Target is the workspace's repository the payload names, nil for
 	// neither.

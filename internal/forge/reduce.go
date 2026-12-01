@@ -1,14 +1,9 @@
 package forge
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"strconv"
 	"strings"
 
+	"github.com/agent-fox-dev/aflib/issuex"
 	"github.com/agent-fox-dev/parley/internal/textcut"
 )
 
@@ -27,7 +22,7 @@ const (
 )
 
 // maxActionBytes is the most bytes of a delivery's action the hub keeps, so
-// that a record has a bounded size.
+// that a record has a bounded size whatever a forge names an action.
 const maxActionBytes = 64
 
 // Repos are the repositories, as owner/name, a workspace receives
@@ -43,23 +38,24 @@ type HookEvent struct {
 	// Type is the event type, parley.forge.<...>.
 	Type         string
 	ResourceType string
-	// ResourceID is never empty: a mapping reads it from a required field.
+	// ResourceID is never empty: a delivery whose event lacks its number
+	// or ref is malformed.
 	ResourceID string
 	// Metadata holds exactly the keys of the event's kind (see
-	// hook_event.go), read from the payload; never free text such as a
-	// body, a comment or a commit message.
+	// hook_event.go), from the forge-neutral event; never free text such as
+	// a body, a comment or a commit message.
 	Metadata map[string]any
-	// Actor is the forge login of the delivery's author, "" when the
-	// payload names none.
+	// Actor is the forge login of the delivery's sender, "" when the
+	// forge names none.
 	Actor string
 }
 
-// Reduction is what a delivery's payload comes to: the action and target
-// it names, its outcome, and the events to relay, which only the outcome
-// OutcomeRelayed has.
+// Reduction is what a delivery's payload comes to: its action and the
+// target it names, its outcome, and the events to relay, which only the
+// outcome OutcomeRelayed has.
 type Reduction struct {
-	// Action is the payload's action, cut to 64 bytes; "" when it names
-	// none.
+	// Action is the action of the first forge-neutral event the forge
+	// reduces the payload to, cut to 64 bytes; "" when there is none.
 	Action string
 	// Target is the workspace's repository the payload names, nil when it
 	// names neither; it is set whatever the outcome.
@@ -68,56 +64,39 @@ type Reduction struct {
 	Events  []HookEvent
 }
 
-// mapping is one forge's table from an event name and action to hub
-// events. Given the payload, it answers errNoMapping when the table has no
-// row for them, an error matching errMissingField when a field the row
-// requires is missing or of the wrong type, and otherwise the events of
-// the row in order, which may be none.
-type mapping func(event, action string, payload map[string]any) ([]HookEvent, error)
-
-// The answers of a mapping that yields no events.
-var (
-	errNoMapping    = errors.New("no mapping for the event and action")
-	errMissingField = errors.New("a required field is missing or of the wrong type")
-)
-
-// mappingOf is the mapping of the forge kind; a kind without one maps
-// nothing.
-func mappingOf(kind ForgeKind) mapping {
-	switch kind {
-	case KindGitHub:
-		return mapGitHub
-	case KindGitLab:
-		return mapGitLab
-	}
-	return func(string, string, map[string]any) ([]HookEvent, error) { return nil, errNoMapping }
-}
-
 // Reduce decides what the hub makes of a verified delivery of the forge
-// kind: event is the delivery's event name, body its raw payload, and repos
-// the workspace's repositories. It does no I/O.
+// kind, the registered name of the forge that took it: event is the
+// delivery's event name, body its raw payload, and repos the workspace's
+// repositories. What the payload says is the forge's webhook scheme's to
+// read; a kind with no scheme reads no repository and no event. It does no
+// I/O.
 func Reduce(kind ForgeKind, event string, body []byte, repos Repos) Reduction {
-	payload, ok := decodeObject(body)
-	if !ok {
+	scheme := webhookOf(kind)
+	// The scheme drops the repository with the events when its events are
+	// malformed; read without them, a malformed delivery keeps its target.
+	bare := *scheme
+	bare.Events = nil
+	base, err := bare.Reduce(event, body)
+	if err != nil {
 		return Reduction{Outcome: OutcomeMalformed}
 	}
-	actionPath, repoPath := []string{"action"}, []string{"repository", "full_name"}
-	if kind == KindGitLab {
-		actionPath, repoPath = []string{"object_attributes", "action"}, []string{"project", "path_with_namespace"}
+	red := Reduction{Target: repos.match(base.Repository)}
+	full, err := scheme.Reduce(event, body)
+	if err != nil {
+		red.Outcome = OutcomeMalformed
+		return red
 	}
-	action, _ := member(payload, actionPath...).(string)
-	path, _ := member(payload, repoPath...).(string)
-	red := Reduction{Action: textcut.Bytes(action, maxActionBytes), Target: repos.match(path)}
+	if len(full.Events) > 0 {
+		red.Action = textcut.Bytes(full.Events[0].Action, maxActionBytes)
+	}
 
-	events, err := mappingOf(kind)(event, action, payload)
+	events, ok := hookEvents(full.Events, full.Sender)
 	switch {
-	case errors.Is(err, errNoMapping):
-		red.Outcome = OutcomeIgnored
-	case err != nil:
+	case !ok:
 		red.Outcome = OutcomeMalformed
 	case len(events) == 0:
 		red.Outcome = OutcomeIgnored
-	case path == "":
+	case base.Repository == "":
 		red.Outcome = OutcomeMalformed
 	case red.Target == nil:
 		red.Outcome = OutcomeRepositoryMismatch
@@ -125,6 +104,15 @@ func Reduce(kind ForgeKind, event string, body []byte, repos Repos) Reduction {
 		red.Outcome, red.Events = OutcomeRelayed, events
 	}
 	return red
+}
+
+// webhookOf is the webhook scheme of the forge kind, an empty one when no
+// forge registered under its name has one.
+func webhookOf(kind ForgeKind) *issuex.WebhookScheme {
+	if f, ok := registration(kind); ok && f.Webhook != nil {
+		return f.Webhook
+	}
+	return &issuex.WebhookScheme{}
 }
 
 // match is the target whose repository is path, ignoring case: the origin
@@ -139,62 +127,4 @@ func (r Repos) match(path string) *Target {
 		return new(TargetUpstream)
 	}
 	return nil
-}
-
-// decodeObject decodes body as exactly one JSON value, which must be an
-// object. Numbers stay json.Number, so that an integer is told from a
-// fraction.
-func decodeObject(body []byte) (map[string]any, bool) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, false
-	}
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return nil, false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, false
-	}
-	return obj, true
-}
-
-// member is the value at the path of object members in payload, nil when a
-// step is missing or not an object.
-func member(payload map[string]any, path ...string) any {
-	var v any = payload
-	for _, name := range path {
-		obj, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		v = obj[name]
-	}
-	return v
-}
-
-// requiredInt is the JSON integer of at least 1 at path in payload, or an
-// error matching errMissingField.
-func requiredInt(payload map[string]any, path ...string) (int64, error) {
-	if n, ok := member(payload, path...).(json.Number); ok {
-		if v, err := strconv.ParseInt(string(n), 10, 64); err == nil && v >= 1 {
-			return v, nil
-		}
-	}
-	return 0, missing(path)
-}
-
-// requiredString is the non-empty JSON string at path in payload, or an
-// error matching errMissingField.
-func requiredString(payload map[string]any, path ...string) (string, error) {
-	if s, ok := member(payload, path...).(string); ok && s != "" {
-		return s, nil
-	}
-	return "", missing(path)
-}
-
-func missing(path []string) error {
-	return fmt.Errorf("%w: %s", errMissingField, strings.Join(path, "."))
 }

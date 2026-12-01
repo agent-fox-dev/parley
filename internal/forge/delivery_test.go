@@ -137,7 +137,7 @@ func TestRecordDelivery_StoresItsFieldsWithoutThePayloadOrTheSecret(t *testing.T
 	}{
 		{"d1", forge.Delivery{DeliveryID: "d1", Forge: forge.KindGitHub, Event: "issues", Action: "labeled", Target: new(forge.TargetOrigin),
 			Outcome: forge.OutcomeRelayed, Relayed: []string{"parley.forge.issue.labeled"}, ReceivedAt: deliveryTime}},
-		{"d2", forge.Delivery{DeliveryID: "d2", Forge: forge.KindGitHub, Event: longEvent[:64], Action: "opened", Target: new(forge.TargetOrigin),
+		{"d2", forge.Delivery{DeliveryID: "d2", Forge: forge.KindGitHub, Event: longEvent[:64], Action: "", Target: new(forge.TargetOrigin),
 			Outcome: forge.OutcomeIgnored, Relayed: []string{}, ReceivedAt: deliveryTime}},
 		{"d3", forge.Delivery{DeliveryID: "d3", Forge: forge.KindGitHub, Event: "ping", Action: "",
 			Outcome: forge.OutcomeIgnored, Relayed: []string{}, ReceivedAt: deliveryTime}},

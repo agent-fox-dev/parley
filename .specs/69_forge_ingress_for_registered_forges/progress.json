@@ -3,7 +3,7 @@
   "spec_id": "69",
   "spec_name": "forge_ingress_for_registered_forges",
   "schema_version": 3,
-  "updated_at": "2026-12-01T13:24:22Z",
+  "updated_at": "2026-12-01T13:33:42Z",
   "tasks": [
     {
       "id": 1,
@@ -164,7 +164,193 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_ReadsTheActionAndTheTargetOfAnyObject",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_DecidesTheOutcomeByTheFirstMatchingRow",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "unchanged existing tests: a body that is not one JSON object was malformed with no action and no target, and a malformed delivery was refused 400, kept and answered duplicate on a repeat, before this task as after it",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_AnswersABodyThatIsNotOneJSONObjectAsMalformed",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMalformedDeliveryButKeepsItAndAnswersARepeatAsADuplicate",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "rows moved from the hub's GitHub and GitLab mapping tests and asked of forge.Reduce: four of the five tests pass unchanged on the hub's own mappings (malformed, ignored, the GitLab update order); TestReduce_RelaysTheEventOfAListedEventAndAction was watched failing first, on the two rows whose expectation follows aflib (a string issue.pull_request, a GitLab merge request update with an empty oldrev)",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_RelaysTheEventOfAListedEventAndAction",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_AnswersAMissingOrMistypedRequiredFieldAsMalformed",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_IgnoresAnUnlistedEventOrAction",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_RelaysAGitLabIssueUpdateAsEditedThenUnlabeledThenLabeled",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_IgnoresAnUpdateWithoutARelayedChange",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_DropsAnEventTheHubHasNoNameFor",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "no_red": "five of the six tests are unchanged and pass on the hub's own mappings, since the type, resource and metadata of each event are the same through the forge's reduction; TestHookEvent_NamesTheForgeLoginAsTheActor was watched failing first on its two GitLab push rows, whose sender now follows aflib (user.username, then user_username)",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAnIssueByItsNumberTitleURLAndLabels",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesACommentByItsNumberURLAndKindWithoutItsText",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAPullRequestByItsBranchesAndWhetherItMerged",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAPushByItsRefAndRevisions",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_NamesTheForgeLoginAsTheActor",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_CarriesNoTextOfThePayloadAndNoUserinfo",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_BoundsTheLabelNamesOneDeliveryWrites",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_RecordsTheForgeTheTargetTheDeliveryAndTheActorOfEveryEvent",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
