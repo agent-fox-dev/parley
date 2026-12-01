@@ -55,7 +55,7 @@ func TestClaimCleanup_RemovesTheClaimsThatEndedSevenDaysAgo(t *testing.T) {
 	if got, want := claimIDsIn(t, s.hub.Store), []string{claimD, claimE}; !slices.Equal(got, want) {
 		t.Errorf("claims after claim_cleanup = %v, want %v", got, want)
 	}
-	if status, raw := s.get("claims/" + claimA); status != http.StatusNotFound || errorType(t, raw) != "claim_not_found" {
+	if status, raw := s.get("claims/" + claimA); status != http.StatusNotFound || hubtest.ErrorType(t, raw) != "claim_not_found" {
 		t.Errorf("GET claims/A after claim_cleanup = %d %s, want 404 claim_not_found", status, raw)
 	}
 	for _, id := range []string{claimD, claimE} {

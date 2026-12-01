@@ -12,6 +12,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -303,7 +304,7 @@ func queryRefusals(t *testing.T, q *queryWorld) {
 	}
 	for _, c := range cases {
 		status, body := w.Call(t, http.MethodGet, "/api/v1/audit", c.credential, nil)
-		if status != c.status || errorOf(t, body) != c.errorType {
+		if status != c.status || hubtest.ErrorType(t, body) != c.errorType {
 			t.Errorf("%s: %d %s, want %d %s", c.caller, status, body, c.status, c.errorType)
 		}
 	}

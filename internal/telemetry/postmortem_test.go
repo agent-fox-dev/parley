@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestPostmortem runs the behaviours of the postmortem route on one hub,
@@ -53,7 +55,7 @@ func TestPostmortem(t *testing.T) {
 			if code != http.StatusCreated {
 				t.Fatalf("POST /postmortem with run_status %s = %d %s, want 201", status, code, raw)
 			}
-			got := decode(t, raw)
+			got := hubtest.Decode(t, raw)
 			for _, m := range members {
 				if _, ok := got[m]; !ok {
 					t.Errorf("answer %v lacks the member %s", got, m)
@@ -87,7 +89,7 @@ func TestPostmortem(t *testing.T) {
 		if code != http.StatusCreated {
 			t.Fatalf("POST /postmortem with every member = %d %s, want 201", code, raw)
 		}
-		got := decode(t, raw)
+		got := hubtest.Decode(t, raw)
 		blocked, _ := got["blocked_tasks"].([]any)
 		first, _ := blocked[0].(map[string]any)
 		history, _ := got["session_history"].([]any)
@@ -114,7 +116,7 @@ func TestPostmortem(t *testing.T) {
 		if code != http.StatusOK || !bytes.Equal(raw, first) {
 			t.Errorf("a second postmortem = %d %s, want 200 %s", code, raw, first)
 		}
-		if got := decode(t, raw)["run_status"]; got != "stalled" {
+		if got := hubtest.Decode(t, raw)["run_status"]; got != "stalled" {
 			t.Errorf("run_status = %v, want the stored stalled", got)
 		}
 		if n := countOf(t, demo, run); n != 1 {
@@ -129,7 +131,7 @@ func TestPostmortem(t *testing.T) {
 		if codeA != http.StatusCreated || codeB != http.StatusCreated {
 			t.Fatalf("POST /postmortem on demo = %d %s and on other = %d %s, want 201 twice", codeA, rawA, codeB, rawB)
 		}
-		a, b := decode(t, rawA), decode(t, rawB)
+		a, b := hubtest.Decode(t, rawA), hubtest.Decode(t, rawB)
 		if a["id"] == b["id"] || b["workspace"] != other {
 			t.Errorf("postmortems %v and %v, want different ids and the second in other", a, b)
 		}
@@ -139,7 +141,7 @@ func TestPostmortem(t *testing.T) {
 		before := countAll(t)
 		for _, v := range []any{0, 2, "1", 1.5} {
 			code, raw := postmortem(t, demo, w.freshRun(), with(map[string]any{"schema_version": v}))
-			if typ, _ := errorOf(t, raw); code != http.StatusBadRequest || typ != "unknown_schema_version" {
+			if typ, _ := hubtest.ErrorOf(t, raw); code != http.StatusBadRequest || typ != "unknown_schema_version" {
 				t.Errorf("schema_version %#v = %d %s, want 400 unknown_schema_version", v, code, raw)
 			}
 		}
@@ -149,7 +151,7 @@ func TestPostmortem(t *testing.T) {
 		body := validPostmortem()
 		body["schema_version"] = nil
 		code, raw := postmortem(t, demo, w.freshRun(), body)
-		if code != http.StatusCreated || decode(t, raw)["schema_version"] != 1.0 {
+		if code != http.StatusCreated || hubtest.Decode(t, raw)["schema_version"] != 1.0 {
 			t.Errorf("schema_version null = %d %s, want 201 with schema_version 1", code, raw)
 		}
 	})
@@ -179,7 +181,7 @@ func TestPostmortem(t *testing.T) {
 		before := countAll(t)
 		for _, c := range cases {
 			code, raw := postmortem(t, demo, w.freshRun(), with(c.changes))
-			if typ, msg := errorOf(t, raw); code != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, c.member) {
+			if typ, msg := hubtest.ErrorOf(t, raw); code != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, c.member) {
 				t.Errorf("%s = %d %s, want 400 invalid_request naming %s", c.name, code, raw, c.member)
 			}
 		}
@@ -191,7 +193,7 @@ func TestPostmortem(t *testing.T) {
 			t.Fatalf("POST /postmortem = %d %s, want 201", code, raw)
 		}
 		code, raw := postmortem(t, demo, run, with(map[string]any{"run_status": nil}))
-		if typ, _ := errorOf(t, raw); code != http.StatusBadRequest || typ != "invalid_request" {
+		if typ, _ := hubtest.ErrorOf(t, raw); code != http.StatusBadRequest || typ != "invalid_request" {
 			t.Errorf("an invalid postmortem of a run that has one = %d %s, want 400 invalid_request", code, raw)
 		}
 	})

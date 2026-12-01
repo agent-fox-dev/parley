@@ -15,6 +15,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/audit"
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/telemetry"
@@ -221,7 +222,7 @@ func filtersRefuseAWorkspaceNotRead(t *testing.T, f *filterWorld) {
 	for _, c := range cases {
 		status, body := w.Call(t, http.MethodGet, "/api/v1/audit?workspace="+c.slug, c.credential, nil)
 		if c.want == nil {
-			if status != http.StatusNotFound || errorOf(t, body) != "not_found" || !strings.Contains(string(body), `"workspace not found"`) {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, body) != "not_found" || !strings.Contains(string(body), `"workspace not found"`) {
 				t.Errorf("%s, %s: %d %s, want 404 not_found workspace not found", c.caller, c.slug, status, body)
 			}
 			if refusal != nil && string(body) != string(refusal) {

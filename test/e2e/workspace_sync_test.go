@@ -245,12 +245,7 @@ func TestWorkspaceSync_AnAgentsSyncFailsWhileOriginIsUnreachableAndSucceedsWhenI
 
 	proxy.down()
 	status, body := h.Call(t, http.MethodPost, "/api/v1/workspaces/my-project/sync", pat, nil)
-	var refusal struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(body, &refusal); err != nil || status != http.StatusBadGateway || refusal.Error.ErrorType != "upstream_error" {
+	if status != http.StatusBadGateway || errorType(body) != "upstream_error" {
 		t.Fatalf("sync while origin is unreachable = %d %s, want 502 upstream_error", status, body)
 	}
 	status, body = h.Call(t, http.MethodGet, "/api/v1/workspaces/my-project", pat, nil)

@@ -135,7 +135,7 @@ func TestMaintenance_RefusesCallersWithoutWriteAccess(t *testing.T) {
 				t.Errorf("%s by %s = %d %s, want %s", op.name, c.name, a.status, a.body, c.want)
 			}
 			if a.status == http.StatusNotFound {
-				errorType, message := a.refusal(t)
+				errorType, message := hubtest.ErrorOf(t, a.body)
 				if notFound[0] == "" {
 					notFound = [2]string{errorType, message}
 				} else if notFound != [2]string{errorType, message} {

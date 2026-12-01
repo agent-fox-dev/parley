@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -292,7 +293,7 @@ func TestSettings_ApplyToACreateFromTheDefaults(t *testing.T) {
 	}
 	bad := w.create(t, w.uKey, map[string]any{"slug": "demo2", "git_url": "https://git.example/x/demo2",
 		"settings": map[string]any{"land.strategy": "merge"}})
-	if bad.status != http.StatusBadRequest || bad.errorType(t) != "invalid_request" {
+	if bad.status != http.StatusBadRequest || hubtest.ErrorType(t, bad.body) != "invalid_request" {
 		t.Errorf("an invalid settings value = %d %s, want 400 invalid_request", bad.status, bad.body)
 	}
 	if a := w.get(t, w.uKey, "demo2"); a.status != http.StatusNotFound {

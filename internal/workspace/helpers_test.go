@@ -362,28 +362,6 @@ func (a answer) decode(t *testing.T, want int) map[string]any {
 	return obj
 }
 
-// errorType is the error_type of a's error envelope.
-func (a answer) errorType(t *testing.T) string {
-	t.Helper()
-	errorType, _ := a.refusal(t)
-	return errorType
-}
-
-// refusal is the error_type and the message of a's error envelope.
-func (a answer) refusal(t *testing.T) (errorType, message string) {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-			Message   string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(a.body, &env); err != nil {
-		t.Fatalf("decode the error envelope %s: %v", a.body, err)
-	}
-	return env.Error.ErrorType, env.Error.Message
-}
-
 // workspaces is the number of workspace records the store holds.
 func (w *world) workspaces(t *testing.T) int {
 	t.Helper()
@@ -1608,7 +1586,7 @@ func (a answer) outcome(t *testing.T) string {
 	if a.status < 300 {
 		return fmt.Sprint(a.status)
 	}
-	return fmt.Sprintf("%d %s", a.status, a.errorType(t))
+	return fmt.Sprintf("%d %s", a.status, hubtest.ErrorType(t, a.body))
 }
 
 // archiveWithForks starts a world with opts and the ready workspace demo,

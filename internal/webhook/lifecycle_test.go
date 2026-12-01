@@ -254,7 +254,7 @@ func TestArchived_KeepsDeliveringAndServingTheSubscriptions(t *testing.T) {
 			continue
 		}
 		if call.name == "ping" || call.name == "redeliver" {
-			if got := decode(t, raw)["status"]; got != "succeeded" {
+			if got := hubtest.Decode(t, raw)["status"]; got != "succeeded" {
 				t.Errorf("%s answered status %v, want succeeded", call.name, got)
 			}
 		}

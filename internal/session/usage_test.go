@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/session"
 )
 
@@ -36,7 +37,7 @@ func (w *world) reported(t *testing.T, credential, id string, body any) map[stri
 	if status != http.StatusCreated {
 		t.Fatalf("POST usage %v = %d %s, want 201", body, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // tokenSummary is the token_summary of the session id, read as credential.
@@ -46,7 +47,7 @@ func (w *world) tokenSummary(t *testing.T, credential, id string) map[string]any
 	if status != http.StatusOK {
 		t.Fatalf("GET /sessions/%s = %d %s, want 200", id, status, raw)
 	}
-	return decode(t, raw)["token_summary"].(map[string]any)
+	return hubtest.Decode(t, raw)["token_summary"].(map[string]any)
 }
 
 // summary is a token_summary or totals object as JSON decodes it.
@@ -192,7 +193,7 @@ func TestUsage_ReplaysAStoredRecord(t *testing.T) {
 	replay := func(t *testing.T, sentID string) {
 		t.Helper()
 		status, raw := w.report(t, w.aliceKey, id, map[string]any{"id": sentID, "model": "m9", "input_tokens": 999})
-		if status != http.StatusOK || !reflect.DeepEqual(decode(t, raw), first) {
+		if status != http.StatusOK || !reflect.DeepEqual(hubtest.Decode(t, raw), first) {
 			t.Errorf("replay = %d %s, want 200 %v", status, raw, first)
 		}
 		if n := w.usageCount(t, id); n != 1 {
@@ -222,7 +223,7 @@ func TestUsage_RefusesAnIdOfAnotherSession(t *testing.T) {
 	w.reported(t, w.aliceKey, a, map[string]any{"id": u, "model": "m1", "input_tokens": 10})
 
 	status, raw := w.report(t, w.aliceKey, b, map[string]any{"id": u, "model": "m1", "input_tokens": 10})
-	if errorType, _ := errorOf(t, raw); status != http.StatusConflict || errorType != "conflict" {
+	if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || errorType != "conflict" {
 		t.Errorf("POST usage on B with A's usage id = %d %s, want 409 conflict", status, raw)
 	}
 	if got, want := w.tokenSummary(t, w.aliceKey, b), summary(0, 0, 0); !reflect.DeepEqual(got, want) {
@@ -255,7 +256,7 @@ func TestUsage_RefusesASessionThatIsNotActive(t *testing.T) {
 					body["id"] = freshID()
 				}
 				status, raw := w.report(t, w.aliceKey, id, body)
-				if errorType, _ := errorOf(t, raw); status != http.StatusConflict || errorType != "session_not_active" {
+				if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || errorType != "session_not_active" {
 					t.Errorf("POST usage = %d %s, want 409 session_not_active", status, raw)
 				}
 				if n := w.usageCount(t, id); n != 0 {
@@ -290,7 +291,7 @@ func TestUsage_RefusesAnInvalidBody(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			status, raw := w.report(t, w.aliceKey, id, c.body)
-			errorType, message := errorOf(t, raw)
+			errorType, message := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || errorType != "invalid_request" || !strings.HasPrefix(message, c.member+" ") {
 				t.Errorf("POST usage %v = %d %s, want 400 invalid_request with a message naming %s", c.body, status, raw, c.member)
 			}
@@ -451,7 +452,7 @@ func TestUsage_ListsTheRecordsWithTotals(t *testing.T) {
 	}
 	t.Run("order=up is refused", func(t *testing.T) {
 		status, raw := w.listUsage(t, w.aliceKey, id, "order=up")
-		if errorType, _ := errorOf(t, raw); status != http.StatusBadRequest || errorType != "invalid_request" {
+		if errorType, _ := hubtest.ErrorOf(t, raw); status != http.StatusBadRequest || errorType != "invalid_request" {
 			t.Errorf("GET usage?order=up = %d %s, want 400 invalid_request", status, raw)
 		}
 	})
@@ -471,7 +472,7 @@ func TestUsage_ListsTheRecordsWithTotals(t *testing.T) {
 	})
 	t.Run("carol, who may not read the session, is refused", func(t *testing.T) {
 		status, raw := w.listUsage(t, w.carolKey, id, "")
-		if errorType, message := errorOf(t, raw); status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
+		if errorType, message := hubtest.ErrorOf(t, raw); status != http.StatusNotFound || errorType != "not_found" || message != "session not found" {
 			t.Errorf("GET usage = %d %s, want 404 not_found with message %q", status, raw, "session not found")
 		}
 	})

@@ -91,12 +91,7 @@ func TestWorkspacePush_AnAgentsForcedPushIsStoppedByTheLeaseAndSucceedsAfterASyn
 	forced := map[string]any{"force": true}
 
 	status, body := h.Call(t, http.MethodPost, "/api/v1/workspaces/demo/branches/feature/push", pat, forced)
-	var refusal struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(body, &refusal); err != nil || status != http.StatusConflict || refusal.Error.ErrorType != "origin_moved" {
+	if status != http.StatusConflict || errorType(body) != "origin_moved" {
 		t.Errorf("the forced push before the sync = %d %s, want 409 origin_moved", status, body)
 	}
 	if got := origin.Head("feature"); got != onOrigin {

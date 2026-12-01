@@ -567,7 +567,7 @@ func TestSync_FetchFailureChangesNothingButTheScrubbedSyncError(t *testing.T) {
 		refs := gitrepotest.Refs(t, s.copy, "")
 		events, fetches := s.eventCount(t), len(s.fetches.recorded())
 		a := s.postSync(t, s.uKey, syncSlug, "")
-		errorType, message := a.refusal(t)
+		errorType, message := hubtest.ErrorOf(t, a.body)
 		rec, _ := s.workspace(t, syncSlug)
 		if a.status != http.StatusBadGateway || errorType != "upstream_error" || message != deref(rec.SyncError) {
 			t.Errorf("%s: answer %d %s with %q, sync_error %q; want 502 upstream_error with the same text", c.name,
@@ -688,7 +688,7 @@ func TestSync_GivesUpAfterFiveEvaluations(t *testing.T) {
 	before, _ := s.workspace(t, syncSlug)
 	events := s.eventCount(t)
 	a := s.postSync(t, s.uKey, syncSlug, "reset_to_origin=true")
-	if errorType, message := a.refusal(t); a.status != http.StatusInternalServerError || errorType != "internal" ||
+	if errorType, message := hubtest.ErrorOf(t, a.body); a.status != http.StatusInternalServerError || errorType != "internal" ||
 		!strings.Contains(message, "zz") {
 		t.Errorf("answer = %d %s, want 500 internal naming zz", a.status, a.body)
 	}
@@ -908,7 +908,7 @@ func TestSync_ExcludedBranchProviderFailure(t *testing.T) {
 	heads := gitrepotest.Refs(t, s.copy, "refs/heads/")
 	events := s.eventCount(t)
 	a := s.postSync(t, s.uKey, syncSlug, "")
-	if errorType, message := a.refusal(t); a.status != http.StatusInternalServerError || errorType != "internal" ||
+	if errorType, message := hubtest.ErrorOf(t, a.body); a.status != http.StatusInternalServerError || errorType != "internal" ||
 		!strings.Contains(message, "excluded-branch provider") || strings.Contains(message, "s3cr3t") {
 		t.Errorf("answer = %d %s, want 500 internal naming the scrubbed provider failure", a.status, a.body)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 )
 
@@ -94,7 +95,7 @@ func TestCreateVars_RefusesABadRequestWhole(t *testing.T) {
 	refuse := func(cred, path string, c refusal) {
 		t.Helper()
 		a := w.do(t, cred, http.MethodPost, path, c.body)
-		typ, msg := errorOf(t, a)
+		typ, msg := hubtest.ErrorOf(t, a.body)
 		if a.status != c.status || typ != c.typ || !strings.Contains(msg, c.has) ||
 			c.hasNot != "" && strings.Contains(msg, c.hasNot) || c.msg != "" && msg != c.msg {
 			t.Errorf("%s, %s: %d %s %.120q; want %d %s naming %.20q, not %q, %q", path, c.name, a.status, typ, msg, c.status, c.typ, c.has, c.hasNot, c.msg)

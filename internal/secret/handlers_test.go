@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/event"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/secret"
 )
@@ -94,7 +95,7 @@ func TestSecretRoutes_RefuseEveryCallerOutsideTheirScope(t *testing.T) {
 		var last []byte
 		for _, c := range refusals[r.scope] {
 			a := w.do(t, c.cred, r.method, r.at(c.at), r.body)
-			if typ, msg := errorOf(t, a); a.status != c.status || typ != c.typ || msg != c.msg || c.same && !bytes.Equal(a.body, last) {
+			if typ, msg := hubtest.ErrorOf(t, a.body); a.status != c.status || typ != c.typ || msg != c.msg || c.same && !bytes.Equal(a.body, last) {
 				t.Errorf("%v, %s = %d %s; want %d %s %q, the same body as %s", r, c.name, a.status, a.body, c.status, c.typ, c.msg, last)
 			}
 			last = a.body
@@ -123,7 +124,7 @@ func TestSecretRoutes_HoldAPATToTheSecretScopes(t *testing.T) {
 				a := w.do(t, pat, r.method, r.at(name), r.body)
 				typ := ""
 				if !granted {
-					typ, _ = errorOf(t, a)
+					typ, _ = hubtest.ErrorOf(t, a.body)
 				}
 				if granted && a.status != r.ok || !granted && (a.status != http.StatusForbidden || typ != "insufficient_scope") {
 					t.Errorf("%v on %q with %s = %d %s, want %d or 403 insufficient_scope", r, name, perm, a.status, a.body, r.ok)
@@ -167,7 +168,7 @@ func TestListSecrets_PagesTheKeysInCaseFoldedOrder(t *testing.T) {
 		}
 		for _, limit := range []string{"0", "201"} {
 			a := w.do(t, w.ownerKey, http.MethodGet, path+"?limit="+limit, nil)
-			if typ, _ := errorOf(t, a); a.status != http.StatusBadRequest || typ != "invalid_request" {
+			if typ, _ := hubtest.ErrorOf(t, a.body); a.status != http.StatusBadRequest || typ != "invalid_request" {
 				t.Errorf("%s?limit=%s = %d %s, want 400 invalid_request", path, limit, a.status, a.body)
 			}
 		}
@@ -248,11 +249,10 @@ func TestCreateSecrets_KeepsAScopeToAHundredEntries(t *testing.T) {
 			keys = []string{"s0"}
 		}
 		a := w.do(t, w.IssueKey(t, id), http.MethodPost, "/user/secrets", keyed(keys...))
-		typ, msg := errorOf(t, a)
 		wantCount := tc.stored
 		if tc.want == http.StatusCreated {
 			wantCount += tc.added
-		} else if typ != "secret_limit_reached" || msg != "maximum of 100 entries per scope exceeded" {
+		} else if typ, msg := hubtest.ErrorOf(t, a.body); typ != "secret_limit_reached" || msg != "maximum of 100 entries per scope exceeded" {
 			t.Errorf("%s: %s, want secret_limit_reached with the limit message", tc.name, a.body)
 		}
 		if a.status != tc.want || w.count(t, secret.ScopeUser, id) != wantCount {
@@ -457,7 +457,7 @@ func TestSecretRefusals_ChangeNothingAndWriteNoEvent(t *testing.T) {
 		t.Helper()
 		_, seq := w.eventsAfter(t, 0)
 		a := w.do(t, c.cred, c.method, c.path, c.body)
-		typ, msg := errorOf(t, a)
+		typ, msg := hubtest.ErrorOf(t, a.body)
 		exact := c.status == http.StatusNotFound || c.status == http.StatusConflict
 		if recs, _ := w.eventsAfter(t, seq); a.status != c.status || typ != c.typ || !strings.Contains(msg, c.msg) || exact && msg != c.msg || len(recs) != 0 {
 			t.Errorf("%s%s: %d %.200s and %d new events; want %d %s with %.20q and none", when, c.name, a.status, a.body, len(recs), c.status, c.typ, c.msg)
@@ -527,7 +527,7 @@ func TestChangeSecret_RollsBackWhenItsEventCannotBeWritten(t *testing.T) {
 	} {
 		w.advance(time.Second)
 		a := w.do(t, w.ownerKey, r.method, r.path, r.body)
-		if typ, _ := errorOf(t, a); a.status != http.StatusInternalServerError || typ != "internal" || bytes.Contains(a.body, []byte("refused")) {
+		if typ, _ := hubtest.ErrorOf(t, a.body); a.status != http.StatusInternalServerError || typ != "internal" || bytes.Contains(a.body, []byte("refused")) {
 			t.Errorf("%v = %d %s, want 500 internal without the cause", r, a.status, a.body)
 		}
 		if got := rows(); got != before {

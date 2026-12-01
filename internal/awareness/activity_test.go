@@ -12,6 +12,7 @@ import (
 
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
@@ -280,7 +281,7 @@ func TestActivity_RefusesAnInvalidQuery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, raw := s.get("activity?" + tc.query)
-			if status != http.StatusBadRequest || errorType(t, raw) != "invalid_request" {
+			if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 				t.Errorf("GET activity?%s = %d %s, want 400 invalid_request", tc.query, status, raw)
 			}
 		})

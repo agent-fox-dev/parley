@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // generatedID is the form of an id the hub generates: a version 4 UUID in
@@ -29,7 +31,7 @@ func TestRunEvents(t *testing.T) {
 		if status != http.StatusCreated {
 			t.Fatalf("POST /events %v = %d %s, want 201", body, status, raw)
 		}
-		return decode(t, raw)
+		return hubtest.Decode(t, raw)
 	}
 	runEventsOf := func(t *testing.T, run string) int {
 		t.Helper()
@@ -51,7 +53,7 @@ func TestRunEvents(t *testing.T) {
 		for k, v := range sent {
 			want[k] = v
 		}
-		if got := decode(t, raw); !reflect.DeepEqual(got, want) {
+		if got := hubtest.Decode(t, raw); !reflect.DeepEqual(got, want) {
 			t.Errorf("answer = %v, want %v", got, want)
 		}
 
@@ -59,7 +61,7 @@ func TestRunEvents(t *testing.T) {
 		if status != http.StatusCreated {
 			t.Fatalf("POST /events = %d %s, want 201", status, raw)
 		}
-		got := decode(t, raw)
+		got := hubtest.Decode(t, raw)
 		for _, member := range []string{"node_id", "session_id", "payload"} {
 			if v, ok := got[member]; !ok || v != nil {
 				t.Errorf("%s = %v (present %v), want null", member, v, ok)
@@ -148,7 +150,7 @@ func TestRunEvents(t *testing.T) {
 		before := w.countAllRecords(t)
 		for _, c := range cases {
 			status, raw := post(t, c.body)
-			typ, msg := errorOf(t, raw)
+			typ, msg := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, c.member) {
 				t.Errorf("POST /events %v = %d %s, want 400 invalid_request naming %q", c.body, status, raw, c.member)
 			}
@@ -185,7 +187,7 @@ func TestRunEvents(t *testing.T) {
 		w.failWrites.Store(true)
 		status, raw := post(t, map[string]any{"event_type": "x"})
 		w.failWrites.Store(false)
-		if typ, _ := errorOf(t, raw); status != http.StatusInternalServerError || typ != "internal" {
+		if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusInternalServerError || typ != "internal" {
 			t.Errorf("POST /events on a failing store = %d %s, want 500 internal", status, raw)
 		}
 		if n := w.countAllRecords(t); n != before {

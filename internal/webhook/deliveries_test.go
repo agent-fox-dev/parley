@@ -163,7 +163,7 @@ func TestDeliveries_ListsTheSubscriptionsRecordsNewestFirst(t *testing.T) {
 		}
 	}
 	status, _, raw = w.deliveryList(t, id, url.Values{"status": {"lost"}})
-	if status != http.StatusBadRequest || errorOf(t, raw)["error_type"] != "invalid_request" {
+	if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 		t.Errorf("status=lost = %d %s, want 400 invalid_request", status, raw)
 	}
 }
@@ -216,7 +216,7 @@ func TestRedeliver_SendsTheEventOnceMoreUnderItsDeliveryID(t *testing.T) {
 			if status != http.StatusOK {
 				t.Fatalf("redeliver = %d %s, want 200", status, raw)
 			}
-			got := decode(t, raw)
+			got := hubtest.Decode(t, raw)
 			if got["id"] != original.id || got["attempts"] != float64(original.attempts+1) || got["status"] != tc.status ||
 				got["response_code"] != float64(tc.now) || got["error"] != nil ||
 				got["last_attempt_at"] != w.clock.stamp() || got["next_attempt_at"] != nil {
@@ -276,7 +276,7 @@ func TestRedeliver_RefusesWhatCannotBeSentAgain(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("ping = %d %s, want 200", status, raw)
 		}
-		pid, _ := decode(t, raw)["id"].(string)
+		pid, _ := hubtest.Decode(t, raw)["id"].(string)
 		return pid
 	}
 	pingID, otherDelivery := ping(id), ping(otherID)
@@ -320,8 +320,8 @@ func TestRedeliver_RefusesWhatCannotBeSentAgain(t *testing.T) {
 			if status != tc.status {
 				t.Fatalf("redeliver = %d %s, want %d", status, raw, tc.status)
 			}
-			if e := errorOf(t, raw); e["error_type"] != tc.errorType {
-				t.Errorf("error_type = %v, want %s", e["error_type"], tc.errorType)
+			if et := hubtest.ErrorType(t, raw); et != tc.errorType {
+				t.Errorf("error_type = %v, want %s", et, tc.errorType)
 			}
 			if n := len(in.requests()); n != sent {
 				t.Errorf("the receiver got %d requests, want none", n-sent)
@@ -437,7 +437,7 @@ func TestSigning_SendsNothingWhileTheSecretCannotBeOpened(t *testing.T) {
 			t.Run(mode.name+"/"+call.name, func(t *testing.T) {
 				before, sent := w.deliveries(t, id), len(in.requests())
 				status, raw := w.Call(t, http.MethodPost, call.path, w.ownerKey, nil)
-				if status != http.StatusServiceUnavailable || errorOf(t, raw)["error_type"] != "secrets_unavailable" {
+				if status != http.StatusServiceUnavailable || hubtest.ErrorType(t, raw) != "secrets_unavailable" {
 					t.Errorf("%s = %d %s, want 503 secrets_unavailable", call.name, status, raw)
 				}
 				if got := w.deliveries(t, id); !reflect.DeepEqual(got, before) {

@@ -421,7 +421,7 @@ func TestOrgSecrets_AreSharedWhileAWorkspacesSecretsStayWithItsOwner(t *testing.
 		}
 		switch {
 		case s.want >= 400:
-			if et, _ := errorOf(t, a); et != s.errorType {
+			if et, _ := hubtest.ErrorOf(t, a.body); et != s.errorType {
 				t.Errorf("%s %s error_type = %s, want %s", s.method, s.path, et, s.errorType)
 			}
 		case s.want == http.StatusOK:

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestIngestionGate runs every check of the ingestion gate over every
@@ -36,7 +38,7 @@ func TestIngestionGate(t *testing.T) {
 			for _, pat := range []string{auditRead, sessionsWrite} {
 				for _, slug := range []string{demo, nowhere} {
 					status, raw := w.post(t, pat, slug, someRunID, rt.path, rt.valid())
-					if typ, _ := errorOf(t, raw); status != http.StatusForbidden || typ != "insufficient_scope" {
+					if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusForbidden || typ != "insufficient_scope" {
 						t.Errorf("%s on %s = %d %s, want 403 insufficient_scope", rt.path, slug, status, raw)
 					}
 				}
@@ -57,7 +59,7 @@ func TestIngestionGate(t *testing.T) {
 				"outsider on demo":               {w.carolKey, demo},
 			} {
 				status, raw := w.post(t, req.credential, req.slug, someRunID, rt.path, rt.valid())
-				typ, msg := errorOf(t, raw)
+				typ, msg := hubtest.ErrorOf(t, raw)
 				if status != http.StatusNotFound || typ != "not_found" || msg != "workspace not found" {
 					t.Errorf("%s as %s = %d %s, want 404 not_found 'workspace not found'", rt.path, name, status, raw)
 				}
@@ -77,7 +79,7 @@ func TestIngestionGate(t *testing.T) {
 		for _, rt := range ingestionRoutes {
 			for _, slug := range []string{demo, old} {
 				status, raw := w.post(t, w.bobKey, slug, w.freshRun(), rt.path, rt.valid())
-				if typ, _ := errorOf(t, raw); status != http.StatusForbidden || typ != "forbidden" {
+				if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusForbidden || typ != "forbidden" {
 					t.Errorf("%s on %s = %d %s, want 403 forbidden", rt.path, slug, status, raw)
 				}
 			}
@@ -91,7 +93,7 @@ func TestIngestionGate(t *testing.T) {
 		before := w.countAllRecords(t)
 		invalid := func(t *testing.T, status int, raw []byte, what string) {
 			t.Helper()
-			typ, msg := errorOf(t, raw)
+			typ, msg := hubtest.ErrorOf(t, raw)
 			if status != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, "run_id") {
 				t.Errorf("%s = %d %s, want 400 invalid_request naming run_id", what, status, raw)
 			}
@@ -134,7 +136,7 @@ func TestIngestionGate(t *testing.T) {
 		for _, rt := range ingestionRoutes {
 			for _, credential := range []string{w.aliceKey, w.Token} {
 				status, raw := w.post(t, credential, old, w.freshRun(), rt.path, rt.valid())
-				if typ, _ := errorOf(t, raw); status != http.StatusConflict || typ != "workspace_archived" {
+				if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || typ != "workspace_archived" {
 					t.Errorf("%s on old = %d %s, want 409 workspace_archived", rt.path, status, raw)
 				}
 			}
@@ -151,7 +153,7 @@ func TestIngestionGate(t *testing.T) {
 				t.Errorf("/events on %s = %d %s, want 201", slug, status, raw)
 				continue
 			}
-			if got := decode(t, raw)["workspace"]; got != slug {
+			if got := hubtest.Decode(t, raw)["workspace"]; got != slug {
 				t.Errorf("/events on %s stored under workspace %v", slug, got)
 			}
 		}
@@ -172,7 +174,7 @@ func TestIngestionGate(t *testing.T) {
 		}
 		for _, c := range cases {
 			status, raw := w.post(t, c.credential, c.slug, c.run, "/events", c.body)
-			if typ, _ := errorOf(t, raw); status != c.status || typ != c.errorType {
+			if typ, _ := hubtest.ErrorOf(t, raw); status != c.status || typ != c.errorType {
 				t.Errorf("%s = %d %s, want %d %s", c.name, status, raw, c.status, c.errorType)
 			}
 		}

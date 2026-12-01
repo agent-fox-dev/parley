@@ -90,7 +90,7 @@ func TestPing_SendsOneSignedTestDeliveryAndChangesNothingElse(t *testing.T) {
 				if status != http.StatusOK {
 					t.Fatalf("ping = %d %s, want 200", status, raw)
 				}
-				got := decode(t, raw)
+				got := hubtest.Decode(t, raw)
 				pingID, _ := got["id"].(string)
 				want := map[string]any{
 					"id": pingID, "seq": float64(0), "type": "parley.webhook.ping", "status": answer.outcome,
@@ -272,7 +272,7 @@ func TestPingAndRedeliver_AnswerNotFoundWhenTheSubscriptionGoesMeanwhile(t *test
 			}
 			h.release()
 			got := <-answered
-			if got.status != http.StatusNotFound || errorOf(t, got.raw)["error_type"] != tc.errorType {
+			if got.status != http.StatusNotFound || hubtest.ErrorType(t, got.raw) != tc.errorType {
 				t.Errorf("%s = %d %s, want 404 %s", tc.call, got.status, got.raw, tc.errorType)
 			}
 		})

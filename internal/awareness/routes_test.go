@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // accessWorld is a served demo, in the organization acme, with the open
@@ -45,13 +46,13 @@ func TestAwarenessReads_NeedChangesReadAndReadAccess(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			for _, slug := range []string{"demo", "no-such-workspace"} {
 				if status, raw := w.call(t, http.MethodGet, slug+route, w.gitPAT, nil); status != http.StatusForbidden ||
-					errorType(t, raw) != "insufficient_scope" {
+					hubtest.ErrorType(t, raw) != "insufficient_scope" {
 					t.Errorf("GET %s%s with a PAT holding git:read = %d %s, want 403 insufficient_scope", slug, route, status, raw)
 				}
 			}
 			status, hidden := w.call(t, http.MethodGet, "demo"+route, w.strangerKey, nil)
 			_, missing := w.call(t, http.MethodGet, "no-such-workspace"+route, w.strangerKey, nil)
-			if status != http.StatusNotFound || errorType(t, hidden) != "not_found" || string(hidden) != string(missing) {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, hidden) != "not_found" || string(hidden) != string(missing) {
 				t.Errorf("GET demo%s outside the organization = %d %s, want 404 not_found as for no workspace: %s",
 					route, status, hidden, missing)
 			}
@@ -91,7 +92,7 @@ func TestAwarenessWrites_NeedChangesWriteAndLetAMemberClaim(t *testing.T) {
 		for _, req := range writes {
 			rows := w.claimRows(t)
 			status, raw := w.call(t, req.method, "demo"+req.path, refused.credential, req.body)
-			if status != refused.status || errorType(t, raw) != refused.errType {
+			if status != refused.status || hubtest.ErrorType(t, raw) != refused.errType {
 				t.Errorf("%s demo%s with %s = %d %s, want %d %s", req.method, req.path, refused.name, status, raw,
 					refused.status, refused.errType)
 			}

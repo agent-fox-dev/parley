@@ -28,7 +28,7 @@ func (w *world) get(t *testing.T, slug, id string) map[string]any {
 	if status != http.StatusOK {
 		t.Fatalf("get %s = %d %s, want 200", id, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 func TestDelivery_SendsANewEventAtOnceAndRecordsItsSuccess(t *testing.T) {

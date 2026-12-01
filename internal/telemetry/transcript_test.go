@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // transcriptPage is the answer of the transcript route.
@@ -148,7 +150,7 @@ func transcriptPages(t *testing.T, w transcriptWorld) {
 
 	for _, c := range []struct{ run, node string }{{w.freshRun(), "n1"}, {run, "ghost"}} {
 		status, raw := get(t, "/transcript", c.run, url.Values{"node_id": {c.node}})
-		got := decode(t, raw)
+		got := hubtest.Decode(t, raw)
 		items, isList := got["items"].([]any)
 		if cursor, ok := got["next_cursor"]; status != http.StatusOK || !isList || len(items) != 0 || !ok || cursor != nil {
 			t.Errorf("transcript of run %s, node %s = %d %s, want 200 with no items and next_cursor null", c.run, c.node, status, raw)
@@ -184,7 +186,7 @@ func transcriptRefusals(t *testing.T, w transcriptWorld) {
 	}
 	for _, c := range cases {
 		status, raw := get(t, c.route, c.run, c.query)
-		typ, msg := errorOf(t, raw)
+		typ, msg := hubtest.ErrorOf(t, raw)
 		if status != http.StatusBadRequest || typ != "invalid_request" || !strings.Contains(msg, c.name) {
 			t.Errorf("%s of run %s with %v = %d %s, want 400 invalid_request naming %s", c.route, c.run, c.query, status, raw, c.name)
 		}

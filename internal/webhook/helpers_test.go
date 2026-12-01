@@ -295,7 +295,7 @@ func (w *world) mustCreateWith(t *testing.T, slug string, body map[string]any) m
 	if status != http.StatusCreated {
 		t.Fatalf("create on %s = %d %s, want 201", slug, status, raw)
 	}
-	return decode(t, raw)
+	return hubtest.Decode(t, raw)
 }
 
 // count is the number of subscriptions of the workspace slug, "" for all.
@@ -426,26 +426,6 @@ func (w *world) configured(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return out
-}
-
-// decode decodes a JSON object.
-func decode(t *testing.T, raw []byte) map[string]any {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("decode %s: %v", raw, err)
-	}
-	return m
-}
-
-// errorOf is the error member of an error envelope.
-func errorOf(t *testing.T, raw []byte) map[string]any {
-	t.Helper()
-	e, ok := decode(t, raw)["error"].(map[string]any)
-	if !ok {
-		t.Fatalf("no error envelope in %s", raw)
-	}
-	return e
 }
 
 // insecure lets a subscription deliver to the tests' http receivers on

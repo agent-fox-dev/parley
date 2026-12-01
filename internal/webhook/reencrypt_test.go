@@ -150,7 +150,7 @@ func TestReencrypt_ResealsTheSigningSecretsUnderThePreviousKey(t *testing.T) {
 	w.reencrypted(t, 0, 1)
 	for _, id := range underK1 {
 		status, raw := w.Call(t, http.MethodPost, hookPath(demo, id)+"/ping", w.ownerKey, nil)
-		if status != http.StatusOK || decode(t, raw)["status"] != "succeeded" {
+		if status != http.StatusOK || hubtest.Decode(t, raw)["status"] != "succeeded" {
 			t.Fatalf("ping %s under K2 alone = %d %s, want 200 succeeded", id, status, raw)
 		}
 	}

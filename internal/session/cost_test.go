@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // spent is a usage record a cost test writes straight into the store, so
@@ -344,7 +345,7 @@ func TestCost_RefusesAnInvalidParameter(t *testing.T) {
 			if status != http.StatusBadRequest {
 				t.Fatalf("GET cost?%s = %d %s, want 400", tc.query, status, raw)
 			}
-			errorType, message := errorOf(t, raw)
+			errorType, message := hubtest.ErrorOf(t, raw)
 			if errorType != "invalid_request" || !strings.Contains(message, tc.param) {
 				t.Errorf("GET cost?%s = %s %q, want invalid_request naming %s", tc.query, errorType, message, tc.param)
 			}
@@ -382,7 +383,7 @@ func TestCost_AnswersEveryReaderOfTheWorkspaceInAnyStatusAndNobodyElse(t *testin
 					return
 				}
 				code, raw := w.cost(t, tc.credential, tc.slug, "")
-				errorType, message := errorOf(t, raw)
+				errorType, message := hubtest.ErrorOf(t, raw)
 				if code != tc.wantStatus || errorType != tc.wantError || tc.wantMessage != "" && message != tc.wantMessage {
 					t.Errorf("GET cost = %d %s %q, want %d %s %q", code, errorType, message, tc.wantStatus, tc.wantError, tc.wantMessage)
 				}

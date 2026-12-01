@@ -257,20 +257,6 @@ func keysOf(t *testing.T, pages ...page) []key {
 	return keys
 }
 
-// errorOf is the error_type of an error envelope.
-func errorOf(t *testing.T, raw []byte) string {
-	t.Helper()
-	var env struct {
-		Error struct {
-			ErrorType string `json:"error_type"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatalf("decode error envelope %s: %v", raw, err)
-	}
-	return env.Error.ErrorType
-}
-
 func ptr[T any](v T) *T { return &v }
 
 // jsonEqual reports whether a and b are the same JSON value.

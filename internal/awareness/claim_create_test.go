@@ -163,7 +163,7 @@ func TestCreateClaim_RefusesAnInvalidBody(t *testing.T) {
 			body := valid()
 			tc.change(body)
 			status, raw := s.postClaim(t, "demo", body)
-			if status != http.StatusBadRequest || errorType(t, raw) != "invalid_request" {
+			if status != http.StatusBadRequest || hubtest.ErrorType(t, raw) != "invalid_request" {
 				t.Errorf("POST claims %v = %d %s, want 400 invalid_request", body, status, raw)
 			}
 			if n := s.count(t, "awareness_claims"); n != 0 {
@@ -239,7 +239,7 @@ func TestCreateClaim_RefusesASessionTheLinkingRuleRefuses(t *testing.T) {
 				if !slices.Equal(linker.records, want) {
 					t.Errorf("claim links recorded = %v, want %v", linker.records, want)
 				}
-			} else if got := errorType(t, raw); got != tc.errType {
+			} else if got := hubtest.ErrorType(t, raw); got != tc.errType {
 				t.Errorf("error_type = %q, want %q", got, tc.errType)
 			}
 			if n := s.count(t, "awareness_claims"); n != claims+grown {
@@ -265,7 +265,7 @@ func TestCreateClaim_RefusesAClaimOverTheLimits(t *testing.T) {
 			t.Helper()
 			claims := s.count(t, "awareness_claims")
 			status, raw := s.postClaim(t, slug, body)
-			if status != http.StatusTooManyRequests || errorType(t, raw) != "claim_limit_reached" {
+			if status != http.StatusTooManyRequests || hubtest.ErrorType(t, raw) != "claim_limit_reached" {
 				t.Fatalf("POST %s/claims = %d %s, want 429 claim_limit_reached", slug, status, raw)
 			}
 			if n := s.count(t, "awareness_claims"); n != claims {
@@ -314,7 +314,7 @@ func TestCreateClaim_RefusesAClaimOverTheLimits(t *testing.T) {
 		}
 		claims := s.count(t, "awareness_claims")
 		status, raw := s.postClaim(t, "demo", withSession)
-		if status != http.StatusTooManyRequests || errorType(t, raw) != "claim_limit_reached" {
+		if status != http.StatusTooManyRequests || hubtest.ErrorType(t, raw) != "claim_limit_reached" {
 			t.Fatalf("the 51st claim of a session = %d %s, want 429 claim_limit_reached", status, raw)
 		}
 		if n := s.count(t, "awareness_claims"); n != claims {

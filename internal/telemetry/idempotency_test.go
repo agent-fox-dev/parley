@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // TestIdempotency runs the behaviours of a record sent again under its id
@@ -75,7 +77,7 @@ func TestIdempotency(t *testing.T) {
 				stored := w.storedRow(t, r.table, id)
 				for _, at := range []struct{ slug, run string }{{demo, runB}, {other, runA}} {
 					status, raw := w.post(t, w.aliceKey, at.slug, at.run, r.path, bodyWith(r, id, 0))
-					if typ, _ := errorOf(t, raw); status != http.StatusConflict || typ != "conflict" {
+					if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusConflict || typ != "conflict" {
 						t.Errorf("POST %s to %s run %s = %d %s, want 409 conflict", r.path, at.slug, at.run, status, raw)
 					}
 				}
@@ -96,7 +98,7 @@ func TestIdempotency(t *testing.T) {
 			t.Fatalf("POST /events = %d %s, want 201", status, raw)
 		}
 		status, raw := w.post(t, w.aliceKey, demo, run, "/events", map[string]any{"id": strings.ToUpper(lower), "event_type": "x"})
-		if status != http.StatusOK || decode(t, raw)["id"] != lower {
+		if status != http.StatusOK || hubtest.Decode(t, raw)["id"] != lower {
 			t.Errorf("POST /events with the id in upper case = %d %s, want 200 with id %s", status, raw, lower)
 		}
 		if status, raw := w.post(t, w.aliceKey, demo, run, "/tools/calls", map[string]any{"id": lower, "tool_name": "bash"}); status != http.StatusCreated {
@@ -127,7 +129,7 @@ func TestIdempotency(t *testing.T) {
 		}
 		stored := w.storedRow(t, "run_events", id)
 		status, raw := w.post(t, w.aliceKey, demo, run, "/events", map[string]any{"id": id, "event_type": "x", "severity": "fatal"})
-		if typ, _ := errorOf(t, raw); status != http.StatusBadRequest || typ != "invalid_request" {
+		if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusBadRequest || typ != "invalid_request" {
 			t.Errorf("POST /events with severity fatal = %d %s, want 400 invalid_request", status, raw)
 		}
 		if got := w.storedRow(t, "run_events", id); !reflect.DeepEqual(got, stored) {

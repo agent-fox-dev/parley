@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 )
 
 // batchAnswer is the answer to a batch.
@@ -58,7 +60,7 @@ func TestBatches(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("POST %s = %d %s, want 200", path, status, raw)
 		}
-		if errs, ok := decode(t, raw)["errors"].([]any); !ok || errs == nil {
+		if errs, ok := hubtest.Decode(t, raw)["errors"].([]any); !ok || errs == nil {
 			t.Fatalf("POST %s = %s, want an errors array", path, raw)
 		}
 		var a batchAnswer
@@ -252,7 +254,7 @@ func TestBatches(t *testing.T) {
 			before := w.count(t, `SELECT COUNT(*) FROM `+rt.table)
 			for _, body := range bodies {
 				status, raw := w.post(t, w.aliceKey, demo, w.freshRun(), rt.path, body)
-				if typ, _ := errorOf(t, raw); status != http.StatusBadRequest || typ != "invalid_request" {
+				if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusBadRequest || typ != "invalid_request" {
 					t.Errorf("POST %s %s = %d %s, want 400 invalid_request", rt.path, body, status, raw)
 				}
 			}
@@ -266,7 +268,7 @@ func TestBatches(t *testing.T) {
 		for r, rt := range routes {
 			before := w.count(t, `SELECT COUNT(*) FROM `+rt.table)
 			status, raw := w.post(t, w.aliceKey, demo, w.freshRun(), rt.path, items(r, 1001))
-			if typ, _ := errorOf(t, raw); status != http.StatusRequestEntityTooLarge || typ != "payload_too_large" {
+			if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusRequestEntityTooLarge || typ != "payload_too_large" {
 				t.Errorf("POST %s of 1001 items = %d %s, want 413 payload_too_large", rt.path, status, raw)
 			}
 			if n := w.count(t, `SELECT COUNT(*) FROM `+rt.table); n != before {
@@ -295,7 +297,7 @@ func TestBatches(t *testing.T) {
 		run, body := w.freshRun(), items(0, 5)
 		w.failThirdInsert.Store(true)
 		status, raw := w.post(t, w.aliceKey, demo, run, "/events/batch", body)
-		if typ, _ := errorOf(t, raw); status != http.StatusInternalServerError || typ != "internal" {
+		if typ, _ := hubtest.ErrorOf(t, raw); status != http.StatusInternalServerError || typ != "internal" {
 			t.Errorf("POST /events/batch with a failing third insert = %d %s, want 500 internal", status, raw)
 		}
 		if w.failThirdInsert.Load() {

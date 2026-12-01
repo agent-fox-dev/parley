@@ -54,7 +54,7 @@ func TestCreate_StoresTheSubscriptionAndShowsItsSecretOnce(t *testing.T) {
 			if status != http.StatusCreated {
 				t.Fatalf("create = %d %s, want 201", status, raw)
 			}
-			got := decode(t, raw)
+			got := hubtest.Decode(t, raw)
 			id, _ := got["id"].(string)
 			if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
 				t.Errorf("id = %v, want a UUID", got["id"])
@@ -181,11 +181,11 @@ func TestCreate_RefusesABodyThatBreaksAFieldRule(t *testing.T) {
 					if status != http.StatusBadRequest {
 						t.Fatalf("create = %d %s, want 400", status, raw)
 					}
-					e := errorOf(t, raw)
-					if e["error_type"] != "invalid_request" {
-						t.Errorf("error_type = %v, want invalid_request", e["error_type"])
+					et, msg := hubtest.ErrorOf(t, raw)
+					if et != "invalid_request" {
+						t.Errorf("error_type = %v, want invalid_request", et)
 					}
-					if msg, _ := e["message"].(string); !strings.Contains(msg, tc.field) {
+					if !strings.Contains(msg, tc.field) {
 						t.Errorf("message %q does not name %s", msg, tc.field)
 					}
 					if got := w.count(t, ""); got != count || count != 0 {
@@ -250,8 +250,8 @@ func TestCreate_RefusesPastTheWorkspaceLimit(t *testing.T) {
 				if want != http.StatusTooManyRequests {
 					continue
 				}
-				if e := errorOf(t, raw); e["error_type"] != "webhook_limit_reached" {
-					t.Errorf("error_type = %v, want webhook_limit_reached", e["error_type"])
+				if et := hubtest.ErrorType(t, raw); et != "webhook_limit_reached" {
+					t.Errorf("error_type = %v, want webhook_limit_reached", et)
 				}
 				if got := w.count(t, tc.slug); got != count {
 					t.Errorf("subscriptions of %s = %d after the refusal, want %d", tc.slug, got, count)
@@ -274,7 +274,7 @@ func TestCreate_ReplaysTheFirstAnswerWithoutTheSecret(t *testing.T) {
 	if s1 != http.StatusCreated || s2 != http.StatusOK {
 		t.Fatalf("statuses = %d, %d (%s), want 201, 200", s1, s2, r2)
 	}
-	first, replay := decode(t, r1), decode(t, r2)
+	first, replay := hubtest.Decode(t, r1), hubtest.Decode(t, r2)
 	if _, ok := replay["secret"]; ok {
 		t.Errorf("the replay %s holds the secret", r2)
 	}
@@ -317,8 +317,8 @@ func TestUpdate_RefusesABodyThatBreaksAFieldRule(t *testing.T) {
 			if status != http.StatusBadRequest {
 				t.Fatalf("PATCH = %d %s, want 400", status, raw)
 			}
-			if e := errorOf(t, raw); e["error_type"] != "invalid_request" {
-				t.Errorf("error_type = %v, want invalid_request", e["error_type"])
+			if et := hubtest.ErrorType(t, raw); et != "invalid_request" {
+				t.Errorf("error_type = %v, want invalid_request", et)
 			}
 			if got := w.configured(t); !reflect.DeepEqual(got, rows) {
 				t.Errorf("rows = %v\nwant   %v", got, rows)
@@ -399,8 +399,8 @@ func TestSetURL_RefusesADestinationInTheHubsNetworks(t *testing.T) {
 							t.Errorf("%s = %d %s, want 400", op.name, status, raw)
 							continue
 						}
-						if e := errorOf(t, raw); e["error_type"] != r.want {
-							t.Errorf("%s error_type = %v, want %s", op.name, e["error_type"], r.want)
+						if et := hubtest.ErrorType(t, raw); et != r.want {
+							t.Errorf("%s error_type = %v, want %s", op.name, et, r.want)
 						}
 						if got := w.configured(t); !reflect.DeepEqual(got, rows) {
 							t.Errorf("%s changed the subscriptions:\n%v\nwant\n%v", op.name, got, rows)
@@ -435,8 +435,8 @@ func TestChange_RefusesAnArchivedWorkspace(t *testing.T) {
 			if status != http.StatusConflict {
 				t.Fatalf("%s %s = %d %s, want 409", tc.method, tc.path, status, raw)
 			}
-			if e := errorOf(t, raw); e["error_type"] != "workspace_archived" {
-				t.Errorf("error_type = %v, want workspace_archived", e["error_type"])
+			if et := hubtest.ErrorType(t, raw); et != "workspace_archived" {
+				t.Errorf("error_type = %v, want workspace_archived", et)
 			}
 			if got := w.configured(t); !reflect.DeepEqual(got, rows) {
 				t.Errorf("rows = %v\nwant   %v", got, rows)
@@ -467,8 +467,8 @@ func TestSecretUse_RefusesWithoutAKey(t *testing.T) {
 			if status != http.StatusServiceUnavailable {
 				t.Fatalf("POST %s = %d %s, want 503", tc.path, status, raw)
 			}
-			if e := errorOf(t, raw); e["error_type"] != "secrets_unavailable" {
-				t.Errorf("error_type = %v, want secrets_unavailable", e["error_type"])
+			if et := hubtest.ErrorType(t, raw); et != "secrets_unavailable" {
+				t.Errorf("error_type = %v, want secrets_unavailable", et)
 			}
 			if got := w.configured(t); !reflect.DeepEqual(got, rows) {
 				t.Errorf("rows = %v\nwant   %v", got, rows)
@@ -522,7 +522,7 @@ func TestDelete_RemovesTheSubscriptionWithItsDeliveriesInAnyStatus(t *testing.T)
 				t.Fatalf("DELETE = %d %q, want 204 and no body", status, raw)
 			}
 			status, raw = w.Call(t, http.MethodGet, hookPath(tc.slug, id), w.ownerKey, nil)
-			if status != http.StatusNotFound || errorOf(t, raw)["error_type"] != "webhook_not_found" {
+			if status != http.StatusNotFound || hubtest.ErrorType(t, raw) != "webhook_not_found" {
 				t.Errorf("GET after the delete = %d %s, want 404 webhook_not_found", status, raw)
 			}
 			var deliveries, holding, kept int
@@ -589,7 +589,7 @@ func TestUpdate_AppliesTheChangeFromTheNextAttemptAndKeepsThePendingDelivery(t *
 		t.Fatalf("PATCH = %d %s, want 200", status, raw)
 	}
 	before := len(failing.requests())
-	obj := decode(t, raw)
+	obj := hubtest.Decode(t, raw)
 	if obj["url"] != healthy.url() || obj["description"] != "d" || obj["include_forks"] != true ||
 		!reflect.DeepEqual(obj["types"], []any{"parley.change.*"}) || obj["updated_at"] != w.clock.stamp() {
 		t.Errorf("PATCH answered %v, want the new url, types and description, include_forks true as before, updated_at %s", obj, w.clock.stamp())
@@ -644,7 +644,7 @@ func TestRotate_SignsTheNextAttemptOfAPendingDeliveryWithTheNewSecret(t *testing
 	if status != http.StatusOK {
 		t.Fatalf("rotate = %d %s, want 200", status, raw)
 	}
-	s2, _ := decode(t, raw)["secret"].(string)
+	s2, _ := hubtest.Decode(t, raw)["secret"].(string)
 	if !secretShape.MatchString(s2) || s2 == s1 {
 		t.Errorf("rotated secret = %q, want a new whsec_ secret other than %q", s2, s1)
 	}
@@ -718,7 +718,7 @@ func TestSecret_IsShownOnlyByCreateAndRotateAndStoredSealed(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create = %d %s, want 201", status, raw)
 	}
-	s0, _ := decode(t, raw)["secret"].(string)
+	s0, _ := hubtest.Decode(t, raw)["secret"].(string)
 	status, replay := w.CallWith(t, http.MethodPost, hooksPath(demo), w.ownerKey, body, header)
 	if status != http.StatusOK {
 		t.Fatalf("the replay of the create = %d %s, want 200", status, replay)
@@ -730,7 +730,7 @@ func TestSecret_IsShownOnlyByCreateAndRotateAndStoredSealed(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("rotate = %d %s, want 200", status, raw)
 	}
-	s2, _ := decode(t, raw)["secret"].(string)
+	s2, _ := hubtest.Decode(t, raw)["secret"].(string)
 	secrets := []string{s0, s1, s2}
 	for _, s := range secrets {
 		if !secretShape.MatchString(s) {

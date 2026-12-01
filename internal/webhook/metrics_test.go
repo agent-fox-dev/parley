@@ -75,12 +75,12 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 
 	// A successful ping, a failed ping and a failed redelivery.
 	if status, raw := w.Call(t, http.MethodPost, hookPath(demo, atOnce)+"/ping", w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "succeeded" {
+		hubtest.Decode(t, raw)["status"] != "succeeded" {
 		t.Fatalf("ping = %d %s, want 200 succeeded", status, raw)
 	}
 	unreachable := w.subscribe(t, demo, map[string]any{"url": closedURL(t), "types": []string{"parley.test.never"}})
 	if status, raw := w.Call(t, http.MethodPost, hookPath(demo, unreachable)+"/ping", w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "failed" {
+		hubtest.Decode(t, raw)["status"] != "failed" {
 		t.Fatalf("ping of an unreachable receiver = %d %s, want 200 failed", status, raw)
 	}
 	quick.set(http.StatusInternalServerError)
@@ -91,7 +91,7 @@ func TestMetrics_CountEveryAttemptAndTheEventsQueued(t *testing.T) {
 		}
 	}
 	if status, raw := w.Call(t, http.MethodPost, redeliverPath(atOnce, event), w.ownerKey, nil); status != http.StatusOK ||
-		decode(t, raw)["status"] != "failed" {
+		hubtest.Decode(t, raw)["status"] != "failed" {
 		t.Fatalf("redeliver to a failing receiver = %d %s, want 200 failed", status, raw)
 	}
 
