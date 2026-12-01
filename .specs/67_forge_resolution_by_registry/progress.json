@@ -3,7 +3,7 @@
   "spec_id": "67",
   "spec_name": "forge_resolution_by_registry",
   "schema_version": 3,
-  "updated_at": "2026-12-01T11:27:52Z",
+  "updated_at": "2026-12-01T11:34:59Z",
   "tasks": [
     {
       "id": 1,
@@ -267,7 +267,48 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "no_red": "Delivered by tasks 1-2: testforge is registered by forgetest (task 1) and the forge is resolved by its registered name and handed to issuex by name (task 2); no route code falls back to GitHub for another forge (D-7), so the row passes with no change to issues.go. It fails at a81af0fd (before task 2) with 422 forge_unknown.",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIssueList/asks_each_forge_for_the_filters_in_its_own_terms_and_answers_its_issues_in_one_shape",
+              "passed": {
+                "at": "2026-12-01T11:34:58Z",
+                "tree": "b57c624f7ae262967648a5e8775eb804a7c3c7ab"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "no_red": "Delivered by tasks 1-2: the write routes build the issuex client from the resolution's registered name, and textLimit/fields treat every forge but GitLab by GitHub's rules (D-7), so the row passes with no change to issue_write.go or write.go. It fails at a81af0fd (before task 2) with 422 forge_unknown.",
+          "tests": [
+            {
+              "test": "./internal/forge:TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet/a_registered_forge_other_than_GitHub_and_GitLab,_a_title",
+              "passed": {
+                "at": "2026-12-01T11:34:58Z",
+                "tree": "b57c624f7ae262967648a5e8775eb804a7c3c7ab"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "no_red": "Delivered by task 2 and the existing fork resolution: a fork's route reads the parent's effective settings, forge_kind included since task 2's Component.settings, so the row passes with no change. It fails at a81af0fd (before task 2) with 422 forge_unknown.",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ActsOnAForksParent/reads_through_the_forge_the_parent's_kind_setting_names",
+              "passed": {
+                "at": "2026-12-01T11:34:58Z",
+                "tree": "b57c624f7ae262967648a5e8775eb804a7c3c7ab"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,

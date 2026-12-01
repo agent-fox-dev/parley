@@ -16,18 +16,25 @@ import (
 // it is sent.
 const glSubWidgets = forgetest.GitLabPrefix + "/projects/group%2Fsub%2Fwidgets"
 
+// tfRepo is the path of the fake TestForge's repository acme/widgets, as it
+// is sent.
+const tfRepo = forgetest.TestForgePrefix + "/repos/acme/widgets"
+
 func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.addWorkspace(t, workspace.Workspace{Slug: "demo", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "gl", GitURL: new("https://gitlab.com/group/sub/widgets.git"), Settings: w.gitlab()})
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf", GitURL: new("https://code.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge, forge.SettingAPIURL, w.fake.TestForgeURL())})
 	w.putSecret(t, "demo", workspace.SecretGitPAT, "demo-token")
 	w.putSecret(t, "gl", workspace.SecretGitPAT, "gl-token")
+	w.putSecret(t, "tf", workspace.SecretGitPAT, "tf-token")
 	answer := func(url, body, labels string) string {
 		return `{"number":7,"title":"t","body":"` + body + `","state":"open","url":"` + url + `","author":{"login":"` + forgetest.Login + `"},
 			"labels":` + labels + `,"created_at":"` + forgetest.Stamp + `","updated_at":"` + forgetest.Stamp + `","closed_at":null,"is_pr":false}`
 	}
-	ghURL, glURL := "https://github.com/acme/widgets/issues/7", w.fake.URL+"/group/sub/widgets/-/issues/7"
+	ghURL, glURL, tfURL := "https://github.com/acme/widgets/issues/7", w.fake.URL+"/group/sub/widgets/-/issues/7", w.fake.URL+"/acme/widgets/issues/7"
 	full := map[string]any{"title": "t", "body": "b", "labels": []string{"bug", "p1"}, "assignees": []string{"ann"}}
 
 	cases := []struct {
@@ -47,10 +54,13 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 			`{"title":"t","description":""}`, answer(glURL, "", "[]")},
 		{"GitLab, every field", "gl", glSubWidgets, "Private-Token", "gl-token", full,
 			`{"title":"t","description":"b","labels":"bug,p1"}`, answer(glURL, "b", `["bug","p1"]`)},
+		{"a registered forge other than GitHub and GitLab, a title", "tf", tfRepo, "Authorization", "Bearer tf-token", map[string]any{"title": "t"},
+			`{"title":"t","body":""}`, answer(tfURL, "", "[]")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w.fake.SetNext(c.repo, 7)
+			events := w.rec.count()
 			status, body, sent := w.send(t, http.MethodPost, c.slug, "/issues", w.ownerKey, c.body)
 			if status != http.StatusCreated || !sameJSON(body, c.want) {
 				t.Errorf("POST %s/issues = %d %s, want 201 %s", c.slug, status, body, c.want)
@@ -62,6 +72,12 @@ func TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet(t *testing.T) {
 			if !sameJSON(last.Body, c.sent) || last.Header.Get(c.header) != c.credential {
 				t.Errorf("the forge got %s with %s %q, want %s with %q",
 					last.Body, c.header, last.Header.Get(c.header), c.sent, c.credential)
+			}
+			if issue, ok := w.fake.Issue(c.repo, 7); !ok || issue.Title != "t" {
+				t.Errorf("the forge's repository %s holds issue 7 %v (%+v), want the issue t", c.repo, ok, issue)
+			}
+			if got := w.rec.since(events); len(got) != 1 || got[0].Type != "parley.forge.issue.create" {
+				t.Errorf("the hub recorded %d events, want one parley.forge.issue.create", len(got))
 			}
 		})
 	}

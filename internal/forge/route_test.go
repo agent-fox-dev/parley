@@ -288,6 +288,13 @@ func TestForgeRoute_ActsOnAForksParent(t *testing.T) {
 	w.addWorkspace(t, workspace.Workspace{Slug: "f", ParentSlug: new("p")})
 	w.addWorkspace(t, workspace.Workspace{Slug: deniedParent, GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
 	w.addWorkspace(t, workspace.Workspace{Slug: "fd", ParentSlug: new(deniedParent)})
+	// A parent on a host that names no forge, whose kind setting names a
+	// registered forge other than GitHub and GitLab, at that forge's default
+	// API URL for the host.
+	w.addWorkspace(t, workspace.Workspace{Slug: "tp", GitURL: new("https://tf.example.com/acme/widgets.git"),
+		Settings: settings(forge.SettingKind, forgetest.TestForge)})
+	w.putSecret(t, "tp", workspace.SecretGitPAT, "tp-token")
+	w.addWorkspace(t, workspace.Workspace{Slug: "tf-f", ParentSlug: new("tp")})
 
 	t.Run("reads the parent's repository with the parent's credential", func(t *testing.T) {
 		for target, path := range map[string]string{"": "/github/repos/acme/widgets/issues/1", "?target=upstream": "/github/repos/up/proj/issues/1"} {
@@ -303,6 +310,19 @@ func TestForgeRoute_ActsOnAForksParent(t *testing.T) {
 						target, r.Path, r.Header.Get("Authorization"), want)
 				}
 			}
+		}
+	})
+
+	t.Run("reads through the forge the parent's kind setting names", func(t *testing.T) {
+		w.fake.Script(forgetest.Answer{Body: "[]"})
+		status, body, sent := w.get(t, "tf-f", "/issues", w.ownerKey)
+		if status != http.StatusOK || sent != 1 {
+			t.Fatalf("GET tf-f/issues = %d %s after %d forge requests, want 200 after 1", status, body, sent)
+		}
+		if last := w.fake.Last(t); last.Host != "tf.example.com" || last.Path != forgetest.TestForgePrefix+"/repos/acme/widgets/issues" ||
+			last.Header.Get("Authorization") != "Bearer tp-token" {
+			t.Errorf("the forge got %s%s with Authorization %q, want tf.example.com%s/repos/acme/widgets/issues with the parent's token",
+				last.Host, last.Path, last.Header.Get("Authorization"), forgetest.TestForgePrefix)
 		}
 	})
 
