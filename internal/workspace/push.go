@@ -322,7 +322,7 @@ func (s *Service) pushRefusal(ctx context.Context, w Workspace, branch string, f
 		}
 	}
 	if force {
-		globs, _ := s.settings.EffectiveSettings(w.Settings, w.DefaultBranch)["protected_branches"].([]string)
+		globs, _ := s.settings.EffectiveSetting(w.Settings, w.DefaultBranch, "protected_branches").([]string)
 		if MatchAnyBranchGlob(globs, branch) {
 			return server.NewError("protected_branch", http.StatusForbidden, fmt.Sprintf(
 				"branch %q of workspace %q is protected and cannot be replaced by a forced push", branch, w.Slug))

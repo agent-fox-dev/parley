@@ -85,14 +85,19 @@ func (ev *evaluation) pathScoped(ctx context.Context, ds []Decision) {
 			return
 		}
 	}
-	for _, c := range ordered {
-		at := reachedFirst[c]
-		paths, err := repo.ChangedPaths(ctx, c)
-		if err != nil {
+	var changed [][]string
+	if len(ordered) > 0 {
+		var err error
+		if changed, err = repo.ChangedPathsOf(ctx, ordered); err != nil {
+			// No commit could be read, so the first one could not.
+			at := reachedFirst[ordered[0]]
 			ds[at] = internal.decision(ds[at].Update)
 			return
 		}
-		if no := outside(globs, paths); no != nil {
+	}
+	for n, c := range ordered {
+		at := reachedFirst[c]
+		if no := outside(globs, changed[n]); no != nil {
 			ds[at] = no.decision(ds[at].Update)
 			return
 		}

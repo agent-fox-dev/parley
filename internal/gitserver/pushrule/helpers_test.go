@@ -177,7 +177,7 @@ func (c *controller) counts() (asked, forwarded int) {
 var errInjected = errors.New("injected failure")
 
 // view is a repository view that fails the question named by fails
-// ("IsAncestor", "NewCommits", "ChangedPaths" or "ObjectPaths") and counts
+// ("IsAncestor", "NewCommits", "ChangedPathsOf" or "ObjectPaths") and counts
 // the questions about commits and objects it is asked.
 type view struct {
 	pushrule.View
@@ -201,11 +201,11 @@ func (v *view) NewCommits(ctx context.Context, tips []string, parentDir string) 
 	return v.View.NewCommits(ctx, tips, parentDir)
 }
 
-func (v *view) ChangedPaths(ctx context.Context, commit string) ([]string, error) {
-	if v.count("ChangedPaths") {
+func (v *view) ChangedPathsOf(ctx context.Context, commits []string) ([][]string, error) {
+	if v.count("ChangedPathsOf") {
 		return nil, errInjected
 	}
-	return v.View.ChangedPaths(ctx, commit)
+	return v.View.ChangedPathsOf(ctx, commits)
 }
 
 func (v *view) ObjectPaths(ctx context.Context, id string) (string, []string, error) {

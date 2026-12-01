@@ -84,7 +84,7 @@ func (lineage) IsAncestor(_ context.Context, ancestor, descendant string) (bool,
 
 func (lineage) NewCommits(context.Context, []string, string) ([]string, error) { return nil, nil }
 
-func (lineage) ChangedPaths(context.Context, string) ([]string, error) { return nil, nil }
+func (lineage) ChangedPathsOf(context.Context, []string) ([][]string, error) { return nil, nil }
 
 func (lineage) ObjectPaths(context.Context, string) (string, []string, error) {
 	return "commit", nil, nil

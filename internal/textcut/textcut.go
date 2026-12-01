@@ -15,10 +15,16 @@ func Chars(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if utf8.RuneCountInString(s) <= n {
-		return s
+	chars := 0
+	for i := range s {
+		if chars == n {
+			// Converting the kept prefix alone turns its invalid bytes into
+			// U+FFFD without converting the whole text.
+			return string([]rune(s[:i]))
+		}
+		chars++
 	}
-	return string([]rune(s)[:n])
+	return s
 }
 
 // Bytes is the longest prefix of s of at most n bytes that does not end
