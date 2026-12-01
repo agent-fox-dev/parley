@@ -1321,8 +1321,13 @@ reports opens, approves or lands a change.
 ### How a call is made
 
 The hub derives the repository from the workspace's remote URL and the
-forge kind from the host name, or from the workspace's forge API URL
-setting, which is how a self-hosted forge under another name is made known.
+forge from the forges registered in aflib's `issuex`, in a fixed order: the
+workspace setting `forge_kind`, else the one registered forge that
+recognises the forge API URL setting, else the one that recognises the
+remote's host. The API URL is the setting or the forge registration's
+default for the host. A forge added to aflib is therefore reachable through
+the hub with no change to Parley, and a self-hosted forge under another
+name is made known by naming its kind.
 The token is the workspace's git credential, read from its secrets on each
 call (see [Secrets and variables](#secrets-and-variables)). The hub never
 takes a forge token from its own environment.
@@ -2182,7 +2187,7 @@ All packages are under `internal/` except the two programs.
 | `land` | Land requests, the land queue, auto-land and reverts |
 | `policy` | Landing policy by path, approvals and checks |
 | `awareness` | Activity, overlaps and claims: who works on which files |
-| `forge` | The forge routes, which reach GitHub or GitLab through aflib's `issuex` client, and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
+| `forge` | The forge routes, which reach the forges registered in aflib's `issuex` client (GitHub, GitLab, …), and the forge webhook ingress (`forge/number`: the issue number rule; `forge/forgetest`: a fake forge) |
 | **Agents and observation** | |
 | `sandbox` | Sandbox records, provisioning and lifecycle (`sandbox/runtime`: the boundary to the runtime; `runtime/openshell`: the OpenShell implementation; `runtime/runtimetest`, `openshell/openshelltest`: fakes) |
 | `session` | Agent sessions, usage and links |

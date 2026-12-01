@@ -4,7 +4,7 @@
 
 ### 12.1 Purpose and scope
 
-A workspace's repository usually lives on a forge: GitHub or GitLab. The hub is the forge client of each workspace. Callers read and write the issues, labels, comments and pull requests (GitLab: merge requests) of that repository **through the hub**, with the credential the hub stores for the workspace. The caller never holds a forge token. The hub also receives the forge's webhook deliveries for a workspace, verifies them against a per-workspace secret, records each one once and relays it as `parley.forge.*` events.
+A workspace's repository usually lives on a forge: GitHub, GitLab or another forge registered in aflib's forge client `issuex`. The hub is the forge client of each workspace. Callers read and write the issues, labels, comments and pull requests (GitLab: merge requests) of that repository **through the hub**, with the credential the hub stores for the workspace. The caller never holds a forge token. The hub also receives the forge's webhook deliveries for a workspace, verifies them against a per-workspace secret, records each one once and relays it as `parley.forge.*` events.
 
 **Relation to changes.** Parley's own unit of review and landing is the change (§7, §8). The forge remains the system of record for issues, and for teams that review on pull requests. The two are independent:
 
@@ -12,7 +12,7 @@ A workspace's repository usually lives on a forge: GitHub or GitLab. The hub is 
 - A change is not a pull request and does not create one. A pull request opened through this section is an ordinary forge pull request between branches that exist on the forge.
 - Forge objects carry no reference to changes, and changes carry no reference to forge objects. A caller that wants to connect them does so in text (a title, an intent, a comment).
 
-Out of scope: pushing branches to origin (§4); registering the webhook on the forge (the hub never does this; a person enters the URL and the secret in the forge's settings); forges other than GitHub and GitLab.
+Out of scope: pushing branches to origin (§4); registering the webhook on the forge (the hub never does this; a person enters the URL and the secret in the forge's settings); forges that are not registered in `issuex` (which forges exist is aflib's).
 
 ### 12.2 User stories
 
@@ -97,7 +97,7 @@ A fifth outcome, `duplicate`, is only ever answered to the forge. It is never re
 - **FRG-FR-002** Every forge route follows the check order of §3. Within it, the steps specific to this section run in this order: (1) `target`; (2) path and query parameters and the request body, as far as they do not depend on the forge kind; (3) the archived check; (4) forge configuration (FRG-FR-005); (5) checks that depend on the forge kind (FRG-FR-017, FRG-FR-024); (6) for writes, the credential check (FRG-FR-025); (7) the call. A request refused before step 7 sends nothing to the forge and records no event.
 - **FRG-FR-003** `target` may be given at most once. `origin` or absent selects origin. `upstream` selects upstream when the workspace is a carry-patch workspace with an `upstream_url`; otherwise the answer is `400`, `error_type: workspace_mode_mismatch`. Any other value is `400 invalid_request`. The diagnostic route, the deliveries route and the webhook routes take no `target`.
 - **FRG-FR-004** Writes and the webhook `PUT` are refused on an archived workspace with the archived-workspace error of §4 (`409` `workspace_archived`). A write through a task fork whose parent is archived is refused with `409` `parent_archived` (WS-FR-066). Reads, the deliveries list and the webhook `DELETE` work in any workspace state. No forge route needs the hub's copy of the repository, and none is affected by `workspace_busy`.
-- **FRG-FR-005** Forge configuration is resolved in a fixed order, and the first failure wins: the API URL setting is not a valid URL → `422`, `error_type: forge_api_url_invalid`; the remote URL names no repository → `422`, `error_type: forge_unknown`; the forge kind is unknown → `422`, `error_type: forge_unknown`, with a message that names the setting to set.
+- **FRG-FR-005** Forge configuration is resolved in a fixed order, and the first failure wins: the API URL setting is not a valid URL → `422`, `error_type: forge_api_url_invalid`; the remote URL names no repository → `422`, `error_type: forge_unknown`; only then is the forge decided, from the registered forges: the setting `forge_kind` (`upstream_forge_kind` for the upstream) when it is not `""`, a stored name under which no forge is registered being `422`, `error_type: forge_unknown`, naming the setting and the value; else the one registered forge that recognises the API URL setting; else the one that recognises the remote's host; else `422`, `error_type: forge_unknown`, with a message that names the host and both settings that can decide it. A URL or host that more than one registered forge recognises decides nothing. The API URL is the setting without one trailing `/` (with `/api/v4` appended for GitLab, as before) or the forge's default for the host.
 - **FRG-FR-006** A `:number` path parameter is a positive decimal integer: digits only, no sign, no leading zero, at most 2,147,483,647. Anything else is `400 invalid_request` with the message `number must be a positive decimal integer`. The rule is the same on every route, read or write, and in the CLI.
 - **FRG-FR-007** **Task forks.** A task fork (§4) has no forge of its own. Every forge route called with a fork's slug, except the webhook and deliveries routes, acts on the parent's forge repository with the parent's credential and the parent's settings, including `target=upstream`. The caller must have, on the parent, the access the route needs: read access for reads, write access for writes. A caller without it gets `403 forbidden`. A token bound to the fork is accepted for this purpose; the access that counts is that of the user behind it. The webhook `PUT` and `DELETE` and the deliveries list are refused on a fork with `400`, `error_type: fork_has_no_origin`.
 
@@ -225,7 +225,7 @@ Diagnostic: says how the hub reaches the forge, without contacting it. Needs `fo
              "url": "https://hub.example.com/hooks/forge/widgets",
              "last_delivery_at": "2026-10-21T09:12:03Z"}}
 ```
-`forge` is `github`, `gitlab` or `unknown`. A remote that names no repository or an undetectable forge is reported (`forge: "unknown"`, `api_url: null`, and `repository: null` when there is none); it is not an error here. `upstream` has the same four fields for a carry-patch workspace with an `upstream_url`, else `null`. `webhook.url` and `webhook.last_delivery_at` may be `null`. For a task fork the whole document describes the parent. The only forge error is `422 forge_api_url_invalid`.
+`forge` is the registered name of the forge (`github`, `gitlab`, …) or `unknown`. A remote that names no repository, an undetectable forge or a `forge_kind` naming no registered forge is reported (`forge: "unknown"`, `api_url: null`, and `repository: null` when there is none); it is not an error here. `upstream` has the same four fields for a carry-patch workspace with an `upstream_url`, else `null`. `webhook.url` and `webhook.last_delivery_at` may be `null`. For a task fork the whole document describes the parent. The only forge error is `422 forge_api_url_invalid`.
 
 #### `GET /workspaces/:slug/forge/repository`
 Read route. Answers `200` with the repository as the forge reports it.
@@ -422,8 +422,10 @@ A merged pull request yields `.merged` and never also `.closed`. `parley.forge.p
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `server.external_url` | string | `""` | base of the webhook URL. When empty, the URL is reported as `null`; a secret can still be set |
-| workspace setting `forge_api_url` | URL | `""` | API URL of the origin's forge; also decides the forge kind. `""` means the default for the host |
+| workspace setting `forge_api_url` | URL | `""` | API URL of the origin's forge; decides the forge when `forge_kind` is `""` and exactly one registered forge recognises it. `""` means the forge's default for the host |
 | workspace setting `upstream_forge_api_url` | URL | `""` | the same for the upstream |
+| workspace setting `forge_kind` | `""` or a registered forge's name | `""` | names the origin's forge, whatever the API URL and the host say |
+| workspace setting `upstream_forge_kind` | the same | `""` | the same for the upstream |
 | workspace secret `FORGE_WEBHOOK_SECRET` | string | unset | the webhook secret |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (environment) | | unset | proxying of forge calls |
 
