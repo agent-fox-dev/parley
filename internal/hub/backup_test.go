@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 
 	"github.com/agent-fox-dev/parley/internal/hub"
@@ -385,18 +386,9 @@ func git(t *testing.T, dir string, args ...string) string {
 // bareRepo creates a bare repository at path holding two commits on main.
 func bareRepo(t *testing.T, path string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	git(t, filepath.Dir(path), "init", "--quiet", "--bare", "--initial-branch=main", path)
-	clone := t.TempDir()
-	git(t, clone, "init", "--quiet", "--initial-branch=main")
-	for _, msg := range []string{"one", "two"} {
-		writeFile(t, filepath.Join(clone, "file"), msg)
-		git(t, clone, "add", "file")
-		git(t, clone, "commit", "--quiet", "-m", msg)
-	}
-	git(t, clone, "push", "--quiet", path, "main")
+	gitrepotest.InitBare(t, path, "main")
+	one := gitrepotest.CommitOn(t, path, "main", "", "one", map[string]string{"file": "one"})
+	gitrepotest.CommitOn(t, path, "main", one, "two", map[string]string{"file": "two"})
 }
 
 func TestRun_CopiesTheWorkspaceRootSoThatGitReadsEveryRepository(t *testing.T) {
