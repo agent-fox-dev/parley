@@ -69,7 +69,7 @@ func (c *Component) pushIntegrationBranch(ws workspace.Workspace) bool {
 	if c.d.Settings == nil {
 		return false
 	}
-	on, _ := c.d.Settings.EffectiveSettings(ws.Settings, ws.DefaultBranch)[pushIntegrationBranchKey].(bool)
+	on, _ := c.d.Settings.EffectiveSetting(ws.Settings, ws.DefaultBranch, pushIntegrationBranchKey).(bool)
 	return on
 }
 

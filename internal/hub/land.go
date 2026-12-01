@@ -153,17 +153,17 @@ func (r landWorkspaces) Workspace(ctx context.Context, q land.Querier, slug stri
 			*dst = *src
 		}
 	}
-	settings := r.settings.EffectiveSettings(w.Settings, w.DefaultBranch)
-	if s, ok := settings["land.strategy"].(string); ok {
+	setting := func(name string) any { return r.settings.EffectiveSetting(w.Settings, w.DefaultBranch, name) }
+	if s, ok := setting("land.strategy").(string); ok {
 		out.Strategy = s
 	}
-	if on, ok := settings["land.by_author"].(bool); ok {
+	if on, ok := setting("land.by_author").(bool); ok {
 		out.ByAuthor = on
 	}
-	if on, ok := settings["land.delete_source"].(bool); ok {
+	if on, ok := setting("land.delete_source").(bool); ok {
 		out.DeleteSource = on
 	}
-	if on, ok := settings["land.allow_override"].(bool); ok {
+	if on, ok := setting("land.allow_override").(bool); ok {
 		out.AllowOverride = on
 	}
 	return out, true, nil

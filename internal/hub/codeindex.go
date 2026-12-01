@@ -76,8 +76,8 @@ func composeCodeIndex(c *Composition) {
 	})
 	c.workspaces.RegisterUpdateObserver(func(ctx context.Context, before, after workspace.Workspace) error {
 		settings := c.workspaces.Settings()
-		was, _ := settings.EffectiveSettings(before.Settings, before.DefaultBranch)[codeindex.SettingName].(bool)
-		is, _ := settings.EffectiveSettings(after.Settings, after.DefaultBranch)[codeindex.SettingName].(bool)
+		was, _ := settings.EffectiveSetting(before.Settings, before.DefaultBranch, codeindex.SettingName).(bool)
+		is, _ := settings.EffectiveSetting(after.Settings, after.DefaultBranch, codeindex.SettingName).(bool)
 		switch {
 		case !was && is:
 			return comp.Queue(ctx, after.Slug)
@@ -189,7 +189,7 @@ func codeIndexWorkspace(w workspace.Workspace, settings *workspace.SettingsRegis
 	if w.ParentSlug != nil {
 		ws.Parent = *w.ParentSlug
 	}
-	ws.Indexed, _ = settings.EffectiveSettings(w.Settings, w.DefaultBranch)[codeindex.SettingName].(bool)
+	ws.Indexed, _ = settings.EffectiveSetting(w.Settings, w.DefaultBranch, codeindex.SettingName).(bool)
 	return ws
 }
 

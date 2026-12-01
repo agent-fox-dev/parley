@@ -39,7 +39,7 @@ func (s *syncPass) mergeTests() mergeTests {
 	mode := ""
 	if s.c.d.Settings != nil {
 		w := s.run.Workspace
-		mode, _ = s.c.d.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)[squashMergeDetectionKey].(string)
+		mode, _ = s.c.d.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, squashMergeDetectionKey).(string)
 	}
 	switch mode {
 	case "ancestry_only":

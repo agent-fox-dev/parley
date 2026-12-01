@@ -146,6 +146,6 @@ func (c *Component) autoRebuildOn(ws workspace.Workspace, key string) bool {
 	if c.d.Settings == nil {
 		return true
 	}
-	on, isBool := c.d.Settings.EffectiveSettings(ws.Settings, ws.DefaultBranch)[key].(bool)
+	on, isBool := c.d.Settings.EffectiveSetting(ws.Settings, ws.DefaultBranch, key).(bool)
 	return on || !isBool
 }

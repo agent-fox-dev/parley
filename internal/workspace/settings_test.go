@@ -98,6 +98,33 @@ func TestSettings_DefaultsProtectedBranchesToTheDefaultBranch(t *testing.T) {
 	}
 }
 
+func TestSettings_OneKeyReadsAsAmongAllKeys(t *testing.T) {
+	t.Parallel()
+	r := settingKeys(t)
+	for _, c := range []struct {
+		name          string
+		stored        map[string]json.RawMessage
+		defaultBranch *string
+	}{
+		{"nothing stored, main", nil, new("main")},
+		{"nothing stored, no default branch", nil, nil},
+		{"values stored, one that does not decode", map[string]json.RawMessage{
+			"land.strategy": json.RawMessage(`"squash"`), "protected_branches": json.RawMessage(`["release/*"]`),
+			"audit_fetches": json.RawMessage(`"yes"`),
+		}, new("trunk")},
+	} {
+		all := r.EffectiveSettings(c.stored, c.defaultBranch)
+		for name, want := range all {
+			if got := r.EffectiveSetting(c.stored, c.defaultBranch, name); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %s = %#v, want %#v", c.name, name, got, want)
+			}
+		}
+		if got := r.EffectiveSetting(c.stored, c.defaultBranch, "no_such_key"); got != nil {
+			t.Errorf("%s: an unregistered key = %#v, want nil", c.name, got)
+		}
+	}
+}
+
 // applied applies the settings value raw, JSON text, to an empty stored
 // document and returns the effective settings for the default branch main.
 func applied(r *workspace.SettingsRegistry, raw string) (map[string]any, error) {

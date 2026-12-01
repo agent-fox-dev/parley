@@ -25,11 +25,12 @@ type EventSink interface {
 	EmitNow(ctx context.Context, in event.Input) (event.Record, error)
 }
 
-// Settings answers the effective settings of a workspace from its stored
-// settings document and its default branch, every registered key with its
-// value or its default: *workspace.SettingsRegistry is one.
+// Settings answers the effective value of a workspace's setting from its
+// stored settings document and its default branch, its stored value or its
+// default, nil for a key no feature registered: *workspace.SettingsRegistry
+// is one.
 type Settings interface {
-	EffectiveSettings(stored map[string]json.RawMessage, defaultBranch *string) map[string]any
+	EffectiveSetting(stored map[string]json.RawMessage, defaultBranch *string, name string) any
 }
 
 // auditsFetches reports whether the workspace of x has its setting
@@ -63,7 +64,7 @@ func (c *Component) auditsFetches(ctx context.Context, x Exchange) bool {
 		}
 		w = parent
 	}
-	on, _ := c.deps.Settings.EffectiveSettings(w.Settings, w.DefaultBranch)[settingAuditFetches].(bool)
+	on, _ := c.deps.Settings.EffectiveSetting(w.Settings, w.DefaultBranch, settingAuditFetches).(bool)
 	return on
 }
 

@@ -125,15 +125,36 @@ func (r *SettingsRegistry) ApplySettings(stored map[string]json.RawMessage, raw 
 func (r *SettingsRegistry) EffectiveSettings(stored map[string]json.RawMessage, defaultBranch *string) map[string]any {
 	out := map[string]any{}
 	for _, k := range r.registered() {
-		def := k.Default(defaultBranch)
-		v, ok := stored[k.Name]
-		if !ok {
-			out[k.Name] = def
-			continue
-		}
-		out[k.Name] = decodeLike(def, v)
+		out[k.Name] = k.effective(stored, defaultBranch)
 	}
 	return out
+}
+
+// EffectiveSetting is the value EffectiveSettings holds for the key name,
+// nil when no key of that name is registered, for a reader of one key that
+// need not decode all of them.
+func (r *SettingsRegistry) EffectiveSetting(stored map[string]json.RawMessage, defaultBranch *string, name string) any {
+	r.mu.RLock()
+	i := slices.IndexFunc(r.keys, func(k SettingKey) bool { return k.Name == name })
+	var k SettingKey
+	if i >= 0 {
+		k = r.keys[i]
+	}
+	r.mu.RUnlock()
+	if i < 0 {
+		return nil
+	}
+	return k.effective(stored, defaultBranch)
+}
+
+// effective is k's stored value decoded like its default, or its default
+// for the default branch defaultBranch when stored does not hold it.
+func (k SettingKey) effective(stored map[string]json.RawMessage, defaultBranch *string) any {
+	def := k.Default(defaultBranch)
+	if v, ok := stored[k.Name]; ok {
+		return decodeLike(def, v)
+	}
+	return def
 }
 
 // decodeLike is raw decoded into a value of the dynamic type of def, or raw
