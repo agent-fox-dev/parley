@@ -83,23 +83,9 @@ func (p Paging) next(at string) *Position {
 	return &Position{At: at, Size: p.Size}
 }
 
-// WriteList answers the page p of a forge list: items, never null, and a
-// next_cursor that continues at next, null when next is nil, followed by
-// members.
-func WriteList[T any](w http.ResponseWriter, p Paging, items []T, next *Position, members ...server.Member) error {
-	var cursor *string
-	if next != nil {
-		c, err := p.page.Cursor(next)
-		if err != nil {
-			return err
-		}
-		cursor = &c
-	}
-	return server.WriteList(w, items, cursor, members...)
-}
-
 // serveList answers the page p of a forge list that read reads from
-// issuex, each item as the hub answers it. issuex refuses, before it sends
+// issuex, each item as the hub answers it, never null, and a next_cursor
+// that continues the list, null at its end. issuex refuses, before it sends
 // anything, a position that is not one it returned for this list, which a
 // cursor carries: that is the caller's cursor, refused like any other the
 // route cannot read.
@@ -111,7 +97,15 @@ func serveList[T, U any](w http.ResponseWriter, p Paging, read func(issuex.Page)
 	if err != nil {
 		return err
 	}
-	return WriteList(w, p, mapItems(l.Items, item), p.next(l.Next))
+	var cursor *string
+	if next := p.next(l.Next); next != nil {
+		c, err := p.page.Cursor(next)
+		if err != nil {
+			return err
+		}
+		cursor = &c
+	}
+	return server.WriteList(w, mapItems(l.Items, item), cursor)
 }
 
 // mapItems is items, each as item maps it, never nil.

@@ -75,63 +75,38 @@ func hookEvents(events []issuex.Event, sender string) ([]HookEvent, bool) {
 }
 
 // hookEvent is the hub event of a forge-neutral event of a kind and action
-// the hub names; false when it lacks what identifies it.
+// the hub names; false when it lacks what identifies it. An issue event
+// carries the issue's number, link and labels, with its title or, for a
+// label event, the label; a comment event its link and whether it is on a
+// pull request, never its text; a pull request event its link, branches
+// and whether it merged; a push the revisions before and after it.
 func hookEvent(e issuex.Event) (HookEvent, bool) {
 	number := int64(e.Number)
+	id := strconv.FormatInt(number, 10)
 	switch e.Kind {
 	case issuex.EventIssue:
-		if number < 1 || (e.Action == "labeled" || e.Action == "unlabeled") && e.Label == "" {
+		labelEvent := e.Action == "labeled" || e.Action == "unlabeled"
+		if number < 1 || labelEvent && e.Label == "" {
 			return HookEvent{}, false
 		}
-		return issueEvent(e.Action, number, issueFields{title: e.Title, url: e.URL, labels: labelNames(e.Labels)}, e.Label), true
+		m := map[string]any{"number": number, "url": cleanURL(e.URL), "labels": labelNames(e.Labels)}
+		if labelEvent {
+			m["label"] = textcut.Bytes(e.Label, maxLabelBytes)
+		} else {
+			m["title"] = textcut.Bytes(e.Title, maxTitleBytes)
+		}
+		return HookEvent{Type: "parley.forge.issue." + e.Action, ResourceType: "issue", ResourceID: id, Metadata: m}, true
 	case issuex.EventComment:
-		return commentEvent(number, e.URL, e.OnPullRequest), number >= 1
+		return HookEvent{Type: "parley.forge.comment.created", ResourceType: "comment", ResourceID: id,
+			Metadata: map[string]any{"number": number, "comment_url": cleanURL(e.URL), "pull_request": e.OnPullRequest}}, number >= 1
 	case issuex.EventPullRequest:
-		return pullEvent(e.Action, number, e.URL, e.HeadBranch, e.BaseBranch), number >= 1
+		return HookEvent{Type: "parley.forge.pull_request." + e.Action, ResourceType: "pull_request", ResourceID: id,
+			Metadata: map[string]any{"number": number, "url": cleanURL(e.URL), "head": e.HeadBranch, "base": e.BaseBranch,
+				"merged": e.Action == "merged"}}, number >= 1
 	default:
-		return pushEvent(e.Ref, e.Before, e.After), e.Ref != ""
+		return HookEvent{Type: "parley.forge.push", ResourceType: "ref", ResourceID: e.Ref,
+			Metadata: map[string]any{"ref": e.Ref, "before": e.Before, "after": e.After}}, e.Ref != ""
 	}
-}
-
-// issueFields are what a forge says of an issue beside its number.
-type issueFields struct {
-	title, url string
-	labels     []string
-}
-
-// issueEvent is the event parley.forge.issue.<action> of the issue: its
-// number, link and labels, with its title, or with the label of a label
-// event.
-func issueEvent(action string, number int64, f issueFields, label string) HookEvent {
-	m := map[string]any{"number": number, "url": cleanURL(f.url), "labels": f.labels}
-	if action == "labeled" || action == "unlabeled" {
-		m["label"] = textcut.Bytes(label, maxLabelBytes)
-	} else {
-		m["title"] = textcut.Bytes(f.title, maxTitleBytes)
-	}
-	return HookEvent{Type: "parley.forge.issue." + action, ResourceType: "issue", ResourceID: strconv.FormatInt(number, 10), Metadata: m}
-}
-
-// commentEvent is the event of a comment created on the issue or pull
-// request of the number: its link and which of the two it is on, never its
-// text.
-func commentEvent(number int64, commentURL string, onPull bool) HookEvent {
-	return HookEvent{Type: "parley.forge.comment.created", ResourceType: "comment", ResourceID: strconv.FormatInt(number, 10),
-		Metadata: map[string]any{"number": number, "comment_url": cleanURL(commentURL), "pull_request": onPull}}
-}
-
-// pullEvent is the event parley.forge.pull_request.<kind> of the pull
-// request: its number, link and branches, and whether it merged.
-func pullEvent(kind string, number int64, link, head, base string) HookEvent {
-	return HookEvent{Type: "parley.forge.pull_request." + kind, ResourceType: "pull_request", ResourceID: strconv.FormatInt(number, 10),
-		Metadata: map[string]any{"number": number, "url": cleanURL(link), "head": head, "base": base, "merged": kind == "merged"}}
-}
-
-// pushEvent is the event of a push to the ref, with the revisions before
-// and after it.
-func pushEvent(ref, before, after string) HookEvent {
-	return HookEvent{Type: "parley.forge.push", ResourceType: "ref", ResourceID: ref,
-		Metadata: map[string]any{"ref": ref, "before": before, "after": after}}
 }
 
 // input is the hub event of the draft, relayed for the workspace slug from

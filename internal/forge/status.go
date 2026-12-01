@@ -91,18 +91,12 @@ func (c *Component) serveStatus(w http.ResponseWriter, r *http.Request, call *Ca
 // credential is reported by its kind alone.
 func (c *Component) describe(ctx context.Context, ws workspace.Workspace, t Target, settings Settings) (remoteStatus, error) {
 	d := remoteStatus{Forge: KindUnknown}
-	remote := ws.GitURL
-	if t == TargetUpstream {
-		remote = ws.UpstreamURL
-	}
-	if remote != nil {
-		if repo, ok := ParseRemote(*remote); ok {
-			d.Repository = &repositoryStatus{Host: repo.Host, Owner: repo.Owner, Name: repo.Name}
-			if kind, rerr := forgeOf(t, settings, repo.Host); rerr == nil {
-				d.Forge = kind
-				if api := APIURL(kind, settings.For(t), repo.Host); api != "" {
-					d.APIURL = &api
-				}
+	if repo, ok, kind, rerr := locate(ws, t, settings); ok {
+		d.Repository = &repositoryStatus{Host: repo.Host, Owner: repo.Owner, Name: repo.Name}
+		if rerr == nil {
+			d.Forge = kind
+			if api := APIURL(kind, settings.For(t), repo.Host); api != "" {
+				d.APIURL = &api
 			}
 		}
 	}
@@ -123,7 +117,7 @@ func (c *Component) webhook(ctx context.Context, slug string) (webhookStatus, er
 		return webhookStatus{}, fmt.Errorf("read the webhook secret of %s: %w", slug, err)
 	}
 	h := webhookStatus{Configured: value != "", URL: c.webhookURL(slug)}
-	if p := c.lastDeliveryProvider(); p != nil {
+	if p := c.deps.LastDelivery; p != nil {
 		at, found, err := p(ctx, slug)
 		if err != nil {
 			return webhookStatus{}, fmt.Errorf("read the newest webhook delivery of %s: %w", slug, err)

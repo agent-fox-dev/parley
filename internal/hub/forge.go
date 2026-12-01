@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"time"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -81,9 +80,6 @@ func composeForge(c *Composition) {
 			adjust(&d)
 		}
 		comp.Bind(d)
-		comp.SetLastDeliveryProvider(func(ctx context.Context, slug string) (time.Time, bool, error) {
-			return forge.LastDeliveryAt(ctx, db, slug)
-		})
 		return nil
 	})
 }

@@ -17,22 +17,11 @@ import (
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
-// ErrNumber is the refusal of an issue or pull request number that is not
-// a positive decimal integer of at most 2,147,483,647.
-var ErrNumber = number.ErrInvalid
-
-// ParseNumber parses an issue or pull request number: decimal digits only,
-// without a sign or a leading zero, from 1 to 2,147,483,647. Anything else
-// is ErrNumber. The rule lives in package number, which the command-line
-// client applies too.
-func ParseNumber(s string) (int64, error) {
-	return number.Parse(s)
-}
-
-// PathNumber parses the route's :number path parameter with ParseNumber;
-// a refusal is the 400 invalid_request the route answers.
+// PathNumber parses the route's :number path parameter by the rule of
+// package number, which the command-line client applies too; a refusal is
+// the 400 invalid_request the route answers.
 func PathNumber(r *http.Request) (int64, error) {
-	n, err := ParseNumber(server.Param(r, "number"))
+	n, err := number.Parse(server.Param(r, "number"))
 	if err != nil {
 		return 0, server.InvalidRequest(err.Error())
 	}
@@ -244,6 +233,12 @@ func (c *Component) failed(w http.ResponseWriter, r *http.Request, call *Call, e
 	if !ok {
 		return fmt.Errorf("forge call of %s: %w", call.Slug, err)
 	}
+	return c.answerFailure(w, r, call, e)
+}
+
+// answerFailure logs the failed forge call e and returns it as the hub's
+// error, with the forge's wait as Retry-After on a rate limit.
+func (c *Component) answerFailure(w http.ResponseWriter, r *http.Request, call *Call, e HubError) error {
 	c.logFailure(r, call, e)
 	if e.RetryAfter != "" {
 		w.Header().Set("Retry-After", e.RetryAfter)

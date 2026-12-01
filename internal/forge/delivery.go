@@ -207,7 +207,7 @@ func reposOf(ws workspace.Workspace) Repos {
 		return repo.Owner + "/" + repo.Name
 	}
 	r := Repos{Origin: name(ws.GitURL)}
-	if ws.Mode == workspace.ModeCarryPatch {
+	if tracksUpstream(ws) {
 		r.Upstream = name(ws.UpstreamURL)
 	}
 	return r
