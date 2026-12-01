@@ -71,13 +71,22 @@ asserts the new answer.
   `subtle.ConstantTimeCompare` on the raw values, which returns early when
   the lengths differ; the hub compared SHA-256 digests. The secret's length
   can now be told by timing; its content cannot.
-- **Which forge a workspace is on** can be told by an unauthenticated
-  caller that sends both GitHub's signature and GitLab's token with a body
-  over 1 MiB: a workspace on GitHub answers `413` (GitHub's signature is
-  checked after the body), one on GitLab `401` (its token before). Before,
-  GitHub's header always won and both answered `413`. It follows from
-  asking the workspace's forge first and checking a header-only proof
-  before the body, both of which the package asks.
+- **A header-only proof beside a body signature.** A forge whose proof is
+  a header alone is verified before the body is read only when no
+  registered forge that signs the body recognises the headers too
+  (`signedBody` in `internal/forge/ingress.go`); otherwise the body is
+  read first and the header is verified with it. Checking it before the
+  body whenever the taking forge is header-only, as design decision 2 and
+  REQ-2.2 read, let an unauthenticated caller tell which forge a workspace
+  is on: GitHub's signature and a wrong GitLab token with a body over
+  1 MiB were answered `413` on a GitHub workspace and `401` on a GitLab
+  one (issue #380). Now both answer `413`, as before the package. REQ-2.2
+  holds for a delivery that carries no body signature; one that carries
+  one could already make the hub read a megabyte. Refusing every
+  recognising header-only proof before the body was not taken: it would
+  refuse a valid GitHub delivery that carries a stray GitLab token, which
+  the hub has always taken
+  (`TestIngress_AnswersADeliveryWithoutTheSecretAlikeOnEveryForge`).
 
 ## Rules the hub keeps
 
