@@ -185,10 +185,8 @@ func actorOfRequest(r *http.Request) (Actor, error) {
 	if !ok {
 		return Actor{}, server.Unauthenticated("a claim is made by an authenticated caller")
 	}
-	a := Actor{ActorType: p.Type}
-	if p.Type == identity.TypeAdmin {
-		a.ActorType = event.ActorAdminToken
-	}
+	var a Actor
+	a.ActorType, _ = event.ActorOf(p)
 	if p.User != nil {
 		a.ActorID, a.Username = &p.User.ID, &p.User.Username
 	}

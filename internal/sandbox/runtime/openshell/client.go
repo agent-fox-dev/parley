@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -1014,13 +1015,11 @@ func (c *client) Walk(context.Context, string, string) ([]runtime.FileInfo, erro
 	return nil, c.reach.Observe(unsupported(runtime.OpWalk, "the SDK has no call that lists a directory"))
 }
 
+// cloneMap is a copy of m, nil when m is empty, so that an empty map and
+// none are passed on alike.
 func cloneMap(m map[string]string) map[string]string {
 	if len(m) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(m)
 }
