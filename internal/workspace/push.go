@@ -159,7 +159,7 @@ func (s *Service) pushBranch(w http.ResponseWriter, r *http.Request, resolved *C
 	scrub := func(text string) string { return s.deps.Scrubber.Scrub(text, cred.Password) }
 	// One value for the answer and the event: the stored URL may hold a
 	// secret outside its user information too.
-	op := pushOp{slug: slug, branch: name, sha: head, force: force, remoteURL: scrub(withoutUserinfo(originURL)),
+	op := pushOp{slug: slug, branch: name, sha: head, force: force, remoteURL: scrub(WithoutUserinfo(originURL)),
 		actorType: actorType, actorID: actorID, scrub: scrub}
 	pushCtx, cancel := context.WithTimeout(ctx, s.deps.PushDeadline)
 	defer cancel()
@@ -447,10 +447,11 @@ func pushFailure(err error, slug, branch, remoteURL string, cred Credential) *se
 	return server.UpstreamError(fmt.Sprintf("the push of branch %q to origin at %s failed: %s", branch, remoteURL, pe.Reason))
 }
 
-// withoutUserinfo is the origin URL raw with any user information removed.
-// A value that is not a URL with a host, such as the git@host:path form, is
-// given as it is: its git@ is that form's fixed login, not a credential.
-func withoutUserinfo(raw string) string {
+// WithoutUserinfo is the origin URL raw with any user information removed,
+// so that a URL can be shown without the credentials it may carry. A value
+// that is not a URL with a host, such as the git@host:path form, is given
+// as it is: its git@ is that form's fixed login, not a credential.
+func WithoutUserinfo(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return raw
