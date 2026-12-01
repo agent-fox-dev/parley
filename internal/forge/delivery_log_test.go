@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/workspace"
@@ -112,7 +113,9 @@ func TestDeliveryLog_ListsTheDeliveriesOfAWorkspaceNewestFirstInPages(t *testing
 	lw.recordAt(t, at(2), "demo", "d4", "issues", ghIssue("closed", nil))
 	lw.recordAt(t, at(3), "demo", "d5", "issues", ghIssue("reopened", nil))
 	lw.recordAt(t, at(3), "old", "a1", "ping", []byte(`{}`))
-	want := []string{"d5", "d4", "d3", "d2", "d1"}
+	lw.clock.Set(at(4))
+	lw.record(t, "demo", testForge, "t1", "issue", forgetest.TestForgePayload("acme/widgets", "kim", tfIssue("opened")))
+	want := []string{"t1", "d5", "d4", "d3", "d2", "d1"}
 
 	// every follows the cursors of the list of demo from query on, with
 	// credential, and is the items of all pages.
@@ -151,6 +154,8 @@ func TestDeliveryLog_ListsTheDeliveriesOfAWorkspaceNewestFirstInPages(t *testing
 			"outcome":"relayed","relayed":["parley.forge.issue.labeled"],"received_at":"2026-10-21T09:00:00Z"}`,
 		"d2": `{"delivery_id":"d2","forge":"github","event":"ping","action":"","target":null,
 			"outcome":"ignored","relayed":[],"received_at":"2026-10-21T09:00:01Z"}`,
+		"t1": `{"delivery_id":"t1","forge":"testforge","event":"issue","action":"opened","target":"origin",
+			"outcome":"relayed","relayed":["parley.forge.issue.opened"],"received_at":"2026-10-21T09:00:04Z"}`,
 	} {
 		if got, _ := json.Marshal(byID[id]); !sameJSON(got, wantJSON) {
 			t.Errorf("item %s = %s, want %s", id, got, wantJSON)

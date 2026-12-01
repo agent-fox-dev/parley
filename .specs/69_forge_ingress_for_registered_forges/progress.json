@@ -3,23 +3,450 @@
   "spec_id": "69",
   "spec_name": "forge_ingress_for_registered_forges",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T13:43:10Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AsksTheWorkspacesForgesFirst",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "the rows without a recognised header were refused 401 with the one message before: the hub refused every delivery without GitHub's signature or GitLab's token header, and the testforge rows added here (a wrong token, the token twice) were refused the same way as unrecognised",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_ResolvesTheForgesWithoutACredentialOrARequest",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "no_red": "unchanged existing test: the ingress answered the one not-found body for the three cases before asking for a scheme, and still does",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_AnswersTheSameNotFoundForAWorkspaceWithoutAWebhook",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesABodyOverTheLimit",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesABodyOverTheLimit",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the GitHub and GitLab rows are unchanged and passed before; the testforge rows added (a wrong token, the token twice) were 401 with the one message before too, as a delivery no scheme of the hub recognised",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMissingOrWrongCredentialWithOneMessage",
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RefusesADeliveryWithoutAValidIdOrEventName",
+              "failed": {
+                "at": "2026-12-01T13:17:29Z",
+                "tree": "59db320777584d9766709bd44f0c7193ec8d54be"
+              },
+              "passed": {
+                "at": "2026-12-01T13:24:20Z",
+                "tree": "6f67c565d0226af0bd0b81fac1591c81d218d9ae"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_ReadsTheActionAndTheTargetOfAnyObject",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_DecidesTheOutcomeByTheFirstMatchingRow",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "unchanged existing tests: a body that is not one JSON object was malformed with no action and no target, and a malformed delivery was refused 400, kept and answered duplicate on a repeat, before this task as after it",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_AnswersABodyThatIsNotOneJSONObjectAsMalformed",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestIngress_RefusesAMalformedDeliveryButKeepsItAndAnswersARepeatAsADuplicate",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "rows moved from the hub's GitHub and GitLab mapping tests and asked of forge.Reduce: four of the five tests pass unchanged on the hub's own mappings (malformed, ignored, the GitLab update order); TestReduce_RelaysTheEventOfAListedEventAndAction was watched failing first, on the two rows whose expectation follows aflib (a string issue.pull_request, a GitLab merge request update with an empty oldrev)",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_RelaysTheEventOfAListedEventAndAction",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_AnswersAMissingOrMistypedRequiredFieldAsMalformed",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_IgnoresAnUnlistedEventOrAction",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_RelaysAGitLabIssueUpdateAsEditedThenUnlabeledThenLabeled",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestReduce_IgnoresAnUpdateWithoutARelayedChange",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/forge:TestReduce_DropsAnEventTheHubHasNoNameFor",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "no_red": "five of the six tests are unchanged and pass on the hub's own mappings, since the type, resource and metadata of each event are the same through the forge's reduction; TestHookEvent_NamesTheForgeLoginAsTheActor was watched failing first on its two GitLab push rows, whose sender now follows aflib (user.username, then user_username)",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAnIssueByItsNumberTitleURLAndLabels",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesACommentByItsNumberURLAndKindWithoutItsText",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAPullRequestByItsBranchesAndWhetherItMerged",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_DescribesAPushByItsRefAndRevisions",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_NamesTheForgeLoginAsTheActor",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            },
+            {
+              "test": "./internal/forge:TestHookEvent_CarriesNoTextOfThePayloadAndNoUserinfo",
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_BoundsTheLabelNamesOneDeliveryWrites",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/forge:TestHookEvent_RecordsTheForgeTheTargetTheDeliveryAndTheActorOfEveryEvent",
+              "failed": {
+                "at": "2026-12-01T13:29:34Z",
+                "tree": "10aae46194dd4d4a86148f49268c3a3073845f01"
+              },
+              "passed": {
+                "at": "2026-12-01T13:33:40Z",
+                "tree": "525df7392f715fe3eeb8d3c7bcc5dc448460e18f"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "no_red": "the delivery table has stored the forge name RecordDelivery is given since package 43, and testforge's deliveries reduce and relay since task 2 (2c4bcb8d); the added testforge rows pass without a production change",
+          "tests": [
+            {
+              "test": "./internal/forge:TestRecordDelivery_StoresItsFieldsWithoutThePayloadOrTheSecret",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_StoresTheRecordAndItsEventsTogetherAlsoWhenTheCallerLeft",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_KeepsNothingWhenAnEventCannotBeRecorded",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "no_red": "the check asks for these existing tests unchanged; duplicate handling is untouched by this package",
+          "tests": [
+            {
+              "test": "./internal/forge:TestRecordDelivery_AnswersAnIdTheWorkspaceRecordedAsADuplicate",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            },
+            {
+              "test": "./internal/forge:TestRecordDelivery_RecordsOneOfConcurrentCopies",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "no_red": "the delivery log lists the stored forge name as is since package 43, and a testforge delivery is recorded under its name since task 1 (4ee478e8) and relayed since task 2 (2c4bcb8d); the added testforge item passes without a production change",
+          "tests": [
+            {
+              "test": "./internal/forge:TestDeliveryLog_ListsTheDeliveriesOfAWorkspaceNewestFirstInPages",
+              "passed": {
+                "at": "2026-12-01T13:39:43Z",
+                "tree": "090e0ddf87bd9e2cc56695056c0f16e58586a5a6"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RelaysADeliveryOnceThroughTheWebhookRoutes/a_GitHub_delivery",
+              "passed": {
+                "at": "2026-12-01T13:43:08Z",
+                "tree": "3a8004334d43d8f8685f6aa08bc0217aa5fc421e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestIngress_RelaysADeliveryOnceThroughTheWebhookRoutes/a_delivery_of_a_newly_registered_forge",
+              "passed": {
+                "at": "2026-12-01T13:43:08Z",
+                "tree": "3a8004334d43d8f8685f6aa08bc0217aa5fc421e"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

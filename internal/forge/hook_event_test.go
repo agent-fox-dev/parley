@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agent-fox-dev/aflib/issuex"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -253,10 +255,12 @@ func TestHookEvent_NamesTheForgeLoginAsTheActor(t *testing.T) {
 		{hookCase{name: "gitlab update, every event", kind: forge.KindGitLab, event: "Issue Hook", action: "update",
 			extra: overlay(glIssue, map[string]any{"user": map[string]any{"username": "gl"},
 				"changes": overlay(labelChanges([]string{"a"}, []string{"b"}), map[string]any{"title": map[string]any{}})})}, "gl"},
+		// GitLab's user.username names the sender of every hook, a push's
+		// too, and its user_username stands in when it does not.
 		{hookCase{name: "gitlab push", kind: forge.KindGitLab, event: "Push Hook",
-			extra: map[string]any{"ref": "refs/heads/main", "user_username": "gl", "user": map[string]any{"username": "other"}}}, "gl"},
+			extra: map[string]any{"ref": "refs/heads/main", "user_username": "gl", "user": map[string]any{"username": "other"}}}, "other"},
 		{hookCase{name: "gitlab tag push names no user_username", kind: forge.KindGitLab, event: "Tag Push Hook",
-			extra: map[string]any{"ref": "refs/tags/v1", "user": map[string]any{"username": "gl"}}}, ""},
+			extra: map[string]any{"ref": "refs/tags/v1", "user": map[string]any{"username": "gl"}}}, "gl"},
 	}
 	for _, tc := range cases {
 		for i, ev := range tc.relayed(t) {
@@ -366,6 +370,8 @@ func TestHookEvent_RecordsTheForgeTheTargetTheDeliveryAndTheActorOfEveryEvent(t 
 			map[string]any{"forge": "gitlab", "target": "upstream", "delivery_id": "d2", "actor": "gl"}},
 		{"demo", forge.KindGitHub, "d3", "push", ghPayload(nil, "acme/widgets", push),
 			map[string]any{"forge": "github", "target": "origin", "delivery_id": "d3", "actor": ""}},
+		{"demo", testForge, "d4", "issue", forgetest.TestForgePayload("acme/widgets", "kim", tfIssue("opened")),
+			map[string]any{"forge": "testforge", "target": "origin", "delivery_id": "d4", "actor": "kim"}},
 	}
 	for _, d := range deliveries {
 		if out := w.record(t, d.slug, d.kind, d.id, d.event, d.body); out != forge.OutcomeRelayed {
@@ -423,6 +429,8 @@ func TestHookEvent_BoundsTheLabelNamesOneDeliveryWrites(t *testing.T) {
 		"labels":            labelList("title", whole, long),
 		"changes":           labelChanges(nil, []string{long}),
 	})
+	tfLabeled := forgetest.TestForgePayload("acme/widgets", "kim",
+		issuex.Event{Kind: issuex.EventIssue, Action: "labeled", Number: 7, Label: long, Labels: []string{whole, long}})
 	for _, tc := range []struct {
 		name   string
 		kind   forge.ForgeKind
@@ -433,6 +441,7 @@ func TestHookEvent_BoundsTheLabelNamesOneDeliveryWrites(t *testing.T) {
 	}{
 		{"github labeled", forge.KindGitHub, "issues", ghLabeled, cut, []string{whole, cut}},
 		{"gitlab update", forge.KindGitLab, "Issue Hook", glLabeled, cut, []string{whole, cut}},
+		{"testforge labeled", testForge, "issue", tfLabeled, cut, []string{whole, cut}},
 	} {
 		red := forge.Reduce(tc.kind, tc.event, tc.body, widgets)
 		if red.Outcome != forge.OutcomeRelayed || len(red.Events) != 1 {
@@ -455,6 +464,24 @@ func TestHookEvent_BoundsTheLabelNamesOneDeliveryWrites(t *testing.T) {
 	}
 	if limit := 100 * (100*1030 + 1024); total > limit {
 		t.Errorf("one delivery of %d bytes writes %d bytes of event metadata; want at most %d", len(update), total, limit)
+	}
+
+	// A forge that reduces one delivery to 150 label events, each listing
+	// 150 labels, has the first 100 of them relayed, each with the first
+	// 100 labels.
+	many := numberedTitles("l", 150)
+	events := make([]issuex.Event, 0, len(many))
+	for _, name := range many {
+		events = append(events, issuex.Event{Kind: issuex.EventIssue, Action: "labeled", Number: 7, Label: name, Labels: many})
+	}
+	red = forge.Reduce(testForge, "issue", forgetest.TestForgePayload("acme/widgets", "kim", events...), widgets)
+	if red.Outcome != forge.OutcomeRelayed || len(red.Events) != 100 {
+		t.Fatalf("testforge: outcome %q with %d events; want 100 relayed", red.Outcome, len(red.Events))
+	}
+	for i, ev := range red.Events {
+		if ev.Metadata["label"] != many[i] || !reflect.DeepEqual(ev.Metadata["labels"], many[:100]) {
+			t.Errorf("testforge: event %d has label %v and %d labels; want %s and 100", i, ev.Metadata["label"], len(byteLens(ev.Metadata["labels"])), many[i])
+		}
 	}
 }
 

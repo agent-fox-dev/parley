@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/aflib/issuex"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/forge"
+	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -130,6 +132,11 @@ func TestRecordDelivery_StoresItsFieldsWithoutThePayloadOrTheSecret(t *testing.T
 	if out := w.record(t, "demo", forge.KindGitHub, "d3", "ping", []byte(`{"zen":"`+marker+`"}`)); out != forge.OutcomeIgnored {
 		t.Fatalf("ping outcome %q, want ignored", out)
 	}
+	tfBody := forgetest.TestForgePayload("acme/widgets", "kim",
+		issuex.Event{Kind: issuex.EventIssue, Action: "labeled", Number: 7, Title: "a title with " + marker, Label: "bug"})
+	if out := w.record(t, "demo", testForge, "t1", "issue", tfBody); out != forge.OutcomeRelayed {
+		t.Fatalf("testforge outcome %q, want relayed", out)
+	}
 
 	cases := []struct {
 		id   string
@@ -137,10 +144,12 @@ func TestRecordDelivery_StoresItsFieldsWithoutThePayloadOrTheSecret(t *testing.T
 	}{
 		{"d1", forge.Delivery{DeliveryID: "d1", Forge: forge.KindGitHub, Event: "issues", Action: "labeled", Target: new(forge.TargetOrigin),
 			Outcome: forge.OutcomeRelayed, Relayed: []string{"parley.forge.issue.labeled"}, ReceivedAt: deliveryTime}},
-		{"d2", forge.Delivery{DeliveryID: "d2", Forge: forge.KindGitHub, Event: longEvent[:64], Action: "opened", Target: new(forge.TargetOrigin),
+		{"d2", forge.Delivery{DeliveryID: "d2", Forge: forge.KindGitHub, Event: longEvent[:64], Action: "", Target: new(forge.TargetOrigin),
 			Outcome: forge.OutcomeIgnored, Relayed: []string{}, ReceivedAt: deliveryTime}},
 		{"d3", forge.Delivery{DeliveryID: "d3", Forge: forge.KindGitHub, Event: "ping", Action: "",
 			Outcome: forge.OutcomeIgnored, Relayed: []string{}, ReceivedAt: deliveryTime}},
+		{"t1", forge.Delivery{DeliveryID: "t1", Forge: testForge, Event: "issue", Action: "labeled", Target: new(forge.TargetOrigin),
+			Outcome: forge.OutcomeRelayed, Relayed: []string{"parley.forge.issue.labeled"}, ReceivedAt: deliveryTime}},
 	}
 	for _, c := range cases {
 		got := w.delivery(t, "demo", c.id)
@@ -227,6 +236,22 @@ func TestRecordDelivery_StoresTheRecordAndItsEventsTogetherAlsoWhenTheCallerLeft
 	if got := types(w.eventsOf(t, "parley.forge.", "demo")); len(got) != 4 || got[3] != "parley.forge.issue.opened" {
 		t.Errorf("the events of demo are %v, want the event of d9 last", got)
 	}
+
+	tfBody := forgetest.TestForgePayload("acme/widgets", "kim", tfIssue("closed"))
+	out, err = w.forge.RecordDelivery(ctx, "demo", testForge, "t1", "issue", tfBody)
+	if err != nil || out != forge.OutcomeRelayed {
+		t.Fatalf("record a testforge delivery with a cancelled context = %q, %v; want relayed", out, err)
+	}
+	if got := w.delivery(t, "demo", "t1"); got.Forge != testForge || got.Outcome != forge.OutcomeRelayed {
+		t.Errorf("delivery t1 forge %q outcome %q, want testforge relayed", got.Forge, got.Outcome)
+	}
+	events = w.eventsOf(t, "parley.forge.", "demo")
+	if len(events) != 5 || events[4].Type != "parley.forge.issue.closed" {
+		t.Fatalf("the events of demo are %v, want the event of t1 last", types(events))
+	}
+	if meta := (recorded{Record: events[4]}).meta(t); meta["delivery_id"] != "t1" || meta["forge"] != forgetest.TestForge {
+		t.Errorf("the event of t1 has delivery_id %v and forge %v, want t1 and testforge", meta["delivery_id"], meta["forge"])
+	}
 }
 
 // errAppendFailed is the failure of failingLog's event.
@@ -251,31 +276,49 @@ func (l *failingLog) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (even
 func TestRecordDelivery_KeepsNothingWhenAnEventCannotBeRecorded(t *testing.T) {
 	t.Parallel()
 	log := &failingLog{nth: 2}
-	log.armed.Store(true)
 	w := newDeliveryWorld(t, deliveryTime, func(_ *world, d *forge.Deps) { log.next = d.Log; d.Log = log })
 	const secretValue = "the-webhook-secret-0123"
-	w.putSecret(t, "demo", forge.SecretWebhook, secretValue)
-	body := glLabelUpdate("acme/widgets")
-	out, err := w.forge.RecordDelivery(context.Background(), "demo", forge.KindGitLab, "d1", "Issue Hook", body)
-	if err == nil {
-		t.Fatalf("record with a failing event = %q, want an error", out)
+	tfTypes := []string{"parley.forge.issue.opened", "parley.forge.issue.labeled"}
+	cases := []struct {
+		name, slug string
+		kind       forge.ForgeKind
+		event      string
+		body       []byte
+		want       []string
+	}{
+		{"gitlab", "demo", forge.KindGitLab, "Issue Hook", glLabelUpdate("acme/widgets"), labelUpdateTypes},
+		{"testforge", "other", testForge, "issue", forgetest.TestForgePayload("acme/other", "kim",
+			issuex.Event{Kind: issuex.EventIssue, Action: "opened", Number: 7, Title: "ZZMARKER"},
+			issuex.Event{Kind: issuex.EventIssue, Action: "labeled", Number: 7, Label: "bug"}), tfTypes},
 	}
-	if msg := err.Error(); strings.Contains(msg, "ZZMARKER") || strings.Contains(msg, secretValue) {
-		t.Errorf("the error %q holds the payload or the secret", msg)
-	}
-	if n := len(w.deliveryRows(t, "demo")); n != 0 {
-		t.Errorf("demo holds %d deliveries after the failure, want none", n)
-	}
-	if n := len(w.eventsOf(t, "parley.forge.", "demo")); n != 0 {
-		t.Errorf("demo holds %d events after the failure, want none", n)
-	}
+	for _, c := range cases {
+		w.putSecret(t, c.slug, forge.SecretWebhook, secretValue)
+		log.calls.Store(0)
+		log.armed.Store(true)
+		out, err := w.forge.RecordDelivery(context.Background(), c.slug, c.kind, "d1", c.event, c.body)
+		if err == nil {
+			t.Fatalf("%s: record with a failing event = %q, want an error", c.name, out)
+		}
+		if msg := err.Error(); strings.Contains(msg, "ZZMARKER") || strings.Contains(msg, secretValue) {
+			t.Errorf("%s: the error %q holds the payload or the secret", c.name, msg)
+		}
+		if n := len(w.deliveryRows(t, c.slug)); n != 0 {
+			t.Errorf("%s: %s holds %d deliveries after the failure, want none", c.name, c.slug, n)
+		}
+		if n := len(w.eventsOf(t, "parley.forge.", c.slug)); n != 0 {
+			t.Errorf("%s: %s holds %d events after the failure, want none", c.name, c.slug, n)
+		}
 
-	log.armed.Store(false)
-	if out := w.record(t, "demo", forge.KindGitLab, "d1", "Issue Hook", body); out != forge.OutcomeRelayed {
-		t.Errorf("recorded again: outcome %q, want relayed", out)
-	}
-	if got := types(w.eventsOf(t, "parley.forge.", "demo")); !reflect.DeepEqual(got, labelUpdateTypes) {
-		t.Errorf("the events of demo are %v, want %v", got, labelUpdateTypes)
+		log.armed.Store(false)
+		if out := w.record(t, c.slug, c.kind, "d1", c.event, c.body); out != forge.OutcomeRelayed {
+			t.Errorf("%s: recorded again: outcome %q, want relayed", c.name, out)
+		}
+		if got := w.delivery(t, c.slug, "d1").Forge; got != c.kind {
+			t.Errorf("%s: the delivery's forge is %q, want %q", c.name, got, c.kind)
+		}
+		if got := types(w.eventsOf(t, "parley.forge.", c.slug)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: the events of %s are %v, want %v", c.name, c.slug, got, c.want)
+		}
 	}
 }
 

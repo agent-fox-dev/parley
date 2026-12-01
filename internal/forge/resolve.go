@@ -187,6 +187,29 @@ func forgeOf(t Target, settings Settings, host string) (ForgeKind, *ResolveError
 			host, t.KindSettingName(), t.SettingName())}
 }
 
+// targetForge is the forge of the target t of the workspace ws, decided by
+// Resolve's first checks in its order from the workspace's record and
+// settings alone: the target's API URL setting is valid, its remote URL
+// (git_url for origin, upstream_url for upstream) names a repository, and
+// forgeOf decides the forge. False when one of them fails. Unlike Resolve
+// it needs no default API URL and reads no credential, so that it may
+// answer an unauthenticated caller: it reads no secret and sends nothing.
+func targetForge(ws workspace.Workspace, t Target, settings Settings) (ForgeKind, bool) {
+	remote := ws.GitURL
+	if t == TargetUpstream {
+		remote = ws.UpstreamURL
+	}
+	if CheckAPIURL(settings.For(t)) != nil || remote == nil {
+		return KindUnknown, false
+	}
+	repo, ok := ParseRemote(*remote)
+	if !ok {
+		return KindUnknown, false
+	}
+	kind, err := forgeOf(t, settings, repo.Host)
+	return kind, err == nil
+}
+
 // CheckAPIURL accepts "", which means the default, and an absolute https
 // URL with a host and without user information, query or fragment. It is
 // the rule the settings route stores the value by, checked again at use

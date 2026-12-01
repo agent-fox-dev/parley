@@ -16,10 +16,11 @@ const DeliveryRetention = 7 * 24 * time.Hour
 
 // deliveryItem is a delivery as the delivery log lists it.
 type deliveryItem struct {
-	DeliveryID string    `json:"delivery_id"`
-	Forge      ForgeKind `json:"forge"`
-	Event      string    `json:"event"`
-	Action     string    `json:"action"`
+	DeliveryID string `json:"delivery_id"`
+	// Forge is the registered name of the forge that took the delivery.
+	Forge  ForgeKind `json:"forge"`
+	Event  string    `json:"event"`
+	Action string    `json:"action"`
 	// Target is null when the payload named neither of the workspace's
 	// repositories.
 	Target     *Target      `json:"target"`

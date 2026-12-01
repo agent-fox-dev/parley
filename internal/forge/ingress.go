@@ -1,19 +1,19 @@
 package forge
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
 // IngressPattern is the pattern, in http.ServeMux syntax, the ingress is
@@ -25,19 +25,9 @@ const IngressPattern = "POST /hooks/forge/{slug}"
 // maxDeliveryBytes is the largest delivery body the ingress reads.
 const maxDeliveryBytes = 1 << 20
 
-// maxDeliveryIDBytes is the longest delivery id the ingress takes.
+// maxDeliveryIDBytes is the longest delivery id a forge's webhook scheme
+// takes, which the refusal of a longer one names.
 const maxDeliveryIDBytes = 255
-
-// The headers a delivery is told apart and authenticated by.
-const (
-	headerGitHubSignature = "X-Hub-Signature-256"
-	headerGitHubDelivery  = "X-GitHub-Delivery"
-	headerGitHubEvent     = "X-GitHub-Event"
-	headerGitLabToken     = "X-Gitlab-Token"
-	headerGitLabEvent     = "X-Gitlab-Event"
-	headerGitLabUUID      = "X-Gitlab-Event-UUID"
-	headerIdempotencyKey  = "Idempotency-Key"
-)
 
 // The ingress's refusals. A workspace that cannot receive deliveries, for
 // whatever reason, and a delivery that is not proven, for whatever reason,
@@ -54,12 +44,14 @@ var (
 )
 
 // Ingress is the handler of the forge webhook deliveries of every
-// workspace, which the hub mounts under IngressPattern. It authenticates a
-// delivery by the workspace's webhook secret alone, read on every request,
-// and answers in a fixed order: the workspace, the scheme and its
-// credential, the body, the delivery id and event name, then the outcome
-// of recording it. It never calls the forge, and logs neither the body,
-// the signature, the token nor the secret.
+// workspace, which the hub mounts under IngressPattern. A delivery is the
+// registered forge's whose webhook scheme recognises its headers, the
+// workspace's own forges asked first, and is proven by that forge's rules
+// against the workspace's webhook secret alone, read on every request. It
+// answers in a fixed order: the workspace, the forge and its credential,
+// the body, the delivery id and event name, then the outcome of recording
+// it. It never calls the forge, and logs neither the body, the signature,
+// the token nor the secret.
 func (c *Component) Ingress() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		outcome, err := c.ingest(r)
@@ -114,43 +106,77 @@ func (c *Component) ingest(r *http.Request) (Outcome, error) {
 		return "", errNoIngress
 	}
 
-	signatures, tokens := r.Header.Values(headerGitHubSignature), r.Header.Values(headerGitLabToken)
-	var kind ForgeKind
-	switch {
-	case len(signatures) > 0:
-		kind = KindGitHub
-	case len(tokens) > 0:
-		kind = KindGitLab
-		// A GitLab token is checked before the body is read, so that an
-		// unproven caller cannot make the hub read a megabyte.
-		if len(tokens) != 1 || !sameSecret(tokens[0], key) {
+	f, ok := deliveryForge(ws, c.settings(ws), r.Header)
+	if !ok {
+		return "", errUnauthenticated
+	}
+	scheme := f.Webhook
+	// A scheme that authenticates by its headers alone is verified before
+	// the body is read, so that an unproven caller cannot make the hub read
+	// a megabyte; what the headers say of the id and the event name is
+	// answered only after the body, as for every scheme.
+	if scheme.HeaderOnly() {
+		if _, err := scheme.Verify(r.Header, nil, key); errors.Is(err, issuex.ErrDeliveryUnverified) {
 			return "", errUnauthenticated
 		}
-	default:
-		return "", errUnauthenticated
 	}
 
 	body, err := readDelivery(r)
 	if err != nil {
 		return "", err
 	}
-	if kind == KindGitHub {
-		mac := hmac.New(sha256.New, []byte(key))
-		mac.Write(body)
-		want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		if len(signatures) != 1 || !hmac.Equal([]byte(signatures[0]), []byte(want)) {
-			return "", errUnauthenticated
-		}
-	}
-
-	id, eventName := deliveryHeaders(r.Header, kind)
-	if !validDeliveryID(id) {
+	d, err := scheme.Verify(r.Header, body, key)
+	var refused *issuex.DeliveryError
+	switch {
+	case err == nil:
+	case errors.Is(err, issuex.ErrDeliveryUnverified):
+		return "", errUnauthenticated
+	case errors.As(err, &refused) && refused.Field == "event":
+		return "", errDeliveryEvent
+	default:
 		return "", errDeliveryID
 	}
-	if eventName == "" {
-		return "", errDeliveryEvent
+	return c.RecordDelivery(ctx, slug, ForgeKind(f.Name), d.ID, d.Event, body)
+}
+
+// deliveryForge is the registered forge whose webhook scheme recognises the
+// headers h of a delivery to ws. The forges resolved for the workspace's
+// origin and, in carry-patch mode, its upstream are asked first, since
+// several forges send the same header and only the workspace knows which
+// one it is on; then every registered forge in registration order. A forge
+// without a webhook scheme recognises nothing. False when none recognises
+// the headers.
+func deliveryForge(ws workspace.Workspace, settings Settings, h http.Header) (issuex.Forge, bool) {
+	targets := []Target{TargetOrigin}
+	if ws.Mode == workspace.ModeCarryPatch {
+		targets = append(targets, TargetUpstream)
 	}
-	return c.RecordDelivery(ctx, slug, kind, id, eventName, body)
+	var first []ForgeKind
+	for _, t := range targets {
+		if kind, ok := targetForge(ws, t, settings); ok {
+			first = append(first, kind)
+		}
+	}
+	forges := registered()
+	// A stable sort keeps registration order among the forges asked later.
+	slices.SortStableFunc(forges, func(a, b issuex.Forge) int {
+		return askedAt(first, ForgeKind(a.Name)) - askedAt(first, ForgeKind(b.Name))
+	})
+	for _, f := range forges {
+		if f.Webhook.Recognises(h) {
+			return f, true
+		}
+	}
+	return issuex.Forge{}, false
+}
+
+// askedAt is the place of kind among the forges asked first, past them
+// when it is not one of them.
+func askedAt(first []ForgeKind, kind ForgeKind) int {
+	if i := slices.Index(first, kind); i >= 0 {
+		return i
+	}
+	return len(first)
 }
 
 // readDelivery reads the body of a delivery, refusing one over
@@ -168,39 +194,4 @@ func readDelivery(r *http.Request) ([]byte, error) {
 		return nil, errDeliveryTooBig
 	}
 	return body, nil
-}
-
-// deliveryHeaders are the delivery id and the event name of a delivery of
-// the forge kind, each the first value of its header. A GitLab delivery's
-// id is its Idempotency-Key, or its event UUID when it has none.
-func deliveryHeaders(h http.Header, kind ForgeKind) (id, eventName string) {
-	if kind == KindGitHub {
-		return h.Get(headerGitHubDelivery), h.Get(headerGitHubEvent)
-	}
-	if values := h.Values(headerIdempotencyKey); len(values) > 0 {
-		return values[0], h.Get(headerGitLabEvent)
-	}
-	return h.Get(headerGitLabUUID), h.Get(headerGitLabEvent)
-}
-
-// validDeliveryID reports whether id is 1 to maxDeliveryIDBytes characters,
-// each from space to ~.
-func validDeliveryID(id string) bool {
-	if id == "" || len(id) > maxDeliveryIDBytes {
-		return false
-	}
-	for i := range len(id) {
-		if id[i] < ' ' || id[i] > '~' {
-			return false
-		}
-	}
-	return true
-}
-
-// sameSecret compares a GitLab token with the secret in constant time,
-// lengths included: their digests, unlike the values, are of one length,
-// which subtle.ConstantTimeCompare would otherwise answer at once.
-func sameSecret(token, key string) bool {
-	a, b := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(key))
-	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
 }

@@ -26,11 +26,13 @@ type Delivery struct {
 	Seq int64
 	// DeliveryID is the forge's id of the delivery, unique per workspace.
 	DeliveryID string
-	Forge      ForgeKind
+	// Forge is the registered name of the forge that took the delivery;
+	// the github and gitlab of earlier deliveries are such names too.
+	Forge ForgeKind
 	// Event is the delivery's event name, cut to 64 bytes.
 	Event string
-	// Action is the payload's action, cut to 64 bytes; "" when it names
-	// none.
+	// Action is the action of the first forge-neutral event the forge
+	// reduced the payload to, cut to 64 bytes; "" when there is none.
 	Action string
 	// Target is the workspace's repository the payload names, nil for
 	// neither.
@@ -113,9 +115,10 @@ var errWorkspaceGone = errors.New("the workspace does not exist")
 // hold the handler forever.
 const recordTimeout = 30 * time.Second
 
-// RecordDelivery reduces a verified delivery of the workspace slug, of the
-// forge kind, with the forge's delivery id, its event name and raw body,
-// and records it with the events it relays, in one store transaction:
+// RecordDelivery reduces a verified delivery of the workspace slug, taken
+// by the forge registered under the name kind, with the forge's delivery
+// id, its event name and raw body, and records it under that name with
+// the events it relays, in one store transaction:
 // either both are stored or neither is. A delivery id the workspace has
 // already recorded is answered OutcomeDuplicate, with nothing written;
 // concurrent copies of one delivery are told apart by the table's unique
