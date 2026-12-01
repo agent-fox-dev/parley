@@ -398,6 +398,9 @@ func TestMCP_SaysAtStartHowManyToolsItServesAndWhatCodeModeCosts(t *testing.T) {
 			if hasCodeMode != (row.name == "with code mode") {
 				t.Errorf("the session serves code_mode: %v", hasCodeMode)
 			}
+			// The process writes the line before it serves, but the copy of
+			// its stderr into the buffer runs on its own and may come later.
+			hubtest.Eventually(t, "the first line of stderr", func() bool { return strings.Contains(p.stderr.String(), "\n") })
 			first, _, _ := strings.Cut(p.stderr.String(), "\n")
 			var line struct {
 				Tools *int `json:"tools"`
