@@ -72,9 +72,7 @@ func (s *Service) RegisterBranchMoveObserver(o BranchMoveObserver) {
 	if o == nil {
 		return
 	}
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
-	s.moveObservers = append(s.moveObservers, o)
+	s.moveObservers.Add(o)
 }
 
 // NotifyBranchMove tells every registered observer of m, once each, in the
@@ -83,10 +81,7 @@ func (s *Service) RegisterBranchMoveObserver(o BranchMoveObserver) {
 // observer's error is logged with the workspace and the branch, and the
 // remaining observers are told all the same.
 func (s *Service) NotifyBranchMove(ctx context.Context, m BranchMove) {
-	s.moveMu.RLock()
-	observers := slices.Clone(s.moveObservers)
-	s.moveMu.RUnlock()
-	for _, o := range observers {
+	for _, o := range s.moveObservers.All() {
 		if err := o.BranchMoved(ctx, m); err != nil {
 			s.deps.Logger.Error("workspace branch-move observer failed", "slug", m.Workspace, "branch", m.Branch,
 				"cause", m.Cause, "error", err)

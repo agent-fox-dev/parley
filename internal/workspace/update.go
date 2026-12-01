@@ -445,18 +445,13 @@ func (s *Service) RegisterUpdateObserver(o UpdateObserver) {
 	if o == nil {
 		return
 	}
-	s.updatedMu.Lock()
-	defer s.updatedMu.Unlock()
-	s.updateObservers = append(s.updateObservers, o)
+	s.updateObservers.Add(o)
 }
 
 // notifyUpdate tells the update observers that the workspace before is
 // after now, outside any transaction.
 func (s *Service) notifyUpdate(ctx context.Context, before, after Workspace) {
-	s.updatedMu.RLock()
-	observers := slices.Clone(s.updateObservers)
-	s.updatedMu.RUnlock()
-	for _, o := range observers {
+	for _, o := range s.updateObservers.All() {
 		if err := o(ctx, before, after); err != nil {
 			s.deps.Logger.Error("workspace update observer failed", "slug", after.Slug, "error", err)
 		}

@@ -133,15 +133,11 @@ type Service struct {
 	stepMu    sync.RWMutex
 	postClone map[string]PostCloneStep
 
-	clonedMu       sync.RWMutex
-	cloneObservers []CloneObserver
+	cloneObservers store.Registry[CloneObserver]
 	// updateObservers are told of every committed update of a workspace
 	// (RegisterUpdateObserver).
-	updatedMu       sync.RWMutex
-	updateObservers []UpdateObserver
-
-	moveMu        sync.RWMutex
-	moveObservers []BranchMoveObserver
+	updateObservers store.Registry[UpdateObserver]
+	moveObservers   store.Registry[BranchMoveObserver]
 
 	excludeMu       sync.RWMutex
 	excludeProvider ExcludedBranchProvider
