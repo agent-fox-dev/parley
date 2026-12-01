@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
@@ -44,82 +45,11 @@ const (
 	other = "other"
 )
 
-// clock is a settable clock for the hub and the webhook component, starting
-// on a whole second. Its timers fire only when advance reaches them, so that
-// no test waits for real time to pass.
-type clock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers map[*clockTimer]bool
-}
-
-func newClock() *clock {
-	return &clock{now: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC), timers: map[*clockTimer]bool{}}
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// NewTimer returns a timer that fires once advance has brought the clock d
-// from now, at once when d is not positive.
-func (c *clock) NewTimer(d time.Duration) event.Timer {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	t := &clockTimer{clock: c, at: c.now.Add(d), c: make(chan time.Time, 1)}
-	if d <= 0 {
-		t.c <- c.now
-	} else {
-		c.timers[t] = true
-	}
-	return t
-}
-
-// advance moves the clock d forward and fires the timers then due.
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	for t := range c.timers {
-		if !t.at.After(c.now) {
-			delete(c.timers, t)
-			t.c <- c.now
-		}
-	}
-}
-
-// armed reports whether a timer waits for the clock to reach at.
-func (c *clock) armed(at time.Time) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for t := range c.timers {
-		if t.at.Equal(at) {
-			return true
-		}
-	}
-	return false
-}
-
-type clockTimer struct {
-	clock *clock
-	at    time.Time
-	c     chan time.Time
-}
-
-func (t *clockTimer) C() <-chan time.Time { return t.c }
-
-func (t *clockTimer) Stop() bool {
-	t.clock.mu.Lock()
-	defer t.clock.mu.Unlock()
-	pending := t.clock.timers[t]
-	delete(t.clock.timers, t)
-	return pending
-}
+// webhookStart is where a test's clock starts, on a whole second.
+var webhookStart = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
 // stamp is the clock's time as the hub writes a timestamp.
-func (c *clock) stamp() string { return c.Now().UTC().Truncate(time.Second).Format(time.RFC3339) }
+func (w *world) stamp() string { return w.clock.Now().UTC().Truncate(time.Second).Format(time.RFC3339) }
 
 // world is a hub with a secret key configured, on a settable clock, and the
 // seed: the user owner, with the API key ownerKey, owns the repositories
@@ -132,7 +62,7 @@ func (c *clock) stamp() string { return c.Now().UTC().Truncate(time.Second).Form
 // current run.
 type world struct {
 	*hubtest.Hub
-	clock    *clock
+	clock    *clocktest.Clock
 	log      *event.Component
 	hooks    *webhook.Component
 	metrics  *recorder
@@ -170,7 +100,7 @@ func newWorld(t *testing.T, opts options) *world {
 	t.Helper()
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	w := &world{clock: newClock(), metrics: &recorder{Recorder: metrics.Discard}, key: key}
+	w := &world{clock: clocktest.At(webhookStart), metrics: &recorder{Recorder: metrics.Discard}, key: key}
 	env := map[string]string{secret.EnvCurrentKey: base64.StdEncoding.EncodeToString(key)}
 	maps.Copy(env, opts.env)
 	w.Hub = hubtest.StartWith(t, hubtest.Config{
@@ -622,7 +552,7 @@ func (w *world) retrying(t *testing.T, id string, attempts int) deliveryRow {
 // in between would arm the timer past the attempt, where nothing fires it.
 func (w *world) waitsFor(at int64) bool {
 	due := timeAt(at)
-	return !due.After(w.clock.Now()) || w.clock.armed(due)
+	return !due.After(w.clock.Now()) || w.clock.ArmedAt(due)
 }
 
 // drive moves the clock step at a time, as time passing would, until cond
@@ -634,7 +564,7 @@ func (w *world) drive(t *testing.T, what string, step time.Duration, cond func()
 		if time.Now().After(deadline) {
 			t.Fatalf("drove the clock for 10 s waiting for %s", what)
 		}
-		w.clock.advance(step)
+		w.clock.Advance(step)
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -684,7 +614,7 @@ func (w *world) retryWhile(t *testing.T, id string, more func(next time.Time) bo
 		if !scheduled || !more(next) {
 			return next, scheduled
 		}
-		w.clock.advance(next.Sub(w.clock.Now()))
+		w.clock.Advance(next.Sub(w.clock.Now()))
 	}
 }
 

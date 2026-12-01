@@ -12,140 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // clockStart is where a fake clock starts unless the test sets another time.
 var clockStart = time.Date(2026, 11, 14, 9, 30, 15, 0, time.UTC)
-
-// fakeClock is a Clock whose time moves only when the test moves it. Its
-// timers fire when Advance or Set reaches them.
-type fakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*fakeTimer
-	// changed is closed and replaced whenever a timer is added, so that
-	// WaitTimers wakes up without polling.
-	changed chan struct{}
-}
-
-// fakeTimer is a timer of a fakeClock.
-type fakeTimer struct {
-	clock *fakeClock
-	at    time.Time
-	c     chan time.Time
-}
-
-// newFakeClock returns a fake clock set to now.
-func newFakeClock(now time.Time) *fakeClock {
-	return &fakeClock{now: now, changed: make(chan struct{})}
-}
-
-// Now returns the clock's time.
-func (f *fakeClock) Now() time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.now
-}
-
-// NewTimer returns a timer that fires once the clock reaches now + d; a
-// timer of d <= 0 fires at once.
-func (f *fakeClock) NewTimer(d time.Duration) Timer {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := &fakeTimer{clock: f, at: f.now.Add(d), c: make(chan time.Time, 1)}
-	if d <= 0 {
-		t.c <- f.now
-		return t
-	}
-	f.timers = append(f.timers, t)
-	close(f.changed)
-	f.changed = make(chan struct{})
-	return t
-}
-
-// C is the channel the timer fires on.
-func (t *fakeTimer) C() <-chan time.Time { return t.c }
-
-// Stop takes the timer off its clock; it reports whether the timer was still
-// pending.
-func (t *fakeTimer) Stop() bool {
-	f := t.clock
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i, p := range f.timers {
-		if p == t {
-			f.timers = append(f.timers[:i], f.timers[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
-// Set moves the clock to now and fires every timer that is then due.
-func (f *fakeClock) Set(now time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.now = now
-	pending := f.timers[:0]
-	for _, t := range f.timers {
-		if t.at.After(now) {
-			pending = append(pending, t)
-			continue
-		}
-		t.c <- now
-	}
-	f.timers = pending
-}
-
-// Advance moves the clock forward by d and fires every timer that is then
-// due.
-func (f *fakeClock) Advance(d time.Duration) { f.Set(f.Now().Add(d)) }
-
-// WaitTimers waits until at least n timers are pending on the clock, so that
-// a test advances it only once the code under test waits on it. It fails the
-// test after 5 s.
-func (f *fakeClock) WaitTimers(t testing.TB, n int) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		f.mu.Lock()
-		pending, changed := len(f.timers), f.changed
-		f.mu.Unlock()
-		if pending >= n {
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("%d timers pending after 5 s, want at least %d", pending, n)
-		}
-	}
-}
-
-// WaitTimerAt waits until a timer that fires at at is pending on the clock,
-// so that a test knows the code under test waits for that moment. It fails
-// the test after 5 s.
-func (f *fakeClock) WaitTimerAt(t testing.TB, at time.Time) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		f.mu.Lock()
-		armed, changed := false, f.changed
-		for _, p := range f.timers {
-			armed = armed || p.at.Equal(at)
-		}
-		f.mu.Unlock()
-		if armed {
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("no timer for %v pending after 5 s", at)
-		}
-	}
-}
 
 // openStore opens the store of dir with the job table, closing it when the
 // test ends.
@@ -166,7 +38,7 @@ func openStore(t testing.TB, dir string) *store.Store {
 type testQueue struct {
 	*Queue
 	st    *store.Store
-	clock *fakeClock
+	clock *clocktest.Clock
 	// dir is the directory of the store.
 	dir string
 }
@@ -174,11 +46,11 @@ type testQueue struct {
 // newTestQueue returns a queue over a new store in t.TempDir().
 func newTestQueue(t testing.TB) *testQueue {
 	t.Helper()
-	return queueIn(t, t.TempDir(), newFakeClock(clockStart))
+	return queueIn(t, t.TempDir(), clocktest.At(clockStart))
 }
 
 // queueIn returns a queue over the store of dir, on clock.
-func queueIn(t testing.TB, dir string, clock *fakeClock) *testQueue {
+func queueIn(t testing.TB, dir string, clock *clocktest.Clock) *testQueue {
 	t.Helper()
 	st := openStore(t, dir)
 	q := &testQueue{Queue: New(Deps{Store: st, Clock: clock, NoWake: true}), st: st, clock: clock, dir: dir}

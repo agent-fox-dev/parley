@@ -63,13 +63,13 @@ func TestRetry_WaitsLongerAfterEachFailureUntilADayAfterTheFirstAttempt(t *testi
 			return
 		}
 		if n <= len(retryWaits) {
-			w.clock.advance(next.Sub(w.clock.Now()) - time.Second)
+			w.clock.Advance(next.Sub(w.clock.Now()) - time.Second)
 			time.Sleep(20 * time.Millisecond)
 			if got := len(in.requests()); got != n {
 				t.Fatalf("a second before attempt %d is due the receiver got %d requests, want %d", n+1, got, n)
 			}
 		}
-		w.clock.advance(next.Sub(w.clock.Now()))
+		w.clock.Advance(next.Sub(w.clock.Now()))
 	}
 }
 
@@ -78,9 +78,9 @@ func TestRetry_CountsTheWaitFromTheEndOfTheFailedAttemptToTheNanosecond(t *testi
 	w := newWorld(t, options{toml: insecure})
 	// The attempt starts 900 ms into a second and the receiver takes 600 ms
 	// to answer it.
-	w.clock.advance(900 * time.Millisecond)
+	w.clock.Advance(900 * time.Millisecond)
 	in := newInbox(t, func(d delivered, _ <-chan struct{}) int {
-		w.clock.advance(600 * time.Millisecond)
+		w.clock.Advance(600 * time.Millisecond)
 		return http.StatusInternalServerError
 	})
 	id := w.subscribe(t, demo, map[string]any{"url": in.url(), "types": testTypes})
@@ -91,12 +91,12 @@ func TestRetry_CountsTheWaitFromTheEndOfTheFailedAttemptToTheNanosecond(t *testi
 	if next := timeAt(d.nextAttemptAt.Int64); !next.Equal(ended.Add(10 * time.Second)) {
 		t.Fatalf("an attempt that failed at %s schedules the next at %s, want 10 s later", ended.Format(time.RFC3339Nano), next.Format(time.RFC3339Nano))
 	}
-	w.clock.advance(10*time.Second - time.Millisecond)
+	w.clock.Advance(10*time.Second - time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
 	if got := len(in.requests()); got != 1 {
 		t.Fatalf("a millisecond before the retry is due the receiver got %d requests, want 1", got)
 	}
-	w.clock.advance(time.Millisecond)
+	w.clock.Advance(time.Millisecond)
 	w.retrying(t, id, 2)
 }
 
@@ -217,7 +217,7 @@ func TestRecovery_ASuccessClearsFailingSinceAndMakesTheSubscriptionActive(t *tes
 		{"an active subscription after two failed attempts", "active", func(t *testing.T, w *world, id string) deliveryRow {
 			w.emit(t, demo, "parley.test.one", "")
 			d := w.retrying(t, id, 1)
-			w.clock.advance(timeAt(d.nextAttemptAt.Int64).Sub(w.clock.Now()))
+			w.clock.Advance(timeAt(d.nextAttemptAt.Int64).Sub(w.clock.Now()))
 			return w.retrying(t, id, 2)
 		}},
 		{"a failing subscription with the next event pending", "failing", func(t *testing.T, w *world, id string) deliveryRow {
@@ -240,7 +240,7 @@ func TestRecovery_ASuccessClearsFailingSinceAndMakesTheSubscriptionActive(t *tes
 			events := w.webhookEvents(t)
 
 			receiver.set(http.StatusOK)
-			w.clock.advance(timeAt(d.nextAttemptAt.Int64).Sub(w.clock.Now()))
+			w.clock.Advance(timeAt(d.nextAttemptAt.Int64).Sub(w.clock.Now()))
 			hubtest.Eventually(t, "the pending delivery to succeed", func() bool { return w.settled(t, id) })
 			if r := w.row(t, id); r.state != "active" || r.failingSince.Valid || r.lastStatus.String != "succeeded" {
 				t.Errorf("after the success the subscription is %+v, want active, no failing_since, last_status succeeded", r)
@@ -274,7 +274,7 @@ func TestDisable_SwitchesOffASubscriptionFailingForThreeDays(t *testing.T) {
 			end := since.Add(72 * time.Hour)
 
 			w.retryWhile(t, id, func(next time.Time) bool { return next.Before(end.Add(-time.Second)) })
-			w.clock.advance(end.Add(-time.Second).Sub(w.clock.Now()))
+			w.clock.Advance(end.Add(-time.Second).Sub(w.clock.Now()))
 			time.Sleep(20 * time.Millisecond)
 			if r := w.row(t, id); r.state != "failing" {
 				t.Fatalf("a second before three days of failing the subscription is %+v, want failing", r)
@@ -292,7 +292,7 @@ func TestDisable_SwitchesOffASubscriptionFailingForThreeDays(t *testing.T) {
 				}
 			}
 
-			w.clock.advance(check.Sub(w.clock.Now()))
+			w.clock.Advance(check.Sub(w.clock.Now()))
 			hubtest.Eventually(t, "the subscription to be disabled", func() bool { return w.row(t, id).state == "disabled" })
 			for _, d := range w.deliveries(t, id) {
 				if d.status == "pending" || d.nextAttemptAt.Valid || d.id == pending && d.status != "failed" {
@@ -310,7 +310,7 @@ func TestDisable_SwitchesOffASubscriptionFailingForThreeDays(t *testing.T) {
 			}
 
 			sent := len(in.requests())
-			w.clock.advance(3 * time.Hour)
+			w.clock.Advance(3 * time.Hour)
 			time.Sleep(20 * time.Millisecond)
 			if n := len(in.requests()); n != sent {
 				t.Errorf("the receiver got %d requests after the disabling, want none", n-sent)
@@ -427,7 +427,7 @@ func TestSwitchOff_EndsThePendingDeliveryAndSendsNothingMore(t *testing.T) {
 	}
 
 	w.emit(t, demo, "parley.test.two", "")
-	w.clock.advance(2 * time.Hour)
+	w.clock.Advance(2 * time.Hour)
 	time.Sleep(20 * time.Millisecond)
 	if n := len(in.requests()); n != 1 {
 		t.Errorf("the receiver got %d requests, want the one before the switch-off", n)

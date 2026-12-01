@@ -12,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/clock"
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 )
 
 // The order, status filter, workspace and pages of List are those of the
@@ -97,7 +100,7 @@ func TestRun_StartsAQueuedJobWithinFiveSeconds(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
 			st := openStore(t, t.TempDir())
-			q := New(Deps{Store: st, Clock: SystemClock(time.Now), NoWake: noWake})
+			q := New(Deps{Store: st, Clock: clock.System(time.Now), NoWake: noWake})
 			h := newScriptedHandler(false)
 			q.Register("probe", h)
 			stopped := make(chan struct{})
@@ -136,7 +139,7 @@ func TestRun_ClaimsAJobWhoseWakeCameBeforeItsTransactionCommitted(t *testing.T) 
 	st := openStore(t, t.TempDir())
 	// The clock's timers fire only when the test advances it, which it
 	// never does: the wake of the enqueue is the one way to a pass.
-	clock := newFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	clock := clocktest.At(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	q := New(Deps{Store: st, Clock: clock})
 	h := newScriptedHandler(false)
 	q.Register("probe", h)

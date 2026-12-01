@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/scrub"
 	"github.com/agent-fox-dev/parley/internal/server"
@@ -26,111 +27,6 @@ import (
 
 // clockStart is where a fake clock starts unless the test sets another time.
 var clockStart = time.Date(2026, 11, 14, 9, 30, 15, 0, time.UTC)
-
-// fakeClock is a Clock whose time moves only when the test moves it. Its
-// timers fire when Advance or Set reaches them.
-type fakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*fakeTimer
-	// changed is closed and replaced whenever a timer is added, so that
-	// WaitTimers wakes up without polling.
-	changed chan struct{}
-}
-
-// fakeTimer is a timer of a fakeClock.
-type fakeTimer struct {
-	clock *fakeClock
-	at    time.Time
-	c     chan time.Time
-}
-
-// newFakeClock returns a fake clock set to now.
-func newFakeClock(now time.Time) *fakeClock {
-	return &fakeClock{now: now, changed: make(chan struct{})}
-}
-
-// Now returns the clock's time.
-func (f *fakeClock) Now() time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.now
-}
-
-// NewTimer returns a timer that fires once the clock reaches now + d; a
-// timer of d <= 0 fires at once.
-func (f *fakeClock) NewTimer(d time.Duration) Timer {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := &fakeTimer{clock: f, at: f.now.Add(d), c: make(chan time.Time, 1)}
-	if d <= 0 {
-		t.c <- f.now
-		return t
-	}
-	f.timers = append(f.timers, t)
-	close(f.changed)
-	f.changed = make(chan struct{})
-	return t
-}
-
-// C is the channel the timer fires on.
-func (t *fakeTimer) C() <-chan time.Time { return t.c }
-
-// Stop takes the timer off its clock; it reports whether the timer was still
-// pending.
-func (t *fakeTimer) Stop() bool {
-	f := t.clock
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i, p := range f.timers {
-		if p == t {
-			f.timers = append(f.timers[:i], f.timers[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
-// Set moves the clock to now and fires every timer that is then due.
-func (f *fakeClock) Set(now time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.now = now
-	pending := f.timers[:0]
-	for _, t := range f.timers {
-		if t.at.After(now) {
-			pending = append(pending, t)
-			continue
-		}
-		t.c <- now
-	}
-	f.timers = pending
-}
-
-// Advance moves the clock forward by d and fires every timer that is then
-// due.
-func (f *fakeClock) Advance(d time.Duration) { f.Set(f.Now().Add(d)) }
-
-// WaitTimers waits until at least n timers are pending on the clock, so that
-// a test advances it only once the code under test waits on it. It fails the
-// test after 5 s.
-func (f *fakeClock) WaitTimers(t testing.TB, n int) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		f.mu.Lock()
-		pending, changed := len(f.timers), f.changed
-		f.mu.Unlock()
-		if pending >= n {
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("%d timers pending after 5 s, want at least %d", pending, n)
-		}
-	}
-}
 
 // testRowsStep creates the table the tests write their state changes to,
 // beside the events that report them.
@@ -150,7 +46,7 @@ type fixture struct {
 	t        testing.TB
 	dir      string
 	store    *store.Store
-	clock    *fakeClock
+	clock    *clocktest.Clock
 	scrubber *scrub.Scrubber
 	identity *identity.Service
 	access   *access.Service
@@ -175,7 +71,7 @@ type fixture struct {
 // test ends.
 func newFixture(t testing.TB, opts ...func(*Deps)) *fixture {
 	t.Helper()
-	f := &fixture{t: t, dir: t.TempDir(), clock: newFakeClock(clockStart), scrubber: scrub.New(), opts: opts}
+	f := &fixture{t: t, dir: t.TempDir(), clock: clocktest.At(clockStart), scrubber: scrub.New(), opts: opts}
 	f.open()
 	return f
 }

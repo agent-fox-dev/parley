@@ -77,12 +77,12 @@ func TestRestart_ResumesEachSubscriptionWhereTheStopLeftIt(t *testing.T) {
 
 	// A delivery scheduled before the stop waits for its next attempt.
 	due := timeAt(pending.nextAttemptAt.Int64)
-	hubtest.Eventually(t, "the restarted loop to wait for the scheduled attempt", func() bool { return w.clock.armed(due) })
+	hubtest.Eventually(t, "the restarted loop to wait for the scheduled attempt", func() bool { return w.clock.ArmedAt(due) })
 	if n := len(retried.requests()); n != 1 {
 		t.Fatalf("before %s the receiver got %d requests, want the 1 before the restart", due, n)
 	}
 	flaky.set(http.StatusOK)
-	w.clock.advance(due.Sub(w.clock.Now()))
+	w.clock.Advance(due.Sub(w.clock.Now()))
 	hubtest.Eventually(t, "the scheduled subscription to deliver every event", func() bool { return w.settled(t, scheduled) })
 	if ds := w.deliveries(t, scheduled); len(ds) != 2 || ds[0].id != pending.id || ds[0].attempts != 2 || ds[0].status != "succeeded" {
 		t.Errorf("delivery records = %+v, want %s succeeded at its second attempt, then the next event's", ds, pending.id)
@@ -174,7 +174,7 @@ func TestRemoveWorkspace_DeletesItsSubscriptionsInTheRemovalTransaction(t *testi
 			// retry of the removed pending delivery.
 			sent := len(delivering.requests()) + len(failing.requests())
 			w.emit(t, demo, "parley.test.two", "")
-			w.clock.advance(time.Hour)
+			w.clock.Advance(time.Hour)
 			seq := w.emit(t, other, "parley.test.two", "")
 			hubtest.Eventually(t, "the subscription of other to deliver its next event", func() bool { return slices.Contains(elsewhere.seqs(), seq) })
 			time.Sleep(20 * time.Millisecond)

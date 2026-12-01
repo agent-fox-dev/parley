@@ -20,35 +20,11 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
-	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/secret"
 	"github.com/agent-fox-dev/parley/internal/webhook"
 )
-
-// webhookClock is the controlled clock of an event webhook flow, the hub's
-// and the webhook component's: it moves only when the test advances it, and
-// a timer fires when the clock reaches it, at once when it is due already.
-type webhookClock struct{ *hubtest.JobClock }
-
-func (c webhookClock) NewTimer(d time.Duration) event.Timer {
-	if d <= 0 {
-		t := make(firedTimer, 1)
-		t <- c.Now()
-		return t
-	}
-	return c.JobClock.NewTimer(d)
-}
-
-// advanceTo moves the clock on to at.
-func (c webhookClock) advanceTo(at time.Time) { c.Advance(at.Sub(c.Now())) }
-
-// firedTimer is a timer that has fired already.
-type firedTimer chan time.Time
-
-func (t firedTimer) C() <-chan time.Time { return t }
-func (t firedTimer) Stop() bool          { return false }
 
 // received is one request a receiver got, and the status it answered.
 type received struct {
@@ -116,14 +92,14 @@ func verifies(req received, secret string) bool {
 // dev owns.
 type webhookFlow struct {
 	*identityHub
-	clock webhookClock
+	clock *hubtest.JobClock
 	key   string
 }
 
 func startWebhookFlow(t *testing.T) *webhookFlow {
 	t.Helper()
 	start := time.Now().UTC().Truncate(time.Second)
-	clock := webhookClock{hubtest.NewJobClock(func() time.Time { return start })}
+	clock := hubtest.NewClock(start)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	h := hubtest.StartWith(t, hubtest.Config{
@@ -210,7 +186,7 @@ func (f *webhookFlow) retryWhile(t *testing.T, id string, more func(next time.Ti
 		if !scheduled || !more(next) {
 			return
 		}
-		f.clock.advanceTo(next)
+		f.clock.Set(next)
 	}
 	t.Fatalf("moved the clock through 500 attempts of %s", id)
 }
@@ -383,11 +359,11 @@ func TestWebhook_AReceiverStaysDownTheSubscriptionIsDisabledAndTheDeveloperBring
 	// Three days after the first failure, and the minute of the check.
 	end := since.Add(72 * time.Hour)
 	f.retryWhile(t, id, func(next time.Time) bool { return next.Before(end.Add(-time.Second)) })
-	f.clock.advanceTo(end.Add(-time.Second))
+	f.clock.Set(end.Add(-time.Second))
 	time.Sleep(20 * time.Millisecond)
 	check := end.Add(61 * time.Second)
 	f.retryWhile(t, id, func(next time.Time) bool { return next.Before(check) })
-	f.clock.advanceTo(check)
+	f.clock.Set(check)
 	eventually(t, 10*time.Second, "the subscription to be disabled", func() bool {
 		return f.webhook(t, "get", "demo", id).json(t)["state"] == "disabled"
 	})

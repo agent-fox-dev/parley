@@ -209,7 +209,7 @@ func TestRedeliver_SendsTheEventOnceMoreUnderItsDeliveryID(t *testing.T) {
 			first := in.requests()[0]
 			row, rows := w.row(t, id), w.configured(t)
 			counted := w.metrics.deliveries(tc.result)
-			w.clock.advance(time.Minute)
+			w.clock.Advance(time.Minute)
 			a.set(tc.now)
 
 			status, raw := w.Call(t, http.MethodPost, redeliverPath(id, original.id), w.ownerKey, nil)
@@ -219,9 +219,9 @@ func TestRedeliver_SendsTheEventOnceMoreUnderItsDeliveryID(t *testing.T) {
 			got := decode(t, raw)
 			if got["id"] != original.id || got["attempts"] != float64(original.attempts+1) || got["status"] != tc.status ||
 				got["response_code"] != float64(tc.now) || got["error"] != nil ||
-				got["last_attempt_at"] != w.clock.stamp() || got["next_attempt_at"] != nil {
+				got["last_attempt_at"] != w.stamp() || got["next_attempt_at"] != nil {
 				t.Errorf("record = %v, want id %s, %d attempts, %s with code %d, last attempt %s, no next attempt",
-					got, original.id, original.attempts+1, tc.status, tc.now, w.clock.stamp())
+					got, original.id, original.attempts+1, tc.status, tc.now, w.stamp())
 			}
 			reqs := in.requests()
 			last := reqs[len(reqs)-1]
@@ -240,7 +240,7 @@ func TestRedeliver_SendsTheEventOnceMoreUnderItsDeliveryID(t *testing.T) {
 			}
 
 			stored := w.deliveries(t, id)[0]
-			w.clock.advance(time.Hour)
+			w.clock.Advance(time.Hour)
 			if got := w.deliveries(t, id)[0]; got != stored || got.status == "pending" || got.nextAttemptAt.Valid {
 				t.Errorf("an hour later the delivery is %+v, want it ended as %+v", got, stored)
 			}
@@ -280,7 +280,7 @@ func TestRedeliver_RefusesWhatCannotBeSentAgain(t *testing.T) {
 		return pid
 	}
 	pingID, otherDelivery := ping(id), ping(otherID)
-	w.clock.advance(time.Hour)
+	w.clock.Advance(time.Hour)
 	a.set(http.StatusInternalServerError)
 	kept := w.emit(t, demo, "parley.test.kept", "")
 	pending := w.retrying(t, id, 1)
@@ -415,7 +415,7 @@ func TestSigning_SendsNothingWhileTheSecretCannotBeOpened(t *testing.T) {
 	e1 := w.emit(t, demo, "parley.test.event", "")
 	hubtest.Eventually(t, "the loop to wait for the secret", func() bool {
 		ds := w.deliveries(t, id)
-		return len(ds) == 2 && ds[1].seq == e1 && w.clock.armed(w.clock.Now().Add(time.Minute))
+		return len(ds) == 2 && ds[1].seq == e1 && w.clock.ArmedAt(w.clock.Now().Add(time.Minute))
 	})
 	if ds := w.deliveries(t, id); ds[1].status != "pending" || ds[1].attempts != 0 {
 		t.Errorf("the delivery of e1 = %+v, want pending without an attempt", ds[1])
@@ -454,7 +454,7 @@ func TestSigning_SendsNothingWhileTheSecretCannotBeOpened(t *testing.T) {
 	}
 
 	keysOff.Store(0)
-	w.clock.advance(time.Minute)
+	w.clock.Advance(time.Minute)
 	hubtest.Eventually(t, "e1 to be delivered once the key is back", func() bool { return w.settled(t, id) })
 	if got := in.seqs(); !reflect.DeepEqual(got, []int64{e0, e1}) {
 		t.Errorf("the receiver got seqs %v, want %d then %d once", got, e0, e1)

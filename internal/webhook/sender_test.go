@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/buildinfo"
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
@@ -35,32 +36,6 @@ const (
 	testDelivery = "3f0c8f5e-2b1a-4c47-9d6e-8a0b1c2d3e4f"
 	testSecret   = "whsec_00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 )
-
-// senderClock is a clock whose time moves only when the test moves it.
-type senderClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newSenderClock() *senderClock {
-	return &senderClock{now: time.Date(2026, 11, 19, 8, 30, 15, 0, time.UTC)}
-}
-
-func (c *senderClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *senderClock) NewTimer(d time.Duration) event.Timer {
-	return event.SystemClock(nil).NewTimer(d)
-}
-
-func (c *senderClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
 
 // hosts answers host names from a list the test changes; a name it does not
 // list does not resolve.
@@ -115,13 +90,13 @@ func (r *dials) handed() []string {
 // system's).
 type bench struct {
 	component *Component
-	clock     *senderClock
+	clock     *clocktest.Clock
 	hosts     *hosts
 	dials     *dials
 }
 
 func newBench(settings Settings, roots *x509.CertPool) *bench {
-	b := &bench{component: &Component{}, clock: newSenderClock(), hosts: &hosts{}, dials: &dials{}}
+	b := &bench{component: &Component{}, clock: clocktest.At(time.Date(2026, 11, 19, 8, 30, 15, 0, time.UTC)), hosts: &hosts{}, dials: &dials{}}
 	b.component.Bind(Deps{Settings: settings, Clock: b.clock, Resolver: b.hosts, Dialer: b.dials, RootCAs: roots})
 	return b
 }
@@ -371,7 +346,7 @@ func TestSend_SignsTheTimestampAndBodyWithTheSecretAtEveryAttempt(t *testing.T) 
 			}
 			before := len(rcv.requests())
 			b.send(rcv.URL+"/h", body)
-			b.clock.advance(time.Hour)
+			b.clock.Advance(time.Hour)
 			b.send(rcv.URL+"/h", body)
 			reqs := rcv.requests()
 			if len(reqs) != before+2 {

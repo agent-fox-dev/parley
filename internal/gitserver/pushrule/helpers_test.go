@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/access"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
@@ -474,7 +475,7 @@ func metadata(ref, before, after, via string, flags ...string) string {
 // eventLog is the hub's event log over st.
 func eventLog(t *testing.T, st *store.Store) *event.Component {
 	t.Helper()
-	c, err := event.New(event.Deps{Store: st, Clock: event.SystemClock(time.Now)})
+	c, err := event.New(event.Deps{Store: st, Clock: clock.System(time.Now)})
 	if err != nil {
 		t.Fatal(err)
 	}

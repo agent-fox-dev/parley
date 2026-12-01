@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agent-fox-dev/parley/internal/clock/clocktest"
 )
 
 func TestStore_KeepsCommittedJobsAcrossAReopen(t *testing.T) {
@@ -17,7 +19,7 @@ func TestStore_KeepsCommittedJobsAcrossAReopen(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	st := openStore(t, dir)
-	clock := newFakeClock(clockStart)
+	clock := clocktest.At(clockStart)
 	q := New(Deps{Store: st, Clock: clock, NoWake: true})
 
 	var enqueued []Job
@@ -36,7 +38,7 @@ func TestStore_KeepsCommittedJobsAcrossAReopen(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	q = New(Deps{Store: openStore(t, dir), Clock: newFakeClock(clockStart), NoWake: true})
+	q = New(Deps{Store: openStore(t, dir), Clock: clocktest.At(clockStart), NoWake: true})
 	for _, want := range enqueued {
 		got, err := q.Get(ctx, want.ID)
 		if err != nil {

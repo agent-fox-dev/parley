@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/jobs"
 )
 
@@ -36,7 +37,7 @@ func composeJobs(c *Composition) {
 	c.AddSchemaStep(jobs.SchemaStep)
 	c.workspaces.Teardown().RegisterRemover(q.RemoveWorkspace)
 	c.AddStartHook(jobsHook, func(ctx context.Context, rt *Runtime) error {
-		d := jobs.Deps{Store: rt.Store, Clock: jobs.SystemClock(rt.Now), Logger: rt.Logger}
+		d := jobs.Deps{Store: rt.Store, Clock: clock.System(rt.Now), Logger: rt.Logger}
 		for _, adjust := range c.jobsAdjusters {
 			adjust(&d)
 		}

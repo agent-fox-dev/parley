@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
@@ -258,7 +259,7 @@ type outFrame struct {
 // client that reads slowly holds up neither the handler's heartbeats nor
 // its checks. At most maxWaiting events wait in it.
 type outbox struct {
-	clock Clock
+	clock clock.Clock
 	w     io.Writer
 	rc    *http.ResponseController
 	// ready has a token when a frame was queued; failed receives the error
@@ -278,8 +279,8 @@ type outbox struct {
 	since time.Time
 }
 
-func newOutbox(clock Clock, w http.ResponseWriter) *outbox {
-	return &outbox{clock: clock, w: w, rc: http.NewResponseController(w),
+func newOutbox(c clock.Clock, w http.ResponseWriter) *outbox {
+	return &outbox{clock: c, w: w, rc: http.NewResponseController(w),
 		ready: make(chan struct{}, 1), failed: make(chan error, 1), done: make(chan struct{})}
 }
 

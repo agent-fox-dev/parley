@@ -19,6 +19,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/awareness"
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/clock"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
@@ -98,7 +99,7 @@ func (f *fixture) open() {
 	}
 	f.t.Cleanup(func() { st.Close() })
 	f.store = st
-	f.hubEvents, err = event.New(event.Deps{Store: st, Clock: event.SystemClock(nil)})
+	f.hubEvents, err = event.New(event.Deps{Store: st, Clock: clock.System(nil)})
 	if err != nil {
 		f.t.Fatalf("bind the event component: %v", err)
 	}
