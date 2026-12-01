@@ -94,15 +94,15 @@ func (c *Component) landedTouching(ctx context.Context, workspace string, lookup
 			files[f.Path] = append(files[f.Path], i)
 		}
 	}
+	changed, err := repo.ChangedPathsOf(ctx, commits)
+	if err != nil {
+		return nil, nil, err
+	}
 	var landed []CollidedChange
 	touched := map[int64][]int{}
-	for _, id := range commits {
-		paths, err := repo.ChangedPaths(ctx, id)
-		if err != nil {
-			return nil, nil, err
-		}
+	for n, id := range commits {
 		var hit []int
-		for _, p := range paths {
+		for _, p := range changed[n] {
 			for _, i := range files[p] {
 				if !slices.Contains(hit, i) {
 					hit = append(hit, i)
