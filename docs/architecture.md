@@ -29,7 +29,7 @@ helps you find.
 | [Awareness](#awareness) | How do agents find out what the others are working on? |
 | [Carry-patch workspaces](#carry-patch-workspaces) | How is a patch set kept on top of an upstream that moves? |
 | [Secrets and variables](#secrets-and-variables) | How are values stored, resolved and protected at rest? |
-| [Forge integration](#forge-integration) | Why do agents reach GitHub and GitLab through the hub? |
+| [Forge integration](#forge-integration) | Why do agents reach GitHub, GitLab and other registered forges through the hub? |
 | [Sandboxes](#sandboxes) | Where does an agent run, and what do the hub and OpenShell each do? |
 | [Sessions, telemetry and audit](#sessions-telemetry-and-audit) | How is what an agent did, and what it cost, recorded? |
 | [Events and event webhooks](#events-and-event-webhooks) | How does everything the hub does become an ordered, durable record that others can follow? |
@@ -1300,7 +1300,7 @@ in [the API reference](api.md#secrets-and-variables).
 
 ## Forge integration
 
-A workspace's repository usually lives on GitHub or GitLab, and the issues
+A workspace's repository usually lives on a forge such as GitHub or GitLab, and the issues
 and pull requests an agent works from live there too. The hub is the forge
 client of each workspace: callers read and write issues, comments, labels
 and pull requests through the hub. There are two reasons for putting the
@@ -1309,7 +1309,7 @@ hub in between.
 - **The credential stays in the hub.** An agent holds a Parley token with
   `forge:read` or `forge:write` and never a forge token. What it may do is
   decided by its access to the workspace, and you revoke it in one place.
-- **One shape for two forges.** An issue, a comment, a pull request, a
+- **One shape for every forge.** An issue, a comment, a pull request, a
   check run, a review and a label look the same whichever forge answers. A
   GitLab merge request is a pull request, its project-level number is the
   number, and the jobs of its latest pipeline are its check runs.

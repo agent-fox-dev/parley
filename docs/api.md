@@ -27,7 +27,7 @@ same operations from a terminal, see the [CLI guide](cli.md).
 | [Landing](#landing) | Landing a change or a stack, conflict reports, automatic landing, revert |
 | [Landing policy, approvals and checks](#landing-policy-approvals-and-checks) | Rules by path, what blocks a land, approving a version, reporting a check |
 | [Awareness](#awareness) | Who else touches these paths: activity, overlaps and claims |
-| [Forge](#forge) | Issues and pull requests on GitHub or GitLab through the hub, and the forge's webhooks as hub events |
+| [Forge](#forge) | Issues and pull requests on GitHub, GitLab or another registered forge through the hub, and the forge's webhooks as hub events |
 | [Secrets and variables](#secrets-and-variables) | Values per user, organization and workspace; secrets that can be written but never read back |
 | [Sandboxes](#sandboxes) | Isolated environments attached to a fork: life cycle, exec, files, logs, tools, network policy |
 | [Sessions and telemetry](#sessions-and-telemetry) | What an agent run did and cost, and the run telemetry an agent may send |
@@ -1905,7 +1905,7 @@ has no settings of its own: it shows, and is governed by, its parent's.
 | `audit_fetches` | bool | `false` | writes a `parley.git.fetch` event for every fetch that sends a pack |
 | `forge_api_url` | `""` or an `https://` URL | `""` | the API endpoint of origin's forge when it cannot be derived from `git_url`; see [Forge](#forge) |
 | `upstream_forge_api_url` | the same | `""` | the same for the upstream of a carry-patch workspace |
-| `forge_kind` | `""` or the name of a registered forge (`github`, `gitlab`, …) | `""` | names origin's forge when neither `git_url` nor `forge_api_url` tells it; see [Forge](#forge) |
+| `forge_kind` | `""` or the name of a registered forge (`github`, `gitlab`, …) | `""` | names origin's forge, whatever `forge_api_url` and the host of `git_url` say; `""` leaves it to them. Any other value is refused with `must be one of` and the registered names; see [Forge](#forge) |
 | `upstream_forge_kind` | the same | `""` | the same for the upstream of a carry-patch workspace |
 | `code_index` | bool | `true` | builds the code index for search and symbols; see [Source control](#source-control) |
 | `patch_branch_source`, `patch_divergence_policy`, `push_patches_to_origin`, `auto_rebuild_after_push`, `auto_rebuild_after_sync`, `rebuild_strategy`, `rebuild_fail_mode`, `rebuild_push_integration_branch`, `squash_merge_detection` | | | carry-patch only; see [Carry-patch workspaces](#carry-patch-workspaces) |
@@ -6194,13 +6194,13 @@ else who can read it gets `403` `forbidden`.
 
 ## Forge
 
-A workspace's repository usually lives on GitHub or GitLab, and so do its
-issues and pull requests. An agent that triages issues, comments on them or
+A workspace's repository usually lives on a forge, such as GitHub or
+GitLab, and so do its issues and pull requests. An agent that triages issues, comments on them or
 opens a pull request would normally need a forge token of its own. With
 these routes it does not: the hub calls the forge with the credential it
 already stores for the workspace, so the token stays in the hub and a
 caller holds only a hub credential with the scope `forge:read` or
-`forge:write`. The routes also answer GitHub and GitLab in one shape, so a
+`forge:write`. The routes also answer every forge in one shape, so a
 client is written once. On GitLab a "pull request" is a merge request and a
 number is the project-level `iid`.
 

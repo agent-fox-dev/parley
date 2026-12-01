@@ -150,7 +150,7 @@ how an agent does all of it over HTTP alone.
 | Landing and policy | Optimistic server-side landing, conflict reports, rules by path, approvals and checks | [API](docs/api.md#landing) |
 | Awareness | See which in-flight work touches the paths you are about to edit | [API](docs/api.md#awareness) |
 | Carry-patch workspaces | A patch set kept on top of a moving upstream, rebuilt when upstream moves | [API](docs/api.md#carry-patch-workspaces) |
-| Secrets, variables, forge | Values that can be written but never read back; GitHub and GitLab through the hub's credential | [API](docs/api.md#secrets-and-variables) |
+| Secrets, variables, forge | Values that can be written but never read back; GitHub, GitLab and other registered forges through the hub's credential | [API](docs/api.md#secrets-and-variables) |
 | Sandboxes | Isolated environments on OpenShell, attached to a fork, without credentials or network by default | [API](docs/api.md#sandboxes) |
 | Sessions, audit, events | What each agent run did and cost; a durable event stream and signed webhooks | [API](docs/api.md#audit-and-events) |
 

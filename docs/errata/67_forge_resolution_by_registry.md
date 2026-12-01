@@ -28,6 +28,12 @@ or settles what it leaves open. The package was implemented against aflib's
   workspace whose API URL setting is `""`, gets the API URL `""`; building
   its client then fails, which the routes answer as `500` `internal`. No
   registered forge lacks a default, and no test covers the case.
+- `issuex` would accept a forge registered under the name `unknown`, which
+  the hub reports for a forge it cannot decide. No forge has that name; the
+  hub does not guard against it.
+- An IPv6 literal host is kept whole, in brackets, when a forge's host rule
+  or default API URL is asked: cut at its first colon, `[::1]` named with
+  `forge_kind` set would have sent the credential to `api.github.com`.
 
 ## testforge
 
