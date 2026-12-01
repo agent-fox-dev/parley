@@ -1,7 +1,6 @@
 package forge_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/aflib/issuex"
 
 	"github.com/agent-fox-dev/parley/internal/forge"
 	"github.com/agent-fox-dev/parley/internal/forge/forgetest"
@@ -53,8 +54,8 @@ func notTLSURL(t *testing.T) string {
 
 func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 	t.Parallel()
-	answered := func(status int, body string) *forge.Failure {
-		return &forge.Failure{Kind: forge.FailureStatus, Status: status, Body: []byte(body)}
+	answered := func(status int, body string) *issuex.Error {
+		return &issuex.Error{Kind: issuex.KindStatus, Method: http.MethodGet, Path: "/x", Status: status, Body: []byte(body)}
 	}
 	cases := []struct {
 		name           string
@@ -75,11 +76,12 @@ func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 		{"a body that is no JSON", answered(500, "oops"), "the forge answered 500*", false},
 		{"a wrapped failure", fmt.Errorf("read the issue: %w", answered(410, `{"message":"Gone"}`)),
 			"the forge answered 410: Gone", false},
-		{"no answer before the deadline", &forge.Failure{Kind: forge.FailureTimeout, Err: context.DeadlineExceeded}, "", true},
-		{"a connection refused", &forge.Failure{Kind: forge.FailureUnreachable,
-			Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}}, "", true},
-		{"a rate limit", &forge.Failure{Kind: forge.FailureRateLimited, Status: 429, Body: []byte(`{"message":"slow down"}`)},
-			"the forge answered 429: slow down", false},
+		{"no answer before the deadline", &issuex.Error{Kind: issuex.KindTimeout, Method: http.MethodGet, Path: "/x"},
+			"the forge did not answer within the request's deadline", true},
+		{"a connection refused", &issuex.Error{Kind: issuex.KindUnreachable, Method: http.MethodGet, Path: "/x"},
+			"the forge could not be reached", true},
+		{"a rate limit", &issuex.Error{Kind: issuex.KindRateLimited, Method: http.MethodGet, Path: "/x",
+			Status: 429, Body: []byte(`{"message":"slow down"}`)}, "the forge answered 429: slow down", false},
 	}
 	for _, c := range cases {
 		got, ok := forge.MapError(c.err, scrub.New(), "")
@@ -88,16 +90,31 @@ func TestMapError_BuildsTheMessageFromTheForgesAnswer(t *testing.T) {
 			continue
 		}
 		switch prefix, isPrefix := strings.CutSuffix(c.wantMessage, "*"); {
-		case c.wantUnanswered:
-			if got.Message == "" || strings.Contains(got.Message, "the forge answered") {
-				t.Errorf("%s: message %q, want a description of the missing answer", c.name, got.Message)
-			}
+		case c.wantUnanswered && strings.Contains(got.Message, "the forge answered"):
+			t.Errorf("%s: message %q, want a description of the missing answer", c.name, got.Message)
 		case isPrefix && !strings.HasPrefix(got.Message, prefix), !isPrefix && got.Message != c.wantMessage:
 			t.Errorf("%s: message %q, want %q", c.name, got.Message, c.wantMessage)
 		}
 	}
-	if _, ok := forge.MapError(errors.New("the hub broke"), scrub.New(), ""); ok {
-		t.Error("MapError mapped an error that is no forge failure")
+}
+
+func TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal(t *testing.T) {
+	t.Parallel()
+	const token = "s3cr3t-token-value"
+	if e, ok := forge.MapError(errors.New("x"), scrub.New(), token); ok {
+		t.Errorf("MapError mapped an error that is no forge failure to %+v", e)
+	}
+	w := newWorld(t)
+	w.addWorkspace(t, workspace.Workspace{Slug: "lost", GitURL: new("https://github.com/acme/widgets.git"), Settings: w.github()})
+	w.putSecret(t, "lost", "GIT_PAT", token)
+
+	status, body, sent := w.get(t, "lost", "/forge-probe?fail", w.Token)
+
+	if e := errorOf(t, body); status != http.StatusInternalServerError || e.Type != "internal" || sent != 0 {
+		t.Errorf("a probe that fails: %d %s after %d forge requests, want 500 internal after none", status, body, sent)
+	}
+	if logLine(w, "lost", errProbe.Error()) == "" {
+		t.Errorf("the hub's log has no line with the slug and the cause:\n%s", w.Log.String())
 	}
 }
 

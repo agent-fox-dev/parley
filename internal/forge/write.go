@@ -201,7 +201,7 @@ func (c *Component) serveWrite(w http.ResponseWriter, r *http.Request, call *Cal
 	// leaves, so that a write the forge made is never left unrecorded.
 	ctx := context.WithoutCancel(r.Context())
 	out, err := wr.serve(ctx, call)
-	if call.sent == 0 {
+	if call.sent.Load() == 0 {
 		if err != nil {
 			return err
 		}
@@ -301,11 +301,10 @@ func archived(call *Call) error {
 }
 
 // send sends method <the API URL><path> to the target's forge with the
-// target's credential, and body in JSON unless it is nil. Every forge
-// request of a route goes through it, so that it is counted as sent.
+// target's credential, and body in JSON unless it is nil, under the call's
+// count of the requests the transport is handed.
 func (c *Call) send(ctx context.Context, method, path string, body any) (*Response, error) {
-	c.sent++
-	return c.Client.Do(ctx, Request{Method: method, URL: c.Resolution.APIURL + path,
+	return c.Client.Do(c.sending(ctx), Request{Method: method, URL: c.Resolution.APIURL + path,
 		Kind: c.Resolution.Kind, Credential: c.Resolution.Credential, Body: body})
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/forge/number"
@@ -97,9 +98,11 @@ type Call struct {
 	Client *Client
 	// Params is what the route's Params kept.
 	Params any
-	// sent is how many requests were handed to the forge client, which
+	// forge is the component the call's issuex clients are built by.
+	forge *Component
+	// sent is how many requests were handed to the forge transport, which
 	// decides whether a write is recorded.
-	sent int
+	sent atomic.Int64
 }
 
 // Get sends GET <the API URL><path> to the target's forge with the
@@ -154,13 +157,16 @@ func (c *Component) serve(w http.ResponseWriter, r *http.Request, rt Route) erro
 
 // failed answers err, when it is a failed forge call, as the hub's error
 // for it (see MapError), with the forge's wait as Retry-After on a rate
-// limit, and logs it at debug level; any other error is returned as it is.
-// The message is scrubbed of the call's token before it is answered or
-// logged.
+// limit, and logs it at debug level; any other error is returned naming the
+// workspace, for the log of the hub's own errors. The message is scrubbed
+// of the call's token before it is answered or logged.
 func (c *Component) failed(w http.ResponseWriter, r *http.Request, call *Call, err error) error {
+	if err == nil {
+		return nil
+	}
 	e, ok := MapError(err, c.deps.Scrubber, call.Resolution.Credential.Token)
 	if !ok {
-		return err
+		return fmt.Errorf("forge call of %s: %w", call.Slug, err)
 	}
 	c.logFailure(r, call, e)
 	if e.RetryAfter != "" {
@@ -184,7 +190,7 @@ func (c *Component) logFailure(r *http.Request, call *Call, e HubError) {
 // owner owns it without regard to what they may do on the parent.
 func (c *Component) begin(r *http.Request, need access.Need) (*Call, error) {
 	ctx, slug := r.Context(), server.Param(r, "slug")
-	call := &Call{Slug: slug, Client: c.client}
+	call := &Call{Slug: slug, Client: c.client, forge: c}
 	ws, err := c.workspace(ctx, slug)
 	if err != nil {
 		return nil, err

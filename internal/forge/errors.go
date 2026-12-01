@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/scrub"
 	"github.com/agent-fox-dev/parley/internal/server"
 )
@@ -45,9 +47,9 @@ func (e HubError) ServerError() *server.Error {
 	return server.NewError(e.Type, e.Status, e.Message)
 }
 
-// MapError maps err, a *Failure or an error that wraps one, to the error
-// the hub answers, and is false for any other error, which is the hub's
-// own. The message is scrubbed of the scrubber's secrets and of token, the
+// MapError maps err, an *issuex.Error or a *Failure or an error that wraps
+// one, to the error the hub answers, and is false for any other error,
+// which is the hub's own. The message is scrubbed of the scrubber's secrets and of token, the
 // credential the call sent ("" for none); a nil scrubber knows no secret
 // besides token.
 //
@@ -59,6 +61,9 @@ func (e HubError) ServerError() *server.Error {
 // a forge that cannot be reached is 502 forge_unreachable.
 func MapError(err error, scrubber *scrub.Scrubber, token string) (HubError, bool) {
 	f, ok := errors.AsType[*Failure](err)
+	if ie, isIssuex := errors.AsType[*issuex.Error](err); isIssuex {
+		f, ok = failureOf(ie), true
+	}
 	if !ok {
 		return HubError{}, false
 	}
@@ -91,6 +96,17 @@ func MapError(err error, scrubber *scrub.Scrubber, token string) (HubError, bool
 	}
 	e.Message = scrubber.Scrub(message(f), token)
 	return e, true
+}
+
+// failureOf is the failure of a request issuex sent. issuex's kinds are
+// the hub's, and its stated wait is the forge's plus the second it waits
+// past it, which the hub's Retry-After does not count.
+func failureOf(e *issuex.Error) *Failure {
+	f := &Failure{Kind: FailureKind(e.Kind), Status: e.Status, Header: e.Header, Body: e.Body, Err: errors.Unwrap(e)}
+	if e.RetryAfter > 0 {
+		f.Wait, f.WaitStated = max(e.RetryAfter-time.Second, 0), true
+	}
+	return f
 }
 
 // message is what f says to a caller: "the forge answered <status>: <the

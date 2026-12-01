@@ -94,11 +94,19 @@ func serveIssues(w http.ResponseWriter, r *http.Request, call *Call) error {
 // serveRepository answers the target's repository, read from the forge
 // anew.
 func serveRepository(w http.ResponseWriter, r *http.Request, call *Call) error {
-	repo, err := apiOf(call.Resolution.Kind).repository(r.Context(), call)
+	ctx, client, err := call.Forge(r.Context())
 	if err != nil {
 		return err
 	}
-	server.WriteJSON(w, http.StatusOK, repo)
+	repo, err := client.GetRepository(ctx, call.Repo())
+	if err != nil {
+		return err
+	}
+	server.WriteJSON(w, http.StatusOK, RepositoryDetails{
+		FullName: repo.FullName, DefaultBranch: repo.DefaultBranch, Private: repo.Private, Archived: repo.Archived,
+		Permissions:      Permissions{Pull: repo.Permissions.Pull, Push: repo.Permissions.Push, Admin: repo.Permissions.Admin},
+		AllowMergeCommit: repo.AllowMergeCommit, AllowSquashMerge: repo.AllowSquashMerge, AllowRebaseMerge: repo.AllowRebaseMerge,
+	})
 	return nil
 }
 

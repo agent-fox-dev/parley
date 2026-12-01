@@ -59,6 +59,12 @@ func TestRepository_AnswersGitLabsProjectInTheHubsShape(t *testing.T) {
 		}, `{"full_name":"group/sub/proj","default_branch":"main","private":false,"archived":false,
 			"permissions":{"pull":true,"push":false,"admin":false},
 			"allow_merge_commit":false,"allow_squash_merge":true,"allow_rebase_merge":true}`},
+		{"a private project read with guest access, which may not clone it", map[string]any{
+			"path_with_namespace": "group/sub/proj", "default_branch": "main", "visibility": "private",
+			"permissions": map[string]any{"project_access": accessLevel(10)},
+		}, `{"full_name":"group/sub/proj","default_branch":"main","private":true,"archived":false,
+			"permissions":{"pull":false,"push":false,"admin":false},
+			"allow_merge_commit":null,"allow_squash_merge":null,"allow_rebase_merge":null}`},
 	}
 	for _, c := range cases {
 		w.fake.SetObject(glProject, c.forge)

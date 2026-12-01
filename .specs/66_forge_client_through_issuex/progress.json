@@ -3,11 +3,242 @@
   "spec_id": "66",
   "spec_name": "forge_client_through_issuex",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-01T10:02:50Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsItsVersionAndTheCredentialsToken",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "the behaviour exists: the hub's own client already sends a read with no credential and reads no process environment; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnonymouslyWithoutSecretsWhateverTheEnvironmentHolds",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "no_red": "same check as REQ-1.2: the hub already reads no process environment for a forge call; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnonymouslyWithoutSecretsWhateverTheEnvironmentHolds",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "the behaviour exists: the resolution reads the credential from the secrets on every call; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsTheCredentialTheSecretsHoldAtTheCall",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAClientThatCannotBeBuiltAsInternal",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsItsVersionAndTheCredentialsToken",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "the behaviour exists: the hub's own client takes its proxy from the hub's environment alone; kept through issuex on the shared transport",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_SendsThroughTheProxyTheHubsEnvironmentNames",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "no_red": "the behaviour exists: the hub's own client follows same-origin redirects up to ten; issuex's redirect rule is the same",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_FollowsSameOriginRedirectsUpToTen",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the behaviour exists: the hub's own client abandons a request past its deadline; kept through issuex",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AbandonsAForgeThatDoesNotAnswerInTime",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "no_red": "the behaviour exists: the hub's own client reads one byte past the body limit and refuses a longer answer; issuex's limit is the same",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_ReadsAnAnswerUpToTheBodyLimit",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_RetriesOnceAfterTheStatedWaitOfARateLimit",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_FailsARateLimitItCannotWaitFor",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "no_red": "the existing test, unchanged: the mapping exists for the hub's own failures and is kept for issuex's",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAForgeFailureAsItsHubError",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/forge:TestMapError_BuildsTheMessageFromTheForgesAnswer",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "the existing test, unchanged: messages are already scrubbed of the token; kept for issuex's failures",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_LetsNoForgeCredentialOut",
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/forge:TestForgeRoute_AnswersAnErrorThatIsNoForgeFailureAsInternal",
+              "failed": {
+                "at": "2026-12-01T09:57:44Z",
+                "tree": "754c9a10f9dbdb4c56192772e8ece7f609c998f2"
+              },
+              "passed": {
+                "at": "2026-12-01T10:02:46Z",
+                "tree": "638e94165f8edb6c8535471b06ed6607f20f6dfc"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

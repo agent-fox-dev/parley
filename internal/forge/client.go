@@ -41,8 +41,8 @@ type ClientOptions struct {
 	// Now is the clock that measures a request's time and a rate limit's
 	// reset; nil means time.Now.
 	Now func() time.Time
-	// Sleep waits out a rate limit's stated wait; nil means a timer.
-	Sleep func(ctx context.Context, d time.Duration) error
+	// Wait waits out a rate limit's stated wait; nil means a timer.
+	Wait func(ctx context.Context, d time.Duration) error
 	// Deadline is the time one request is given; 0 means DefaultDeadline.
 	Deadline time.Duration
 	// MaxBody is the largest answer body read, in bytes; 0 means
@@ -74,7 +74,7 @@ type Client struct {
 
 // NewClient builds a client from o.
 func NewClient(o ClientOptions) *Client {
-	c := &Client{now: o.Now, sleep: o.Sleep, deadline: o.Deadline, maxBody: o.MaxBody}
+	c := &Client{now: o.Now, sleep: o.Wait, deadline: o.Deadline, maxBody: o.MaxBody}
 	if c.now == nil {
 		c.now = time.Now
 	}

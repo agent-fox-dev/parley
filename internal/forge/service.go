@@ -56,8 +56,9 @@ type Deps struct {
 	Settings   SettingsReader
 	Secrets    workspace.SecretReader
 	Access     AccessDecider
-	// Client are the options the client is built with when the component
-	// is bound.
+	// Client are the options of the forge requests: the transport and the
+	// proxy built when the component is bound, and the clock, wait,
+	// deadline, body limit and version of every client built on them.
 	Client ClientOptions
 	// Events records the event of every write that reached the forge.
 	Events      EventEmitter
@@ -81,13 +82,18 @@ type Deps struct {
 type Component struct {
 	deps   Deps
 	client *Client
+	// transport is the one transport of every forge request, and agent the
+	// User-Agent they carry.
+	transport http.RoundTripper
+	agent     string
 
 	mu           sync.Mutex
 	lastDelivery LastDeliveryProvider
 }
 
-// Bind gives the component its dependencies and builds its client from
-// d.Client.
+// Bind gives the component its dependencies, and builds from d.Client the
+// transport every forge request goes through and the client a call's
+// issuex clients do not replace yet.
 func (c *Component) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -95,8 +101,18 @@ func (c *Component) Bind(d Deps) {
 	if d.Client.Now == nil {
 		d.Client.Now = d.Now
 	}
+	if d.Client.Deadline <= 0 {
+		d.Client.Deadline = DefaultDeadline
+	}
+	if d.Client.MaxBody <= 0 {
+		d.Client.MaxBody = DefaultMaxBody
+	}
 	c.deps = d
-	c.client = NewClient(d.Client)
+	c.transport = newTransport(d.Client)
+	c.agent = userAgent(d.Client.Version)
+	own := d.Client
+	own.Transport, own.Env = c.transport, nil
+	c.client = NewClient(own)
 }
 
 // Routes are the forge component's routes, the reads, the writes, the
