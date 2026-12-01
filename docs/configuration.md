@@ -780,8 +780,10 @@ transport reachable through a redirect or a helper.
 
 The hub reads no forge token or API URL from its environment:
 `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `GITHUB_API_URL` and
-`GITLAB_API_URL` are ignored. Forge credentials are stored as secrets (see
-[api.md](api.md#forge)).
+`GITLAB_API_URL` are ignored. Each forge call builds its client from the
+workspace's settings and secrets alone, so a workspace without a stored
+credential reads anonymously even when the process environment holds a
+token. Forge credentials are stored as secrets (see [api.md](api.md#forge)).
 
 ## Configuring the client
 
