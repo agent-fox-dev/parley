@@ -1905,7 +1905,7 @@ has no settings of its own: it shows, and is governed by, its parent's.
 | `audit_fetches` | bool | `false` | writes a `parley.git.fetch` event for every fetch that sends a pack |
 | `forge_api_url` | `""` or an `https://` URL | `""` | the API endpoint of origin's forge when it cannot be derived from `git_url`; see [Forge](#forge) |
 | `upstream_forge_api_url` | the same | `""` | the same for the upstream of a carry-patch workspace |
-| `forge_kind` | `""` or the name of a registered forge (`github`, `gitlab`, …) | `""` | names origin's forge, whatever `forge_api_url` and the host of `git_url` say; `""` leaves it to them. Any other value is refused with `must be one of` and the registered names; see [Forge](#forge) |
+| `forge_kind` | `""` or the name of a registered forge (`github`, `gitlab`, …) but `unknown` | `""` | names origin's forge, whatever `forge_api_url` and the host of `git_url` say; `""` leaves it to them. Any other value is refused with `must be one of` and the registered names; see [Forge](#forge) |
 | `upstream_forge_kind` | the same | `""` | the same for the upstream of a carry-patch workspace |
 | `code_index` | bool | `true` | builds the code index for search and symbols; see [Source control](#source-control) |
 | `patch_branch_source`, `patch_divergence_policy`, `push_patches_to_origin`, `auto_rebuild_after_push`, `auto_rebuild_after_sync`, `rebuild_strategy`, `rebuild_fail_mode`, `rebuild_push_integration_branch`, `squash_merge_detection` | | | carry-patch only; see [Carry-patch workspaces](#carry-patch-workspaces) |
@@ -6219,7 +6219,9 @@ The hub works it out from the workspace's remote URL at every request:
   GitLab subgroup stays part of the owner (`group/subgroup`).
 - **Forge.** One of the forges registered in aflib's forge client,
   `issuex`, known by its registered name: `github` and `gitlab`, and any
-  forge a later aflib registers. It is decided in this order, the first
+  forge a later aflib registers. A forge registered under the name
+  `unknown`, which the hub reports for a forge it cannot decide, is no
+  forge to the hub: it is never decided and `forge_kind` cannot name it. It is decided in this order, the first
   that decides winning:
   1. the workspace setting `forge_kind` (see [Workspaces](#workspaces)),
      when it is not `""`: it names the forge, whatever the API URL and the
@@ -6239,7 +6241,9 @@ The hub works it out from the workspace's remote URL at every request:
   set, else the forge's default for the host: `https://api.github.com` for
   `github.com`, `https://<host>/api/v3` for another GitHub host and
   `https://<host>/api/v4` for GitLab. A GitLab setting without `/api/v4`
-  gets it appended. The setting must be an absolute `https://` URL without
+  gets it appended. A forge whose registration gives no default needs the
+  setting: without it a forge route answers `422` `forge_api_url_invalid`
+  naming the setting to set. The setting must be an absolute `https://` URL without
   user information, query or fragment, and it is checked before the forge
   is decided: `forge_kind` does not rescue an invalid setting or a remote
   that names no repository.
@@ -6372,7 +6376,7 @@ The diagnostic document. It contacts no forge and ignores `target`.
 | Member | Value |
 |---|---|
 | `forge` | the registered name of the forge, such as `github` or `gitlab`, or `unknown` when it cannot be decided, a `forge_kind` naming no registered forge included |
-| `api_url` | the API URL; `null` when `forge` is `unknown` |
+| `api_url` | the API URL; `null` when `forge` is `unknown`, or when the forge's registration gives no default API URL and `forge_api_url` is `""` |
 | `repository` | `{host, owner, name}`; `null` when the remote names no repository |
 | `credential` | `pat`, `basic` or `none`; never the token |
 | `upstream` | the same four members for a carry-patch workspace's upstream, else `null` |
@@ -6569,7 +6573,7 @@ A request the hub refuses itself sends nothing to the forge:
 | `invalid_request` | `400` | fix the parameter, `target` or body the message names |
 | `workspace_mode_mismatch` | `400` | `target=upstream` on a workspace without an upstream |
 | `forge_unknown` | `422` | the remote names no repository, or the forge cannot be told: set `forge_kind` to the forge's name or `forge_api_url` to its API URL (`upstream_forge_kind`, `upstream_forge_api_url` for the upstream); or `forge_kind` names no registered forge: correct it |
-| `forge_api_url_invalid` | `422` | correct the setting |
+| `forge_api_url_invalid` | `422` | correct the setting, or set it when the forge gives no default API URL |
 | `forge_credential_missing` | `422` | a write without a stored credential: store `GIT_PAT` in the workspace's secrets |
 
 When the forge was asked, its answer comes back under one of these, with

@@ -25,12 +25,19 @@ or settles what it leaves open. The package was implemented against aflib's
   the kind setting is `forgeOf`, shared by `Resolve` and the diagnostic
   route's `describe`.
 - A registered forge whose registration gives no `DefaultAPIURL`, on a
-  workspace whose API URL setting is `""`, gets the API URL `""`; building
-  its client then fails, which the routes answer as `500` `internal`. No
-  registered forge lacks a default, and no test covers the case.
+  workspace whose API URL setting is `""`, has no API URL. `Resolve`
+  refuses it with `422` `forge_api_url_invalid` naming the setting to set
+  (`forge_api_url`, or `upstream_forge_api_url` for the upstream), before
+  the credential is read; the diagnostic route names the forge with
+  `api_url: null`, as it reports a target it cannot resolve rather than
+  refusing it. The error type is the one an invalid setting gets, since
+  setting the API URL is what clears it.
 - `issuex` would accept a forge registered under the name `unknown`, which
-  the hub reports for a forge it cannot decide. No forge has that name; the
-  hub does not guard against it.
+  the hub reports for a forge it cannot decide. The hub ignores such a
+  registration: `forge.Kind` and the kind setting never decide it
+  (`registered` in `internal/forge/resolve.go`), so it does not make a URL
+  or host that one other forge recognises ambiguous, and the settings
+  `forge_kind` and `upstream_forge_kind` refuse the value `unknown`.
 - An IPv6 literal host is kept whole, in brackets, when a forge's host rule
   or default API URL is asked: cut at its first colon, `[::1]` named with
   `forge_kind` set would have sent the credential to `api.github.com`.

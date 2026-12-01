@@ -17,16 +17,20 @@ const TestForge = "testforge"
 
 func init() { Register(TestForge) }
 
-// Register registers in issuex a forge named name, which speaks GitHub's
-// API and takes GitHub's operations and limits: it recognises every host
-// and API URL that holds name, and its API URL on a host h is
-// https://h/<name>/api. A name can be registered once in a process, and
-// the registration cannot be undone, so a test that registers a forge of
-// its own gives it a name no other test of the process gives.
-func Register(name string) {
+// Register registers in issuex the forge Registration gives for name. A
+// name can be registered once in a process, and the registration cannot be
+// undone, so a test that registers a forge of its own gives it a name no
+// other test of the process gives.
+func Register(name string) { issuex.Register(Registration(name)) }
+
+// Registration is a forge named name, which speaks GitHub's API and takes
+// GitHub's operations and limits: it recognises every host and API URL that
+// holds name, and its API URL on a host h is https://h/<name>/api. A test
+// changes it before registering it to register a forge that differs.
+func Registration(name string) issuex.Forge {
 	github := gitHub()
 	holds := func(s string) bool { return strings.Contains(strings.ToLower(s), name) }
-	issuex.Register(issuex.Forge{
+	return issuex.Forge{
 		Name:             issuex.ForgeType(name),
 		RecognisesHost:   holds,
 		RecognisesAPIURL: holds,
@@ -35,7 +39,7 @@ func Register(name string) {
 		AssigneesByName:  github.AssigneesByName,
 		Operations:       github.Operations,
 		New:              github.New,
-	})
+	}
 }
 
 // gitHub is the registration of GitHub, which issuex makes itself.

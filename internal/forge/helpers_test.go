@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/aflib/issuex"
+
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/forge"
@@ -524,3 +526,16 @@ func (w *world) eventsOf(t *testing.T, prefix, slug string) []event.Record {
 	}
 	return out
 }
+
+// The forges registered for the tests of registrations the hub must not
+// take as they are: noDefault gives no default API URL, and a forge named
+// unknown has the name the hub reports for a forge it cannot decide. Each
+// is registered once in the process, by registerOddForges.
+const noDefault = "nodefault"
+
+var registerOddForges = sync.OnceFunc(func() {
+	f := forgetest.Registration(noDefault)
+	f.DefaultAPIURL = nil
+	issuex.Register(f)
+	forgetest.Register(string(forge.KindUnknown))
+})

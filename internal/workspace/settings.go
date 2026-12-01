@@ -206,13 +206,16 @@ var settingsTable = []settingSpec{
 }
 
 // forgeNames is "", which names no forge, and the names of the forges
-// registered in issuex in registration order. It is read each time a value
-// is judged, not when the keys are registered, so that a forge registered
-// later in the process is accepted.
+// registered in issuex in registration order, but "unknown", the name the
+// forge routes report for a forge they cannot decide and take for no
+// forge. It is read each time a value is judged, not when the keys are
+// registered, so that a forge registered later in the process is accepted.
 func forgeNames() []string {
 	names := []string{""}
 	for _, f := range issuex.Forges() {
-		names = append(names, string(f.Name))
+		if f.Name != "unknown" {
+			names = append(names, string(f.Name))
+		}
 	}
 	return names
 }
