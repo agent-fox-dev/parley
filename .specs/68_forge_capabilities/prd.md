@@ -6,8 +6,8 @@ status: "active"
 created_at: "2026-11-30T17:42:25Z"
 intent_hash: "7b45fd27dda2729bfc30473cc630f1648b5490cb4a7daa33a88003aba10a6676"
 contract_hash:
-  requirements.json: "da2f98283f459cdb42bc768cf67f45712526c32102a52b061d92ad1bbe676fd5"
-  tasks.json: "3ed9e16f1b699f2debc66b45a13c1bc3894f19052bed6bad9fc3ddd616498274"
+  requirements.json: "7f4d35212efcabf1f07b17fb8dd7b7a793e5a4ccb5ea61a9c6349da9a23751e2"
+  tasks.json: "cb6044a9e35eb1683a81194ca650ff91b35ac2b2d472e7e6913e83e797e981d7"
 schema_version: 3
 source: "docs/prd/24_forge_client_from_aflib.md"
 ---
@@ -130,7 +130,8 @@ What depends on the forge comes from its registration:
 - Package 42 `forge_writes` (active): its text limits and its assignees rule
   change; FRG-FR-017 and FRG-FR-024 are generalised from two forges to the
   registered ones.
-- aflib v0.10.0 (aflib PRD 03), for the registry's metadata.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the registry's metadata.
 - PRD §12 (`docs/prd/12_forge.md`): updated with this package.
 
 ## Verified External API
@@ -139,8 +140,8 @@ What depends on the forge comes from its registration:
   at `9156b8c`: `ErrUnsupportedForge`, `type ForgeType string`.
 - **Unverified**: the registry's metadata of a forge (the body limit, whether
   assignees are given by name, the operations it supports). They are aflib PRD
-  03's and do not exist at v0.9.0; their signatures are taken from v0.10.0
-  when it is tagged.
+  03's and do not exist at v0.9.0; their signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 

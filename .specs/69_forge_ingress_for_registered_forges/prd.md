@@ -6,8 +6,8 @@ status: "active"
 created_at: "2026-11-30T17:42:25Z"
 intent_hash: "f1e36dc75697ab2fa6a1cb8f3aad67a6bc75a3c71eba20bde501e177c1308472"
 contract_hash:
-  requirements.json: "88ad938ae13ce118081e11afa3f0fe195d8ef92c47eba0f5576af0942688cc05"
-  tasks.json: "7d2c614dc8a7d5a0f943672cfde35eaffa770fe784a8627664323991873d048f"
+  requirements.json: "e27882c91c4865222225eef22c4a115c284d0179ed78e82cf3e161308a39c9e8"
+  tasks.json: "c5d18c803a999713b37ecb0683e3dcf4825be329ffa56cc6225511e73a2f3811"
 schema_version: 3
 source: "docs/prd/24_forge_client_from_aflib.md"
 ---
@@ -148,7 +148,8 @@ events a delivery). The delivery is recorded under the forge's registered name.
 - Package 43 `forge_webhook_ingress` (active): its ingress, reduction and
   mappings change; FRG-FR-036 step 2 and FRG-FR-040 are generalised from two
   forges to the registered ones.
-- aflib v0.10.0 (aflib PRD 03), for the webhook scheme of a forge.
+- aflib v0.11.0 (aflib PRD 03, first released as v0.10.0), the version
+  package 66 requires, for the webhook scheme of a forge.
 - PRD §12 (`docs/prd/12_forge.md`): updated with this package.
 
 ## Verified External API
@@ -160,7 +161,8 @@ events a delivery). The delivery is recorded under the forge's registered name.
   delivery by its headers, whether it authenticates by headers alone, verify,
   the id and the event name, reduce to the repository path, the sender and the
   forge-neutral events). It is aflib PRD 03's and does not exist at v0.9.0;
-  its signatures are taken from v0.10.0 when it is tagged.
+  its signatures are taken from v0.11.0, the version
+  package 66 requires.
 
 ## Glossary
 

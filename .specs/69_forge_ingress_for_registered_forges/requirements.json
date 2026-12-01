@@ -363,7 +363,7 @@
   "external_apis": [
     {
       "package": "github.com/agent-fox-dev/aflib/issuex",
-      "version": "v0.10.0",
+      "version": "v0.11.0",
       "verified": false,
       "symbols": [
         {
