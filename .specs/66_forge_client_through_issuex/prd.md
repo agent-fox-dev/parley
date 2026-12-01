@@ -6,8 +6,8 @@ status: "active"
 created_at: "2026-11-30T17:42:25Z"
 intent_hash: "c1f954d235b791ebb0bf08d8e51d92700db0f4282b6712ff2aee664e41e68471"
 contract_hash:
-  requirements.json: "6b1e74ad23fd2b0b391a86b1d4120ab1f796cc2cb50b5b78750847c6350fcea3"
-  tasks.json: "e181e02df6a1167a0347ceedebffa5fb7ac496146218d835cd77d67ce2f64e29"
+  requirements.json: "55d82f82f2ffa197e4b191a2e12c77d4fc3b828531310fd57921cb7f563c615b"
+  tasks.json: "4736588af84aa5c047189f3602f2a4c1c08d6599456f7158921a597658476073"
 schema_version: 3
 source: "docs/prd/24_forge_client_from_aflib.md"
 ---
@@ -27,8 +27,10 @@ write route answers as it does today for the forges it already serves.
 ## Goals
 
 1. For a GitHub or a GitLab workspace every forge read and write route answers
-   as today, in status, body, `error_type`, message and events: the existing
-   forge tests of the reads and the writes pass unchanged in what they assert.
+   as today, in status, body, `error_type`, message and events, but for the
+   two GitLab differences Design Decision 6 accepts: the existing forge tests
+   of the reads and the writes pass unchanged in what they assert, except the
+   expectations of those two.
 2. The hub sends no forge credential it did not read from the workspace's
    secrets: with `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN` in the hub's
    process environment, a workspace whose credential kind is `none` sends no
@@ -88,9 +90,10 @@ error mapping and scrubbing, idempotency keys, the hub's response types
 (`internal/forge/forgetest`).
 
 Parley does not depend on aflib today. ADR 06 rules that the hub reads no
-process environment (`Options.Env` is its only source). aflib's module
-versions (`modernc.org/sqlite` v1.63.0, `modernc.org/libc` v1.80.1,
-`github.com/google/uuid` v1.6.0) match Parley's `go.mod`. The checks are
+process environment (`Options.Env` is its only source). aflib v0.11.0
+requires `modernc.org/sqlite` v1.64.0 (Parley's `go.mod` has v1.63.0, which
+the requirement moves), `modernc.org/libc` v1.80.1 and
+`github.com/google/uuid` v1.6.0, which match Parley's `go.mod`. The checks are
 `go test ./... -count=1` and `golangci-lint run ./...`; the shared test
 helpers are `internal/hubtest`.
 
@@ -156,11 +159,26 @@ replayed by its idempotency key without a request (FRG-FR-027).
    is read on every call, so a client kept between calls would hold a stale
    one.
 6. The response bodies are the contract. The hub maps `issuex`'s values to its
-   own response types: a time `issuex` does not have is `null`, as today. A
-   value a route answers today that `issuex` v0.10.0 does not expose (a merge
-   method the forge does not report, a check run without a conclusion) blocks
-   the task that needs it and is reported to aflib; the body is not changed to
-   fit.
+   own response types: a time `issuex` does not have is `null`, as today.
+   `issuex` v0.11.0 (aflib PRD 04) returns every value the routes answer
+   today, but for two GitLab values, which the hub takes from `issuex` as it
+   gives them (the owner's decision):
+   - `permissions.pull` of the repository read is derived from the access
+     level: true at reporter access (20) or above, or for a public project;
+     a guest, or a credential without membership, reading a private or
+     internal project is answered `false`, where the hub answered `true`
+     for every successful read. GitLab does not let such a reader clone the
+     project.
+   - A comment's `url`, read or written, keeps the path the API URL has
+     before `/api/v4`: under `https://example.com/gitlab/api/v4` a note is at
+     `https://example.com/gitlab/<project>/-/issues/<n>#note_<id>`, which is
+     the page GitLab serves under that prefix, where the hub dropped the
+     prefix. An API URL without a path prefix gives the URL it gave before.
+     The tests' fake forge serves GitLab under `/gitlab/api/v4`, so the
+     comment URLs its GitLab tests expect take the prefix.
+   Any other value a route answers today that `issuex` does not expose
+   blocks the task that needs it and is reported to aflib; the body is not
+   changed to fit.
 7. A page of a forge list holds at most 100 items. `limit` stays 1 to 200 with
    default 50; a limit over 100 reads an `issuex` page of 100 and the cursor
    continues after it. That is what GitHub and GitLab already answer for a
@@ -184,11 +202,15 @@ replayed by its idempotency key without a request (FRG-FR-027).
 
 ## Dependencies
 
-- aflib PRD 03 (`aflib/docs/prd/03-make-issuex-embeddable-in-a-server.md`),
-  released as aflib v0.10.0: lands first; Parley requires it by version, with
-  no `replace`. When this package was written aflib was at v0.9.0 and PRD 03
-  had no specification, so every `issuex` signature beyond the registry's
-  entry point is unverified.
+- aflib v0.11.0, tagged: Parley requires it by version, with no `replace`. It
+  releases aflib PRD 03 (`aflib/docs/prd/03-make-issuex-embeddable-in-a-server.md`,
+  first released as v0.10.0: explicit configuration, paged reads, typed
+  failures, the forge registry) and aflib PRD 04
+  (`aflib/docs/prd/04-report-forge-values-faithfully-and-forge-neutrally.md`:
+  the values the hub's bodies answer, in one vocabulary for every forge).
+  v0.10.0 is not enough: it reported values the hub's bodies do not answer
+  (merge settings the forge did not give, GitLab comments without id, check
+  runs in each forge's own words).
 - Specs 41 `forge_reads` and 42 `forge_writes` (active): their code changes
   and their intent does not.
 - ADR 06 (`docs/adr/06-load-the-secret-keys-before-the-stores-open.md`): the
@@ -198,18 +220,31 @@ replayed by its idempotency key without a request (FRG-FR-027).
 
 ## Verified External API
 
-- `github.com/agent-fox-dev/aflib/issuex` v0.9.0, read in `aflib/issuex/*.go`
-  at `9156b8c`: `RegisterAdapter(forge ForgeType, factory func(Options)
-  (Client, error))`, `type ForgeType string`, `ErrUnsupportedForge`,
-  `ErrAmbiguousForge`, and the operations of `Client` (`GetRepository`,
-  `CreateIssue`, `ReadIssue`, `UpdateIssue`, `ListIssues`, `AddComment`,
-  `ListComments`, `AddLabels`, `RemoveLabel`, `CreateLabel`,
-  `CreatePullRequest`, `ReadPullRequest`, `ReadChangedFiles`, `GetPRState`,
-  `GetCIChecks`, `GetPRReviews`).
-- **Unverified**: the explicit configuration a client is built from, the paged
-  reads with positions, the typed failure with its six kinds, the clearing
-  issue update and the ensure-label answer. They are aflib PRD 03's and do not
-  exist at v0.9.0; their signatures are taken from v0.10.0 when it is tagged.
+- `github.com/agent-fox-dev/aflib/issuex` v0.11.0, read with `go doc` and in
+  `aflib/issuex/*.go` at `7e457ad`, the tag's commit:
+  - the explicit configuration: `issuex.New(cfg Config) (Client, error)`, with
+    `Config{Forge, APIURL, Token, UserAgent, Transport, Now, Wait, Timeout,
+    MaxResponseBytes, Repo, RemoteURL}`; it reads no environment and runs no
+    `git`, a nil `Transport` is `http.DefaultTransport`, a zero `Timeout` 30
+    seconds and a zero `MaxResponseBytes` 8 MiB.
+  - the typed failure: `*issuex.Error{Kind, Method, Path, Status, Header,
+    Body, RetryAfter}` with the six kinds `KindStatus`, `KindRateLimited`,
+    `KindTimeout`, `KindUnreachable`, `KindRedirect`, `KindUnreadable`;
+    `ErrInvalidRequest` for a call refused before anything is sent.
+  - the paged reads: `Page{Size, Position}` in, `List[T]{Items, Next}` out,
+    for `ListIssues`, `ListComments`, `ListChangedFiles`, `ListCheckRuns`
+    and `ListReviews`; `ReadIssue` answers an `IssueThread` with its first
+    100 comments, `CommentsNext` and `CommentsErr`.
+  - the writes: `CreateIssue`, `UpdateIssue` with `UpdateIssueRequest`'s
+    pointer fields (a set empty value clears), `AddComment` (the comment's
+    web URL), `AddLabels`, `RemoveLabel`, `EnsureLabel(ctx, repo, label)
+    (Label, bool, error)` (true when the label existed) and
+    `CreatePullRequest`.
+  - the values: `Repository.AllowMergeCommit`, `AllowSquashMerge` and
+    `AllowRebaseMerge` are `*bool`, nil when the forge does not report them;
+    states, file statuses, check-run statuses and conclusions and review
+    states are the hub's vocabulary; a time the forge does not give is the
+    zero `time.Time`, a check run's absent conclusion `""`.
 
 ## Glossary
 

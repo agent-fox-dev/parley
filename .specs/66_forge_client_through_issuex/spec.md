@@ -26,8 +26,10 @@ write route answers as it does today for the forges it already serves.
 ## Goals
 
 1. For a GitHub or a GitLab workspace every forge read and write route answers
-   as today, in status, body, `error_type`, message and events: the existing
-   forge tests of the reads and the writes pass unchanged in what they assert.
+   as today, in status, body, `error_type`, message and events, but for the
+   two GitLab differences Design Decision 6 accepts: the existing forge tests
+   of the reads and the writes pass unchanged in what they assert, except the
+   expectations of those two.
 2. The hub sends no forge credential it did not read from the workspace's
    secrets: with `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN` in the hub's
    process environment, a workspace whose credential kind is `none` sends no
@@ -87,9 +89,10 @@ error mapping and scrubbing, idempotency keys, the hub's response types
 (`internal/forge/forgetest`).
 
 Parley does not depend on aflib today. ADR 06 rules that the hub reads no
-process environment (`Options.Env` is its only source). aflib's module
-versions (`modernc.org/sqlite` v1.63.0, `modernc.org/libc` v1.80.1,
-`github.com/google/uuid` v1.6.0) match Parley's `go.mod`. The checks are
+process environment (`Options.Env` is its only source). aflib v0.11.0
+requires `modernc.org/sqlite` v1.64.0 (Parley's `go.mod` has v1.63.0, which
+the requirement moves), `modernc.org/libc` v1.80.1 and
+`github.com/google/uuid` v1.6.0, which match Parley's `go.mod`. The checks are
 `go test ./... -count=1` and `golangci-lint run ./...`; the shared test
 helpers are `internal/hubtest`.
 
@@ -155,11 +158,26 @@ replayed by its idempotency key without a request (FRG-FR-027).
    is read on every call, so a client kept between calls would hold a stale
    one.
 6. The response bodies are the contract. The hub maps `issuex`'s values to its
-   own response types: a time `issuex` does not have is `null`, as today. A
-   value a route answers today that `issuex` v0.10.0 does not expose (a merge
-   method the forge does not report, a check run without a conclusion) blocks
-   the task that needs it and is reported to aflib; the body is not changed to
-   fit.
+   own response types: a time `issuex` does not have is `null`, as today.
+   `issuex` v0.11.0 (aflib PRD 04) returns every value the routes answer
+   today, but for two GitLab values, which the hub takes from `issuex` as it
+   gives them (the owner's decision):
+   - `permissions.pull` of the repository read is derived from the access
+     level: true at reporter access (20) or above, or for a public project;
+     a guest, or a credential without membership, reading a private or
+     internal project is answered `false`, where the hub answered `true`
+     for every successful read. GitLab does not let such a reader clone the
+     project.
+   - A comment's `url`, read or written, keeps the path the API URL has
+     before `/api/v4`: under `https://example.com/gitlab/api/v4` a note is at
+     `https://example.com/gitlab/<project>/-/issues/<n>#note_<id>`, which is
+     the page GitLab serves under that prefix, where the hub dropped the
+     prefix. An API URL without a path prefix gives the URL it gave before.
+     The tests' fake forge serves GitLab under `/gitlab/api/v4`, so the
+     comment URLs its GitLab tests expect take the prefix.
+   Any other value a route answers today that `issuex` does not expose
+   blocks the task that needs it and is reported to aflib; the body is not
+   changed to fit.
 7. A page of a forge list holds at most 100 items. `limit` stays 1 to 200 with
    default 50; a limit over 100 reads an `issuex` page of 100 and the cursor
    continues after it. That is what GitHub and GitLab already answer for a
@@ -183,11 +201,15 @@ replayed by its idempotency key without a request (FRG-FR-027).
 
 ## Dependencies
 
-- aflib PRD 03 (`aflib/docs/prd/03-make-issuex-embeddable-in-a-server.md`),
-  released as aflib v0.10.0: lands first; Parley requires it by version, with
-  no `replace`. When this package was written aflib was at v0.9.0 and PRD 03
-  had no specification, so every `issuex` signature beyond the registry's
-  entry point is unverified.
+- aflib v0.11.0, tagged: Parley requires it by version, with no `replace`. It
+  releases aflib PRD 03 (`aflib/docs/prd/03-make-issuex-embeddable-in-a-server.md`,
+  first released as v0.10.0: explicit configuration, paged reads, typed
+  failures, the forge registry) and aflib PRD 04
+  (`aflib/docs/prd/04-report-forge-values-faithfully-and-forge-neutrally.md`:
+  the values the hub's bodies answer, in one vocabulary for every forge).
+  v0.10.0 is not enough: it reported values the hub's bodies do not answer
+  (merge settings the forge did not give, GitLab comments without id, check
+  runs in each forge's own words).
 - Specs 41 `forge_reads` and 42 `forge_writes` (active): their code changes
   and their intent does not.
 - ADR 06 (`docs/adr/06-load-the-secret-keys-before-the-stores-open.md`): the
@@ -197,18 +219,31 @@ replayed by its idempotency key without a request (FRG-FR-027).
 
 ## Verified External API
 
-- `github.com/agent-fox-dev/aflib/issuex` v0.9.0, read in `aflib/issuex/*.go`
-  at `9156b8c`: `RegisterAdapter(forge ForgeType, factory func(Options)
-  (Client, error))`, `type ForgeType string`, `ErrUnsupportedForge`,
-  `ErrAmbiguousForge`, and the operations of `Client` (`GetRepository`,
-  `CreateIssue`, `ReadIssue`, `UpdateIssue`, `ListIssues`, `AddComment`,
-  `ListComments`, `AddLabels`, `RemoveLabel`, `CreateLabel`,
-  `CreatePullRequest`, `ReadPullRequest`, `ReadChangedFiles`, `GetPRState`,
-  `GetCIChecks`, `GetPRReviews`).
-- **Unverified**: the explicit configuration a client is built from, the paged
-  reads with positions, the typed failure with its six kinds, the clearing
-  issue update and the ensure-label answer. They are aflib PRD 03's and do not
-  exist at v0.9.0; their signatures are taken from v0.10.0 when it is tagged.
+- `github.com/agent-fox-dev/aflib/issuex` v0.11.0, read with `go doc` and in
+  `aflib/issuex/*.go` at `7e457ad`, the tag's commit:
+  - the explicit configuration: `issuex.New(cfg Config) (Client, error)`, with
+    `Config{Forge, APIURL, Token, UserAgent, Transport, Now, Wait, Timeout,
+    MaxResponseBytes, Repo, RemoteURL}`; it reads no environment and runs no
+    `git`, a nil `Transport` is `http.DefaultTransport`, a zero `Timeout` 30
+    seconds and a zero `MaxResponseBytes` 8 MiB.
+  - the typed failure: `*issuex.Error{Kind, Method, Path, Status, Header,
+    Body, RetryAfter}` with the six kinds `KindStatus`, `KindRateLimited`,
+    `KindTimeout`, `KindUnreachable`, `KindRedirect`, `KindUnreadable`;
+    `ErrInvalidRequest` for a call refused before anything is sent.
+  - the paged reads: `Page{Size, Position}` in, `List[T]{Items, Next}` out,
+    for `ListIssues`, `ListComments`, `ListChangedFiles`, `ListCheckRuns`
+    and `ListReviews`; `ReadIssue` answers an `IssueThread` with its first
+    100 comments, `CommentsNext` and `CommentsErr`.
+  - the writes: `CreateIssue`, `UpdateIssue` with `UpdateIssueRequest`'s
+    pointer fields (a set empty value clears), `AddComment` (the comment's
+    web URL), `AddLabels`, `RemoveLabel`, `EnsureLabel(ctx, repo, label)
+    (Label, bool, error)` (true when the label existed) and
+    `CreatePullRequest`.
+  - the values: `Repository.AllowMergeCommit`, `AllowSquashMerge` and
+    `AllowRebaseMerge` are `*bool`, nil when the forge does not report them;
+    states, file statuses, check-run statuses and conclusions and review
+    states are the hub's vocabulary; a time the forge does not give is the
+    zero `time.Time`, a check run's absent conclusion `""`.
 
 ## Glossary
 
@@ -342,10 +377,10 @@ replayed by its idempotency key without a request (FRG-FR-027).
 #### Criteria
 
 1. [REQ-4.1] THE parleyd SHALL for any read route of a GitHub or a GitLab workspace (the repository, the issue list, the issue thread, the comments, a pull request, its changed files, its check runs and its reviews), answer the status and the body it answered before this package for the same state of the forge, from the values issuex returns
-   → HTTP 200 with the route's body, member for member as before: a time the forge does not give is null, the issue list holds no pull request, and labels is never null
+   → HTTP 200 with the route's body, member for member as before: a time the forge does not give is null, the issue list holds no pull request, and labels is never null; on GitLab, permissions.pull is true only at reporter access (20) or above or for a public project, and a comment's url keeps the path the API URL has before /api/v4 (Design Decision 6)
    Check: integration
    ```
-   the existing read tests, unchanged in their assertions and run against the fake of internal/forge/forgetest for both forges: TestRepository_AnswersGitHubsRepositoryInTheHubsShape and TestIssueThread_AnswersGitHubsIssueAndComments in internal/forge/github_test.go, TestRepository_AnswersGitLabsProjectInTheHubsShape and TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go, TestIssueList and TestIssueThread in internal/forge/issues_test.go, TestPullRequest in internal/forge/pulls_test.go
+   the existing read tests, unchanged in their assertions but for the two differences of Design Decision 6, and run against the fake of internal/forge/forgetest for both forges: TestRepository_AnswersGitHubsRepositoryInTheHubsShape and TestIssueThread_AnswersGitHubsIssueAndComments in internal/forge/github_test.go, TestRepository_AnswersGitLabsProjectInTheHubsShape and TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go, TestIssueList and TestIssueThread in internal/forge/issues_test.go, TestPullRequest in internal/forge/pulls_test.go; TestRepository_AnswersGitLabsProjectInTheHubsShape holds the row of a private project read with guest access (10), answered with permissions.pull false, and TestIssueThread_AnswersGitLabsIssueAndNotes expects the note URL under the fake's /gitlab prefix (<fake>/gitlab/group/sub/proj/-/issues/7#note_1)
    ```
 1. [REQ-4.2] WHEN a list route (issues, comments, changed files, check runs, reviews) is called without a cursor, THE parleyd SHALL read one issuex page of limit items, or of 100 when limit is over 100, and answer its items with a next_cursor that carries the position issuex returned and the page size, or null when issuex returned no position
    → HTTP 200 {items: [...], next_cursor: string|null}; items holds at most min(limit, 100) entries
@@ -385,10 +420,10 @@ replayed by its idempotency key without a request (FRG-FR-027).
 #### Criteria
 
 1. [REQ-5.1] THE parleyd SHALL for any write route of a GitHub or a GitLab workspace (create, update and close an issue, comment on an issue or a pull request, add labels, remove a label, ensure a label, open a pull request), make through issuex the change it made before this package and answer the status and the body it answered before
-   → the route's status (201, 200 or 204) and body as before; the forge's state after the write is the one the same request left before
+   → the route's status (201, 200 or 204) and body as before, except that a GitLab comment's url keeps the path the API URL has before /api/v4 (Design Decision 6); the forge's state after the write is the one the same request left before
    Check: integration
    ```
-   the existing write tests, unchanged in their assertions on the response and on the fake's state: TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestCommentOnIssue_PostsTheTextAsGiven in internal/forge/issue_write_test.go, TestAddLabels_AddsTheNamesAndKeepsTheIssuesOwn and TestRemoveLabel in internal/forge/label_write_test.go, the three tests of internal/forge/pull_write_test.go, and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go
+   the existing write tests, unchanged in their assertions on the response and on the fake's state, but for the GitLab comment URL that lastComment in internal/forge/issue_write_test.go expects, which keeps the fake's /gitlab prefix: TestCreateIssue_CreatesTheIssueWithTheFieldsThatAreSet and TestCommentOnIssue_PostsTheTextAsGiven in internal/forge/issue_write_test.go, TestAddLabels_AddsTheNamesAndKeepsTheIssuesOwn and TestRemoveLabel in internal/forge/label_write_test.go, the three tests of internal/forge/pull_write_test.go, and TestWriteRoute_WritesToTheTargetsRepositoryWithItsCredential in internal/forge/write_test.go
    ```
 1. [REQ-5.2] WHEN at least one request was sent to the forge for a write route, THE parleyd SHALL record exactly one parley.forge.* event of the route, with the error_type of the mapped failure when the write failed, before the response is written
    → one event of the route's type in the event log, whether the answer is a success or a forge error; it exists when the response arrives
@@ -412,7 +447,7 @@ replayed by its idempotency key without a request (FRG-FR-027).
    → HTTP 200 with the closed issue; on a failed comment the mapped forge error and the forge received no update; on a failed close the mapped forge error and one event whose metadata holds comment_url
    Check: integration
    ```
-   in internal/forge/issue_write_test.go, the existing TestCloseIssue_ClosesWithoutACommentWhenNoneIsGiven, TestCloseIssue_PostsTheCommentBeforeItCloses and TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose unchanged, for both forges
+   in internal/forge/issue_write_test.go, the existing TestCloseIssue_ClosesWithoutACommentWhenNoneIsGiven, TestCloseIssue_PostsTheCommentBeforeItCloses and TestCloseIssue_AnswersTheFailureOfItsCommentOrOfTheClose unchanged, for both forges, with the GitLab comment URL of lastComment as REQ-5.1 says
    ```
 1. [REQ-5.6] WHEN a label is ensured, THE parleyd SHALL answer the label the repository already has under that name, unchanged, or create it with the given color, by default ededed, and description
    → HTTP 200 with the existing label, or HTTP 201 with the created one; of two concurrent callers one gets 201 and the other 200 with the same label
@@ -484,37 +519,41 @@ in internal/forge/issue_write_test.go, beside TestCreateIssue_CreatesTheIssueWit
 
 ## External APIs
 
-### `github.com/agent-fox-dev/aflib/issuex` (v0.10.0) — UNVERIFIED — confirm these signatures before use
+### `github.com/agent-fox-dev/aflib/issuex` (v0.11.0) — verified
 
 | Symbol | Import Path | Signature | Notes |
 |--------|-------------|-----------|-------|
-| `Config` | `github.com/agent-fox-dev/aflib/issuex` | `type Config struct { Forge string; APIURL string; Token string; UserAgent string; Transport http.RoundTripper; Now func() time.Time; Wait func(ctx context.Context, d time.Duration) error; Deadline time.Duration; BodyLimit int64 }` |  |
-| `NewClient` | `github.com/agent-fox-dev/aflib/issuex` | `func NewClient(cfg Config) (Client, error)` |  |
-| `Failure` | `github.com/agent-fox-dev/aflib/issuex` | `type Failure struct { Kind FailureKind; Status int; Header http.Header; Body []byte; Wait time.Duration; WaitStated bool; Err error }` |  |
-| `FailureKind` | `github.com/agent-fox-dev/aflib/issuex` | `type FailureKind string // redirect, timeout, rate limited, status, unreadable, unreachable` |  |
+| `Config` | `github.com/agent-fox-dev/aflib/issuex` | `type Config struct { Forge ForgeType; APIURL string; Token string; UserAgent string; Transport http.RoundTripper; Now func() time.Time; Wait func(ctx context.Context, d time.Duration) error; Timeout time.Duration; MaxResponseBytes int64; Repo Repo; RemoteURL string }` |  |
+| `New` | `github.com/agent-fox-dev/aflib/issuex` | `func New(cfg Config) (Client, error)` |  |
+| `Client` | `github.com/agent-fox-dev/aflib/issuex` | `type Client interface { GetRepository; CreateIssue; ReadIssue; UpdateIssue; CloseIssue; ListIssues; AddComment; ListComments; AddLabels; RemoveLabel; EnsureLabel; CreatePullRequest; ReadPullRequest; ListChangedFiles; GetPRState; ListCheckRuns; ListReviews; PostReviewComment; MergePullRequest; ClosePullRequest; Authenticated; Close }` |  |
+| `Error` | `github.com/agent-fox-dev/aflib/issuex` | `type Error struct { Kind Kind; Method string; Path string; Status int; Header http.Header; Body []byte; RetryAfter time.Duration }` |  |
+| `Kind` | `github.com/agent-fox-dev/aflib/issuex` | `type Kind string // KindStatus, KindRateLimited, KindTimeout, KindUnreachable, KindRedirect, KindUnreadable` |  |
+| `ErrInvalidRequest` | `github.com/agent-fox-dev/aflib/issuex` | `var ErrInvalidRequest error // a call refused before anything is sent, a position the read cannot continue included` |  |
 | `Page` | `github.com/agent-fox-dev/aflib/issuex` | `type Page struct { Size int; Position string }` |  |
-| `Client.ListIssues` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) ListIssues(ctx context.Context, repo Repo, filter IssueFilter, page Page) (issues []Issue, next string, err error)` |  |
-| `Client.ListComments` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) ListComments(ctx context.Context, ref IssueRef, page Page) (comments []Comment, next string, err error)` |  |
-| `Client.ReadChangedFiles` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) ReadChangedFiles(ctx context.Context, ref IssueRef, page Page) (files []ChangedFile, next string, err error)` |  |
-| `Client.GetCIChecks` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) GetCIChecks(ctx context.Context, ref IssueRef, page Page) (checks []CheckRun, next string, err error)` |  |
-| `Client.GetPRReviews` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) GetPRReviews(ctx context.Context, ref IssueRef, page Page) (reviews []Review, next string, err error)` |  |
+| `List` | `github.com/agent-fox-dev/aflib/issuex` | `type List[T any] struct { Items []T; Next string }` |  |
+| `Repo` | `github.com/agent-fox-dev/aflib/issuex` | `type Repo struct { Owner string; Name string; Host string }` |  |
+| `IssueRef` | `github.com/agent-fox-dev/aflib/issuex` | `type IssueRef struct { Repo Repo; Number int; IsPullRequest bool }` |  |
+| `Repository` | `github.com/agent-fox-dev/aflib/issuex` | `type Repository struct { FullName string; DefaultBranch string; Private bool; Archived bool; Permissions RepoPermissions; AllowMergeCommit *bool; AllowSquashMerge *bool; AllowRebaseMerge *bool }` |  |
+| `Client.GetRepository` | `github.com/agent-fox-dev/aflib/issuex` | `GetRepository(ctx context.Context, repo Repo) (Repository, error)` |  |
+| `Client.ReadIssue` | `github.com/agent-fox-dev/aflib/issuex` | `ReadIssue(ctx context.Context, ref IssueRef) (IssueThread, error)` |  |
+| `IssueThread` | `github.com/agent-fox-dev/aflib/issuex` | `type IssueThread struct { Issue Issue; Comments []Comment; CommentsNext string; CommentsErr error }` |  |
+| `Client.ListIssues` | `github.com/agent-fox-dev/aflib/issuex` | `ListIssues(ctx context.Context, repo Repo, filter IssueFilter, page Page) (List[Issue], error)` |  |
+| `IssueFilter` | `github.com/agent-fox-dev/aflib/issuex` | `type IssueFilter struct { State string; Labels []string; Assignee string; Sort string; Direction string }` |  |
+| `Client.ListComments` | `github.com/agent-fox-dev/aflib/issuex` | `ListComments(ctx context.Context, ref IssueRef, page Page) (List[Comment], error)` |  |
+| `Comment` | `github.com/agent-fox-dev/aflib/issuex` | `type Comment struct { ID int64; Body string; User User; CreatedAt time.Time; UpdatedAt time.Time; URL string; HTMLURL string }` |  |
+| `Client.ReadPullRequest` | `github.com/agent-fox-dev/aflib/issuex` | `ReadPullRequest(ctx context.Context, ref IssueRef) (PullRequest, error)` |  |
+| `Client.ListChangedFiles` | `github.com/agent-fox-dev/aflib/issuex` | `ListChangedFiles(ctx context.Context, ref IssueRef, page Page) (List[ChangedFile], error)` |  |
+| `Client.ListCheckRuns` | `github.com/agent-fox-dev/aflib/issuex` | `ListCheckRuns(ctx context.Context, ref IssueRef, page Page) (List[CheckRun], error)` |  |
+| `CheckRun` | `github.com/agent-fox-dev/aflib/issuex` | `type CheckRun struct { Name string; Status string; Conclusion string; Summary string; URL string }` |  |
+| `Client.ListReviews` | `github.com/agent-fox-dev/aflib/issuex` | `ListReviews(ctx context.Context, ref IssueRef, page Page) (List[Review], error)` |  |
+| `Client.CreateIssue` | `github.com/agent-fox-dev/aflib/issuex` | `CreateIssue(ctx context.Context, repo Repo, req CreateIssueRequest) (Issue, error)` |  |
+| `Client.UpdateIssue` | `github.com/agent-fox-dev/aflib/issuex` | `UpdateIssue(ctx context.Context, ref IssueRef, req UpdateIssueRequest) (Issue, error)` |  |
 | `UpdateIssueRequest` | `github.com/agent-fox-dev/aflib/issuex` | `type UpdateIssueRequest struct { Title *string; Body *string; State *string; Labels *[]string; Assignees *[]string }` |  |
-| `Client.CreateLabel` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) CreateLabel(ctx context.Context, repo Repo, label Label) (got Label, existed bool, err error)` |  |
-
-### `github.com/agent-fox-dev/aflib/issuex` (v0.9.0) — verified
-
-| Symbol | Import Path | Signature | Notes |
-|--------|-------------|-----------|-------|
-| `Client.GetRepository` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) GetRepository(ctx context.Context, repo Repo) (Repository, error)` |  |
-| `Client.CreateIssue` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) CreateIssue(ctx context.Context, repo Repo, req CreateIssueRequest) (Issue, error)` |  |
-| `Client.UpdateIssue` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) UpdateIssue(ctx context.Context, ref IssueRef, req UpdateIssueRequest) (Issue, error)` |  |
-| `Client.AddComment` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) AddComment(ctx context.Context, ref IssueRef, body string) (string, error)` |  |
-| `Client.AddLabels` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) AddLabels(ctx context.Context, ref IssueRef, labels []string) error` |  |
-| `Client.RemoveLabel` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) RemoveLabel(ctx context.Context, ref IssueRef, label string) error` |  |
-| `Client.CreatePullRequest` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) CreatePullRequest(ctx context.Context, repo Repo, req CreatePullRequestRequest) (PullRequest, error)` |  |
-| `Client.ReadPullRequest` | `github.com/agent-fox-dev/aflib/issuex` | `func (Client) ReadPullRequest(ctx context.Context, ref IssueRef) (PullRequest, error)` |  |
-| `Repo` | `github.com/agent-fox-dev/aflib/issuex` | `type Repo struct { Host string; Owner string; Name string }` |  |
-| `IssueRef` | `github.com/agent-fox-dev/aflib/issuex` | `type IssueRef struct { Repo Repo; Number int }` |  |
+| `Client.AddComment` | `github.com/agent-fox-dev/aflib/issuex` | `AddComment(ctx context.Context, ref IssueRef, body string) (string, error)` |  |
+| `Client.AddLabels` | `github.com/agent-fox-dev/aflib/issuex` | `AddLabels(ctx context.Context, ref IssueRef, labels []string) error` |  |
+| `Client.RemoveLabel` | `github.com/agent-fox-dev/aflib/issuex` | `RemoveLabel(ctx context.Context, ref IssueRef, label string) error` |  |
+| `Client.EnsureLabel` | `github.com/agent-fox-dev/aflib/issuex` | `EnsureLabel(ctx context.Context, repo Repo, label Label) (Label, bool, error) // true when the label existed` |  |
+| `Client.CreatePullRequest` | `github.com/agent-fox-dev/aflib/issuex` | `CreatePullRequest(ctx context.Context, repo Repo, req CreatePullRequestRequest) (PullRequest, error)` |  |
 
 
 # Tasks
@@ -538,15 +577,16 @@ in internal/forge/issue_write_test.go, beside TestCreateIssue_CreatesTheIssueWit
 
 **Steps:**
 
-- 1.1 Confirm that aflib v0.10.0 is tagged and read the issuex API it exports (go doc github.com/agent-fox-dev/aflib/issuex): the explicit configuration, the typed failure and its six kinds; where a name or signature differs from this package's external_apis, the tagged API is right. Stop and report when the tag does not exist
-- 1.2 Require github.com/agent-fox-dev/aflib at v0.10.0 in go.mod with no replace directive, and keep modernc.org/libc at the version modernc.org/sqlite pins
+- 1.1 Confirm that aflib v0.11.0 is tagged and read the issuex API it exports (go doc github.com/agent-fox-dev/aflib/issuex): the explicit configuration (issuex.Config, issuex.New), the typed failure (*issuex.Error) and its six kinds; where a name or signature differs from this package's external_apis, the tagged API is right. Stop and report when the tag does not exist
+- 1.2 Require github.com/agent-fox-dev/aflib at v0.11.0 in go.mod with no replace directive, which moves modernc.org/sqlite to v1.64.0, and keep modernc.org/libc at the version modernc.org/sqlite pins (v1.80.1)
 - 1.3 Re-drive the outbound-rule tests of internal/forge/client_test.go through GET /workspaces/:slug/forge/repository against the fake forge (user agent and token, the proxy of the hub's environment, redirects, the deadline, the body limit, the rate-limit retry and its refusals, the changed secret) and confirm they fail
 - 1.4 Build the hub's forge transport once when the component is bound: the proxy read from the hub's environment (ADR 06), never the process's; keep a test's own round tripper as it is
 - 1.5 Add the client builder of the component: from a call's resolution it builds an issuex client with the forge, the API URL, the token (none for the credential kind none, the password for basic), the user agent parleyd/<version>, the shared transport, the hub's clock and wait, a 30-second deadline and an 8 MiB body limit; an error of the builder is the hub's internal error and logs no credential
 - 1.6 Count the requests of a call at the transport, through the request's context, so that Call still knows whether anything was sent
-- 1.7 Serve the repository read from issuex's repository operation, mapped to forge.RepositoryDetails with the members it has today
-- 1.8 Map an issuex failure in forge.MapError by its kind and status to the rows of FRG-FR-029, build the message from its status and body as today and scrub it; keep mapping forge.Failure too until the last task removes it; an error that is neither stays unmapped and is answered as the internal error
-- 1.9 Let the probe routes of internal/forge/helpers_test.go call the repository operation where they sent a raw GET
+- 1.7 Add to TestRepository_AnswersGitLabsProjectInTheHubsShape in internal/forge/gitlab_test.go the row of a private project read with guest access (10), answered with permissions.pull false (Design Decision 6), and confirm it fails
+- 1.8 Serve the repository read from issuex's repository operation, mapped to forge.RepositoryDetails with the members it has today, GitLab's permissions.pull being issuex's (Design Decision 6)
+- 1.9 Map an issuex failure in forge.MapError by its kind and status to the rows of FRG-FR-029, build the message from its status and body as today and scrub it; keep mapping forge.Failure too until the last task removes it; an error that is neither stays unmapped and is answered as the internal error
+- 1.10 Let the probe routes of internal/forge/helpers_test.go call the repository operation where they sent a raw GET
 
 **Touches:**
 
@@ -577,13 +617,14 @@ in internal/forge/issue_write_test.go, beside TestCreateIssue_CreatesTheIssueWit
 
 **Steps:**
 
-- 2.1 Extend TestForgeList in internal/forge/page_test.go by the rows of a limit over 100 and of a cursor in the form issued before this change, and confirm they fail; every other read test stays as it is
-- 2.2 Make the cursor of a forge list carry the issuex position and the page size: forge.Position holds those two, and ReadPaging refuses a cursor whose content is not that form, a size outside 1 to 100 and a limit that differs from the cursor's size
-- 2.3 Serve the issue list from issuex's paged issue list with the filter of the request (state, sort, direction, labels, assignee) and a page of min(limit, 100)
-- 2.4 Serve the issue thread from issuex's issue read and the first page of 100 of its paged comments, with comments_next_cursor a cursor of the comments route; when the comments fail, answer the issue with comments_error from forge.MapError
-- 2.5 Serve the comments, a pull request, its changed files, its check runs and its reviews from the issuex operations, a list by its page and position; the check runs of a later page are those of the head the position carries
-- 2.6 Map every issuex value to the hub's response type so that each body keeps its members and nulls; where issuex v0.10.0 does not expose a value a body holds today, stop and report it instead of changing the body
-- 2.7 Delete the read half of the api interface with apiOf and the read mappings of github.go and gitlab.go that no write still uses, and Paging.Next with its Link header parsing
+- 2.1 Change the comment URL that TestIssueThread_AnswersGitLabsIssueAndNotes in internal/forge/gitlab_test.go expects to the one issuex gives under the fake's API URL, its /gitlab prefix kept (<fake>/gitlab/group/sub/proj/-/issues/7#note_1, Design Decision 6), and confirm it fails
+- 2.2 Extend TestForgeList in internal/forge/page_test.go by the rows of a limit over 100 and of a cursor in the form issued before this change, and confirm they fail; every other read test stays as it is
+- 2.3 Make the cursor of a forge list carry the issuex position and the page size: forge.Position holds those two, and ReadPaging refuses a cursor whose content is not that form, a size outside 1 to 100 and a limit that differs from the cursor's size
+- 2.4 Serve the issue list from issuex's paged issue list with the filter of the request (state, sort, direction, labels, assignee) and a page of min(limit, 100)
+- 2.5 Serve the issue thread from issuex's issue read and the first page of 100 of its paged comments, with comments_next_cursor a cursor of the comments route; when the comments fail, answer the issue with comments_error from forge.MapError
+- 2.6 Serve the comments, a pull request, its changed files, its check runs and its reviews from the issuex operations, a list by its page and position; the check runs of a later page are those of the head the position carries
+- 2.7 Map every issuex value to the hub's response type so that each body keeps its members and nulls; where issuex v0.11.0 does not expose a value a body holds today, other than the two differences Design Decision 6 accepts, stop and report it instead of changing the body
+- 2.8 Delete the read half of the api interface with apiOf and the read mappings of github.go and gitlab.go that no write still uses, and Paging.Next with its Link header parsing
 
 **Touches:**
 
@@ -612,11 +653,12 @@ in internal/forge/issue_write_test.go, beside TestCreateIssue_CreatesTheIssueWit
 
 **Steps:**
 
-- 3.1 Move the assertions of TestUpdateIssue_SendsOnlyTheSetFields in internal/forge/issue_write_test.go from the request the fake received to the issue the fake holds, and confirm the clearing rows fail against issuex before the change
-- 3.2 Serve create issue from issuex's create, and update issue from its update with each of title, body, state, labels and assignees left alone or set, so that an empty body, an empty label list and an empty assignee list clear; keep the GitLab assignees rule and the text limits where they are
-- 3.3 Serve a comment on an issue or a pull request from issuex's comment operation and answer the comment's web URL
-- 3.4 Serve close as the hub's own sequence: post a non-blank comment through issuex, then set the state to closed through the update; a failed comment leaves the issue untouched, a failed close answers its failure with comment_url in the event
-- 3.5 Run every issuex write under the context that outlives the caller, as the writes do today, and decide from the call's request count whether the event is recorded
+- 3.1 Change the GitLab comment URL that lastComment in internal/forge/issue_write_test.go expects to the one issuex gives under the fake's API URL, its /gitlab prefix kept (Design Decision 6), and confirm the GitLab rows of the comment and close tests fail
+- 3.2 Move the assertions of TestUpdateIssue_SendsOnlyTheSetFields in internal/forge/issue_write_test.go from the request the fake received to the issue the fake holds, and confirm the clearing rows fail against issuex before the change
+- 3.3 Serve create issue from issuex's create, and update issue from its update with each of title, body, state, labels and assignees left alone or set, so that an empty body, an empty label list and an empty assignee list clear; keep the GitLab assignees rule and the text limits where they are
+- 3.4 Serve a comment on an issue or a pull request from issuex's comment operation and answer the comment's web URL
+- 3.5 Serve close as the hub's own sequence: post a non-blank comment through issuex, then set the state to closed through the update; a failed comment leaves the issue untouched, a failed close answers its failure with comment_url in the event
+- 3.6 Run every issuex write under the context that outlives the caller, as the writes do today, and decide from the call's request count whether the event is recorded
 
 **Touches:**
 
