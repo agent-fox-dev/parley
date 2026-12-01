@@ -1,7 +1,6 @@
 package fork
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +8,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -18,7 +18,7 @@ import (
 // refused.
 func PurposeField(_ workspace.Workspace, raw json.RawMessage) (workspace.ForkFieldWrite, error) {
 	var purpose *string
-	if !isNull(raw) {
+	if !server.IsNull(raw) {
 		err := readString(raw, &purpose, func(s string) error {
 			if utf8.RuneCountInString(s) > purposeMax {
 				return fmt.Errorf("must be at most %d characters long", purposeMax)
@@ -37,14 +37,11 @@ func PurposeField(_ workspace.Workspace, raw json.RawMessage) (workspace.ForkFie
 // opens a change when an own branch is pushed or does not.
 func AutoChangeField(_ workspace.Workspace, raw json.RawMessage) (workspace.ForkFieldWrite, error) {
 	var on bool
-	if isNull(raw) || json.Unmarshal(raw, &on) != nil {
+	if server.IsNull(raw) || json.Unmarshal(raw, &on) != nil {
 		return nil, errors.New("must be true or false")
 	}
 	return writeColumn("auto_change", on), nil
 }
-
-// isNull reports whether raw is the JSON null.
-func isNull(raw json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(raw), []byte("null")) }
 
 // writeColumn is the write that stores value in the column col of the
 // fork's record. col is one of the handlers' own, never a caller's.

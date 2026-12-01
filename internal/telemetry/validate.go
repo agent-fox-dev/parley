@@ -49,14 +49,7 @@ func (f fields) absent(name string) bool {
 
 // str reads the member name as a string, nil when absent.
 func (f fields) str(name string) (*string, error) {
-	if f.absent(name) {
-		return nil, nil
-	}
-	var s string
-	if err := json.Unmarshal(f[name], &s); err != nil {
-		return nil, invalid(name, "must be a string")
-	}
-	return &s, nil
+	return server.StringMember(f, name)
 }
 
 // required reads the member name as a non-empty string.

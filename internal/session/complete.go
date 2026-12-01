@@ -119,7 +119,7 @@ func (c *Component) completeRoute(w http.ResponseWriter, r *http.Request) error 
 // an integer of at least 0, 0 when absent.
 func completion(body map[string]json.RawMessage) (ending, error) {
 	var e ending
-	status, err := optionalString(body, "status")
+	status, err := server.StringMember(body, "status")
 	if err != nil || status == nil {
 		return ending{}, server.InvalidRequest("status is required and must be completed, failed or timeout")
 	}
@@ -129,7 +129,7 @@ func completion(body map[string]json.RawMessage) (ending, error) {
 	default:
 		return ending{}, server.InvalidRequest("status must be completed, failed or timeout")
 	}
-	if e.ErrorMessage, err = optionalString(body, "error_message"); err != nil {
+	if e.ErrorMessage, err = server.StringMember(body, "error_message"); err != nil {
 		return ending{}, err
 	}
 	if e.DurationMS, err = optionalCount(body, "duration_ms"); err != nil {
