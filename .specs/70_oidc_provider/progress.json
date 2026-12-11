@@ -3,11 +3,145 @@
   "spec_id": "70",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T17:16:53Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "a table without type loads today as it must after the change; the rows guard that the new rules leave it alone",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints/github_with_a_plain_http_endpoint_on_any_host",
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            },
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints/github_with_its_own_endpoints",
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.8",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -108,7 +110,11 @@ type OAuth struct {
 
 // Provider is one [[oauth.providers]] table.
 type Provider struct {
-	// Name is github or google.
+	// Type is oidc for an OpenID Connect provider the operator names, and
+	// empty for github and google.
+	Type string
+	// Name is github or google, or the operator's name for an OpenID
+	// Connect provider.
 	Name         string
 	ClientID     string
 	ClientSecret string
@@ -117,6 +123,15 @@ type Provider struct {
 	AuthorizeURL string
 	TokenURL     string
 	UserinfoURL  string
+	// Issuer is an OpenID Connect provider's issuer, whose discovery
+	// document names the endpoints the table does not write; "" when the
+	// table gives none.
+	Issuer string
+	// RequireVerifiedEmail says that a login through an OpenID Connect
+	// provider needs an e-mail the provider has verified. It is true unless
+	// the table says false, and false for github and google, which have
+	// their own rule.
+	RequireVerifiedEmail bool
 }
 
 // DataDir returns the data directory: the directory of the database file.
@@ -336,10 +351,17 @@ func (r *Registry) checkKeys(tree map[string]any) (map[string]map[string]any, []
 	return values, providers, sections, nil
 }
 
-// The keys of a [[oauth.providers]] table and the endpoints of each provider
-// the hub can log in with.
+// TypeOIDC is the type of a [[oauth.providers]] table that names an OpenID
+// Connect provider.
+const TypeOIDC = "oidc"
+
+// The keys of a [[oauth.providers]] table, the three that name an endpoint,
+// and the endpoints of each provider the hub knows by name.
 var (
-	providerKeys     = []string{"name", "client_id", "client_secret", "authorize_url", "token_url", "userinfo_url"}
+	providerKeys = []string{
+		"type", "name", "client_id", "client_secret", "issuer", "authorize_url", "token_url", "userinfo_url", "require_verified_email",
+	}
+	endpointKeys     = []string{"authorize_url", "token_url", "userinfo_url"}
 	defaultEndpoints = map[string][3]string{
 		"github": {
 			"https://github.com/login/oauth/authorize",
@@ -352,6 +374,9 @@ var (
 			"https://openidconnect.googleapis.com/v1/userinfo",
 		},
 	}
+	// oidcName is what an OpenID Connect provider may be called: the name is
+	// typed on a command line and stored on every user.
+	oidcName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 )
 
 // checkOAuth reads the [oauth] section, which holds nothing but the
@@ -374,46 +399,117 @@ func checkOAuth(raw any) ([]Provider, error) {
 	var providers []Provider
 	for i, t := range list {
 		prefix := fmt.Sprintf("%s.providers[%d]", oauthSection, i)
-		fields := map[string]string{}
-		for _, name := range sortedKeys(t) {
-			if !slices.Contains(providerKeys, name) {
-				return nil, fmt.Errorf("%s.%s: unknown key", prefix, name)
+		p, key, err := checkProvider(t)
+		if err == nil && slices.ContainsFunc(providers, func(q Provider) bool { return q.Name == p.Name }) {
+			key, err = "name", errors.New("another table has this name")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s.%s: %w", prefix, key, err)
+		}
+		providers = append(providers, p)
+	}
+	return providers, nil
+}
+
+// checkProvider reads one [[oauth.providers]] table. A table without type
+// is github or google, by its name; one with type = "oidc" is an OpenID
+// Connect provider under the operator's name. On an error it returns the
+// key the error is about.
+func checkProvider(t map[string]any) (p Provider, key string, err error) {
+	fields := map[string]string{}
+	var verified *bool
+	for _, name := range sortedKeys(t) {
+		switch {
+		case !slices.Contains(providerKeys, name):
+			return Provider{}, name, errors.New("unknown key")
+		case name == "require_verified_email":
+			b, ok := t[name].(bool)
+			if !ok {
+				return Provider{}, name, errors.New("must be true or false")
 			}
+			verified = &b
+		default:
 			s, ok := t[name].(string)
 			if !ok {
-				return nil, fmt.Errorf("%s.%s: must be a string", prefix, name)
+				return Provider{}, name, errors.New("must be a string")
 			}
 			fields[name] = s
 		}
-		name := fields["name"]
-		_, ok := defaultEndpoints[name]
-		switch {
-		case !ok:
-			return nil, fmt.Errorf("%s.name: must be github or google", prefix)
-		case slices.ContainsFunc(providers, func(p Provider) bool { return p.Name == name }):
-			return nil, fmt.Errorf("%s.name: provider %s is configured twice", prefix, name)
-		case fields["client_id"] == "":
-			return nil, fmt.Errorf("%s.client_id: must not be empty", prefix)
-		case fields["client_secret"] == "":
-			return nil, fmt.Errorf("%s.client_secret: must not be empty", prefix)
+	}
+	p = Provider{
+		Type: fields["type"], Name: fields["name"], ClientID: fields["client_id"], ClientSecret: fields["client_secret"],
+		AuthorizeURL: fields["authorize_url"], TokenURL: fields["token_url"], UserinfoURL: fields["userinfo_url"],
+		Issuer: fields["issuer"],
+	}
+	_, typed := t["type"]
+	_, builtIn := defaultEndpoints[p.Name]
+	urlRule := httpURL
+	switch {
+	case typed && p.Type != TypeOIDC:
+		return Provider{}, "type", errors.New(`must be "oidc" or left out`)
+	case typed && builtIn:
+		return Provider{}, "name", errors.New("is the name of a provider the hub knows; an oidc provider needs another")
+	case typed && !oidcName.MatchString(p.Name):
+		return Provider{}, "name", errors.New("must be 1 to 32 characters of a-z, 0-9, - and _ and start with a letter")
+	case !typed && !builtIn:
+		return Provider{}, "name", errors.New(`must be github or google unless type is "oidc"`)
+	case p.ClientID == "":
+		return Provider{}, "client_id", errors.New("must not be empty")
+	case p.ClientSecret == "":
+		return Provider{}, "client_secret", errors.New("must not be empty")
+	}
+	if typed {
+		urlRule = oidcURL
+		p.RequireVerifiedEmail = verified == nil || *verified
+		if _, given := fields["issuer"]; given {
+			if err := oidcURL(p.Issuer); err != nil {
+				return Provider{}, "issuer", err
+			}
+		} else if p.AuthorizeURL == "" || p.TokenURL == "" || p.UserinfoURL == "" {
+			return Provider{}, "issuer", errors.New("is required unless authorize_url, token_url and userinfo_url are all set")
 		}
-		for _, key := range providerKeys[3:] {
-			if s, given := fields[key]; given {
-				if err := httpURL(s); err != nil {
-					return nil, fmt.Errorf("%s.%s: %w", prefix, key, err)
-				}
+	} else {
+		for _, name := range []string{"issuer", "require_verified_email"} {
+			if _, given := t[name]; given {
+				return Provider{}, name, errors.New(`is a key of a table with type = "oidc"`)
 			}
 		}
-		providers = append(providers, Provider{
-			Name:         name,
-			ClientID:     fields["client_id"],
-			ClientSecret: fields["client_secret"],
-			AuthorizeURL: fields["authorize_url"],
-			TokenURL:     fields["token_url"],
-			UserinfoURL:  fields["userinfo_url"],
-		}.WithPublicEndpoints())
 	}
-	return providers, nil
+	for _, name := range endpointKeys {
+		if s, given := fields[name]; given {
+			if err := urlRule(s); err != nil {
+				return Provider{}, name, err
+			}
+		}
+	}
+	return p.WithPublicEndpoints(), "", nil
+}
+
+// oidcURL is the rule of an OpenID Connect provider's issuer and endpoints:
+// the hub sends the client secret there, so the URL is https, or http on
+// this machine.
+func oidcURL(s string) error {
+	if !OIDCEndpoint(s) {
+		return errors.New("must be an absolute https URL, or an http URL on localhost or 127.0.0.1")
+	}
+	return nil
+}
+
+// OIDCEndpoint reports whether s may be the issuer or an endpoint of an
+// OpenID Connect provider: an absolute URL with a host whose scheme is
+// https, or http when the host is localhost or 127.0.0.1, on any port.
+func OIDCEndpoint(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		return u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	}
+	return false
 }
 
 // WithPublicEndpoints returns p with each endpoint it leaves empty set to
