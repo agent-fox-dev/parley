@@ -1,0 +1,147 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "70",
+  "spec_name": "oidc_provider",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/config/... ./internal/identity/... ./internal/cli/... ./internal/hub/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "03",
+      "reason": "provides the configuration loader and the [[oauth.providers]] tables this package extends"
+    },
+    {
+      "spec": "04",
+      "reason": "provides GET /auth/providers, POST /auth/callback, the identity client and the sign-in rules this package extends"
+    },
+    {
+      "spec": "09",
+      "reason": "provides parley login, its errors and its exit statuses"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Accept an OpenID Connect provider in the configuration",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the cases of this task to the two provider tests of internal/config/config_test.go, the loading table and the refusal table, and confirm the new ones fail",
+        "Give config.Provider the table's type (empty or oidc), its issuer and require_verified_email, and let checkOAuth read the keys type and issuer as strings and require_verified_email as a boolean, every other key staying a string",
+        "Without type, keep today's reading: the name must be github or google, the public endpoints fill what the table leaves out, a written URL is any absolute http or https URL, and issuer or require_verified_email in the table is refused under its own key",
+        "With type = \"oidc\", hold the name to 1 to 32 characters of a-z, 0-9, - and _ starting with a letter, refuse github and google, require an issuer or all three URLs (refused under the key issuer), hold the issuer and each written URL to https, or http on localhost or 127.0.0.1, and leave the URLs the table does not write empty: no public endpoint exists for them",
+        "Resolve require_verified_email to true when an oidc table leaves it out; refuse a type that is not the string oidc under the key type, and a name an earlier table has, whatever the types",
+        "Keep every error in the shape oauth.providers[<index>].<key>: <words>, without a value of the table; adjust the words of the name error of a table without type so that they mention type = \"oidc\"",
+        "Make sure code that switches on a provider's name, in internal/identity and its tests, still compiles and treats an oidc provider as one it cannot log in with yet; the login is the next task's",
+        "In docs/configuration.md, section Sign-in providers: describe the three kinds of provider, the keys type, issuer and require_verified_email with their rules, the name rule, an example table for Keycloak by issuer and one by endpoints, the Keycloak client to set up (confidential, standard flow, a redirect address on the loopback interface with any port, the scopes email and profile), and that require_verified_email = false makes the hub trust the provider's addresses, the bootstrap admin_email included"
+      ],
+      "touches": [
+        "internal/config/config.go",
+        "internal/config/config_test.go",
+        "internal/identity/provider.go",
+        "docs/configuration.md"
+      ],
+      "done_when": [
+        "`go test ./internal/config/... -count=1` passes",
+        "a configuration file without type, issuer and require_verified_email loads to the same providers as before"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Sign a user in with the claims of an OpenID Connect provider",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the cases of this task to the providers test of internal/identity/providers_test.go, the two tables of internal/identity/oauth_test.go and the refusal table of internal/identity/login_test.go, with the fake provider of oauth_test.go standing in for an oidc provider whose three URLs are written, and confirm they fail",
+        "Build the authorize URL of an oidc provider with the scope openid email profile and response_type=code, chosen by the provider's type instead of its name, keeping the query parameters its authorization endpoint already carries",
+        "Read the identity of an oidc provider from its userinfo endpoint with the access token: sub must be a non-empty string, email a non-empty string; the username is the trimmed preferred_username, else the trimmed name, else the existing <provider>-<provider id> fallback; the full name is name; the provider is the table's name",
+        "Decode email_verified without failing on any JSON value, and count only the boolean true as verified; skip the question when the provider's require_verified_email is false",
+        "Report an unverified e-mail of an oidc provider with a new exported error of internal/identity, apart from ErrRejected and ErrUpstream and with a fixed text, and let the callback answer it 502 upstream_error with the message `the identity provider has not verified the e-mail address`; everything else that is wrong with the userinfo answer stays ErrUpstream, and google's unverified address stays ErrUpstream too",
+        "Leave the exchange of the code and the sign-in after the identity as they are: the same form body, the same user lookup by provider and provider id, the same refusals",
+        "In docs/api.md, where the login routes are described: the oidc provider's authorize_url, the claims the hub reads (sub, preferred_username, name, email, email_verified) and the 502 for an unverified e-mail"
+      ],
+      "touches": [
+        "internal/identity/provider.go",
+        "internal/identity/oauth.go",
+        "internal/identity/login.go",
+        "internal/identity/providers_test.go",
+        "internal/identity/oauth_test.go",
+        "internal/identity/login_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... -count=1` passes",
+        "a login through github or google answers as before, in status, error type and message"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Resolve an OpenID Connect provider's endpoints from its discovery document",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the tests of this task to internal/identity/providers_test.go and internal/identity/login_test.go, with a stand-in provider that answers a discovery document the test can change, hold and count, and confirm they fail; keep what the stand-in needs in the package's one helpers file, internal/identity/testhub_test.go, or with the fake provider of oauth_test.go",
+        "Add to internal/identity one place that knows, for each configured provider, whether it is ready and with which endpoints: github, google and an oidc provider with three written URLs are ready at once; any other oidc provider becomes ready when its discovery document is accepted. The providers route, the callback and the identity client all ask it, so that none of them reads the endpoints of an oidc provider from the configuration directly",
+        "Read a document with GET <issuer without one trailing />/.well-known/openid-configuration, bounded by a timeout that is 10 s in the hub and a parameter for tests, reading no more of the answer than the identity client reads of any provider answer; accept it when the status is 200, the body is a JSON object, its issuer equals the configured one after one trailing / is removed from both, and it holds every endpoint the table leaves out under the URL rule of the configuration (https, or http on localhost or 127.0.0.1); a written URL wins over the document's",
+        "At the start, read the documents of all providers that need one at the same time and wait for them, so that the start takes at most one timeout; for each document that cannot be used, log one warning through the hub's logger with the provider's name and the reason (did not answer, status not 200, not JSON, another issuer, or the endpoint that is missing or refused), with nothing of the answer and no secret; never fail the start",
+        "Read again at a request that lists the providers or names the provider in a callback, when the provider is not ready, 30 s or more have passed on the service's clock since the start of its last read and no read of it is running; that request waits for the read and sees its result; any other request starts no read and gets the provider as not ready; once a document is accepted, never read it again. Guard the state for concurrent requests",
+        "In the providers route, leave out every provider that is not ready and answer Cache-Control: no-store while at least one configured provider is not ready, public, max-age=300 otherwise; the route's paging and order stay",
+        "In the callback, after the body passed today's checks, answer a provider that is not ready with 503 unavailable and the message `provider unavailable: <name>`, before the provider's token endpoint is called",
+        "Compose it in the identity start hook of internal/hub/identity.go with the configured providers, the HTTP client, the runtime's clock and logger, so that the start hook returns once the first reads have ended",
+        "In docs/api.md: the 503 of POST /auth/callback and the Cache-Control of GET /auth/providers while a provider is not ready; in docs/configuration.md: what the hub does when the provider is down at the start and when it reads the document again; in docs/architecture.md, where the identity service is described: the readiness of providers"
+      ],
+      "touches": [
+        "internal/identity/discovery.go",
+        "internal/identity/routes.go",
+        "internal/identity/login.go",
+        "internal/identity/oauth.go",
+        "internal/identity/authenticate.go",
+        "internal/identity/providers_test.go",
+        "internal/identity/login_test.go",
+        "internal/identity/testhub_test.go",
+        "internal/hub/identity.go",
+        "internal/hub/identity_test.go",
+        "docs/api.md",
+        "docs/configuration.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/identity/... ./internal/hub/... -count=1` passes",
+        "`go test ./internal/identity/... -race -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Let parley login choose the hub's provider",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the table of chosen providers and the new rows of the client-side failures to internal/cli/login_test.go, with the stub hub and the fake browser of internal/cli/helpers_test.go, and confirm they fail",
+        "Make the default of --provider empty and say in its help how the provider is chosen: the hub's only one, else github when the hub offers it, else the flag is required",
+        "Choose over the items of the one answer of GET /auth/providers the command already reads: with the flag, the provider of that name or today's two client errors; without it, the only item, else github when listed",
+        "Without the flag, with several providers and none named github, fail with the usage error `--provider is required: <names>`, the names sorted and joined with a comma and a space; with no provider listed, fail with the client error `the hub offers no identity provider`; both before a listener is opened or a browser is started",
+        "Send the chosen provider's name, not the flag's value, in the body of POST /auth/callback",
+        "In docs/cli.md, at parley login and its flag table: the empty default of --provider and how the provider is chosen"
+      ],
+      "touches": [
+        "internal/cli/login.go",
+        "internal/cli/login_test.go",
+        "internal/cli/helpers_test.go",
+        "docs/cli.md"
+      ],
+      "depends_on": [
+        1
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... -count=1` passes"
+      ]
+    }
+  ]
+}

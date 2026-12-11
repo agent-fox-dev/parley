@@ -1,0 +1,429 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "70",
+  "spec_name": "oidc_provider",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Configure an OpenID Connect provider",
+      "rationale": "An operator adds the organisation's identity provider by writing a table, with no code.",
+      "system": "configuration loader",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the configuration file holds an [[oauth.providers]] table with type = \"oidc\", a name of 1 to 32 characters of a-z, 0-9, - and _ that starts with a letter and is neither github nor google nor an earlier table's name, a non-empty client_id and client_secret, and an issuer or all three of authorize_url, token_url and userinfo_url, each of them an absolute URL with a host whose scheme is https, or http when the host is localhost or 127.0.0.1",
+          "action": "load the table as a provider that carries its type, its name, its issuer, the endpoints the table writes and require_verified_email, which is true when the key is left out",
+          "contract": "config.Load returns a Config whose OAuth.Providers holds the table at its place in file order with type oidc, the name, client id and secret, the issuer, the three URLs as written (empty where the table writes none) and require_verified_email (true when left out)",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/config/config_test.go, extending TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints with a table of files: issuer alone; the three URLs alone; issuer and one URL; require_verified_email = false; an issuer of http://127.0.0.1:8080/realms/r and one of http://localhost/r; names 'a' and a 32-character name with a digit, '-' and '_'; github, google and two oidc tables side by side. cfg = config.Load(file); assert cfg.OAuth.Providers equals the expected providers in file order, an oidc one with the type oidc, the issuer as written, each URL as written and empty where not written, and require_verified_email true unless the file says false"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "ubiquitous",
+          "action": "for any [[oauth.providers]] table without type, load it as before this package: the name github or google picks the provider, its public endpoints fill the URLs the table leaves out, and a written URL may be any absolute http or https URL",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/config/config_test.go: the existing cases of TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints pass with their expected providers unchanged in name, client id, secret and endpoints, plus one case: a github table with authorize_url = 'http://ghe.internal/login/oauth/authorize' loads with that URL"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "a table's type is present and is not the string oidc",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].type` and no value of the table",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/config/config_test.go, extending the refusal table of TestLoad_RefusesTheWholeFileAndNamesTheOffendingKey (each case a file and the key its error must name), one row per case of this requirement: type = 'saml'; type = 1; no type and name 'keycloak'; oidc names '', 'Keycloak', '1idp', 'a.b', a 33-character name, 'github', 'google'; two oidc tables named 'kc', and an oidc table named as an earlier github table; oidc with no issuer and only two of the three URLs; oidc with no issuer and no URL; oidc issuer 'http://idp.example/r', 'ftp://x', 'not a url', 'https://'; the same four values for each of the three URLs of an oidc table; issuer on a github table; require_verified_email on a google table; require_verified_email = 'true' on an oidc table. _, err = config.Load(file); assert err != nil; assert err's text contains 'oauth.providers[<index>].<key>' for the row's key; assert it contains neither the row's client_secret nor the refused value"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "a table has no type and a name that is not github or google",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].name` and no value of the table",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "a table with type = \"oidc\" has a name that is empty, longer than 32 characters, does not start with a letter a-z, holds a character outside a-z, 0-9, - and _, or is github or google, or a table of any type has the name of an earlier table",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].name` and no value of the table",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "a table with type = \"oidc\" has no issuer and lacks at least one of authorize_url, token_url and userinfo_url",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].issuer` and no value of the table",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "unwanted",
+          "condition": "the issuer, authorize_url, token_url or userinfo_url of a table with type = \"oidc\" is not an absolute URL with a host, or has a scheme that is neither https nor http on the host localhost or 127.0.0.1",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].<key>` for the refused key and no value of the table",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.8",
+          "pattern": "unwanted",
+          "condition": "a table without type = \"oidc\" holds issuer or require_verified_email, or a table's require_verified_email is not a boolean",
+          "action": "refuse the configuration",
+          "contract": "config.Load returns no Config and an error whose text contains `oauth.providers[<index>].<key>` for the refused key and no value of the table",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Read the provider's discovery document",
+      "rationale": "A hub that cannot start because its identity provider is down also locks out every caller with an API key or a token.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "parleyd starts with an oidc provider whose table leaves at least one of the three URLs out, and the GET of <issuer without a trailing />/.well-known/openid-configuration answers within 10 s with status 200 and a JSON object whose issuer equals the configured issuer, one trailing / removed from both, and which holds authorization_endpoint, token_endpoint and userinfo_endpoint for every URL the table leaves out, each an absolute URL with a host whose scheme is https, or http on localhost or 127.0.0.1",
+          "action": "make the provider ready with the endpoints of the document, an endpoint the table writes winning over the document's, and not read the document again while the hub runs",
+          "contract": "GET /api/v1/auth/providers lists the provider with an authorize_url on the resolved authorization endpoint and answers Cache-Control: public, max-age=300 when every configured provider is ready; the discovery document was requested once",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a stand-in OpenID Connect provider served by httptest on 127.0.0.1 whose discovery document names its own URL as issuer"
+            ],
+            "pseudocode": "in internal/identity/providers_test.go, a new test beside TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL, over a table: issuer alone; issuer with a trailing '/' against a document without one and the reverse; issuer plus a written authorize_url that differs from the document's. Start the test hub with the oidc provider and the readiness built as the hub's start hook builds it; r = get('/api/v1/auth/providers'); assert r.status == 200; assert the item of the provider has an authorize_url on the expected authorization endpoint (the written one where written); assert r.header('Cache-Control') == 'public, max-age=300'; list twice more; assert the stand-in recorded exactly one GET of '/.well-known/openid-configuration' under the issuer's path"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "parleyd starts with an oidc provider whose table writes authorize_url, token_url and userinfo_url, with or without issuer",
+          "action": "treat the provider as ready without requesting its discovery document",
+          "contract": "GET /api/v1/auth/providers lists the provider; the issuer receives no request",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/identity/providers_test.go, in the same new test as the accepted document: an oidc provider with the three URLs written and an issuer that points at the stand-in, and one with the three URLs and no issuer; r = get('/api/v1/auth/providers'); assert both are listed; assert the stand-in recorded no request"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "the discovery document of an oidc provider that needs it cannot be used when parleyd starts: the issuer does not answer within 10 s, the status is not 200, the body is not a JSON object, the document's issuer is another one, or an endpoint the table leaves out is missing from the document or is not an absolute https URL or http URL on localhost or 127.0.0.1",
+          "action": "start all the same, log one warning that holds the provider's name and the reason, and treat the provider as not ready",
+          "contract": "parleyd serves its routes; its log holds a record at level WARN with the provider's name and which of the reasons it was (did not answer, status not 200, not JSON, another issuer, or the name of the missing or refused endpoint), without the provider's answer and without a client secret; the documents of several providers are read at the same time, so the start is delayed by at most one timeout",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a stand-in OpenID Connect provider served by httptest on 127.0.0.1",
+              "a github provider configured beside the oidc one"
+            ],
+            "pseudocode": "in internal/identity/providers_test.go, a new test over a table of stand-in behaviours and the reason each must log: connection refused (did not answer); an answer held longer than the read's timeout, the readiness built with a timeout of 50 ms instead of 10 s (did not answer); status 404 and status 500 (status not 200); body 'nope' (not JSON); issuer 'https://other.example' (another issuer); no token_endpoint (names token_endpoint); userinfo_endpoint 'http://idp.example/u' (names userinfo_endpoint). Build the readiness of a hub with github and the oidc provider, the logger writing to a buffer; assert building returns without error; r = get('/api/v1/auth/providers'); assert r.status == 200; assert the items are [github]; assert the buffer holds one record of level WARN with the provider's name and the row's reason and holds neither the client secret nor the answer's body. One more case: three oidc providers whose stand-ins hold their answers; assert building returns after about one timeout, not three"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "state_driven",
+          "condition": "at least one configured oidc provider is not ready",
+          "action": "leave the provider out of the answer of GET /api/v1/auth/providers and answer it with Cache-Control: no-store",
+          "contract": "status 200; items holds every ready provider and no provider that is not ready; Cache-Control is no-store",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/identity/providers_test.go, a new test: a hub with github and an oidc provider whose stand-in answers 500; r = get('/api/v1/auth/providers'); assert r.status == 200; assert the items are [github]; assert r.header('Cache-Control') == 'no-store'"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "POST /api/v1/auth/callback has a body that passes today's checks and names an oidc provider that is not ready",
+          "action": "refuse the login without calling the provider's token endpoint or userinfo endpoint",
+          "contract": "status 503 with the error envelope: error_type unavailable and message `provider unavailable: <name>`; no user and no API key is created, changed or revoked; the provider's token and userinfo endpoints receive no request",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a test hub with one seeded user, so that unchanged counts are observable"
+            ],
+            "pseudocode": "in internal/identity/login_test.go, a new test beside TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing: a hub with an oidc provider named 'kc' whose stand-in answers the discovery document with 500; r = post('/api/v1/auth/callback', {provider: 'kc', code: 'c1', redirect_uri: 'http://127.0.0.1:1/callback'}); assert r.status == 503; assert r.error_type == 'unavailable'; assert r.message == 'provider unavailable: kc'; assert count(users) and count(api_keys) are unchanged; assert the stand-in recorded no request to its token and userinfo endpoints. A second row with redirect_uri 'https://evil.example/cb' is answered 400, not 503"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "event_driven",
+          "condition": "a request for GET /api/v1/auth/providers, or a POST /api/v1/auth/callback that names the provider, arrives while an oidc provider is not ready, 30 s or more after the start of that provider's last read and while no read of it is running",
+          "action": "read the discovery document again within that request, for at most 10 s, and treat the provider as ready from that request on when the document is accepted",
+          "contract": "the request that started the read is answered with the provider ready when the document was accepted: the list holds it, the login goes on to the token endpoint; after that the issuer receives no further request until parleyd restarts",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a test hub whose clock the test advances",
+              "a stand-in OpenID Connect provider whose discovery answer the test changes and holds"
+            ],
+            "pseudocode": "in internal/identity/providers_test.go, a new test on the test hub's clock: the stand-in answers 500 at the start (read 1 at t0). At t0+29s: list; assert the provider is absent and the stand-in still recorded 1 read. The stand-in now answers a document. At t0+29s again: post the callback; assert 503 and 1 read. At t0+30s: list; assert the provider is listed and the stand-in recorded 2 reads. At t0+90s: list and post a callback with an accepted code; assert the login answers 200 and the stand-in recorded 2 reads. A second sequence makes the read at t0+30s the callback's and asserts the callback answers 200. A third holds the stand-in's answer at t0+30s, sends one list request that waits and a second one meanwhile; assert the second answers without the provider and without a third read; release; assert the first answers with the provider"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "unwanted",
+          "condition": "a request that lists the providers or names the provider arrives less than 30 s after the start of the provider's last read, or while a read of its document is running",
+          "action": "start no read of the discovery document and treat the provider as not ready for that request",
+          "contract": "the issuer receives no request from this one; GET /api/v1/auth/providers answers without the provider and with Cache-Control: no-store, and POST /api/v1/auth/callback answers 503 `provider unavailable: <name>`",
+          "check": {
+            "same_as": "REQ-2.6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Log in through an OpenID Connect provider",
+      "rationale": "A person signs in as through GitHub; only what is read from the provider differs.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "GET /api/v1/auth/providers is answered while an oidc provider is ready",
+          "action": "list the provider with an authorize_url that is its authorization endpoint with the query parameters client_id, response_type=code and scope=openid email profile added to those the endpoint already carries",
+          "contract": "the provider's item is {name, authorize_url}; the URL's query holds client_id, response_type=code and scope=openid email profile and no client secret",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/identity/providers_test.go, extending the table of TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL with an oidc provider 'kc' whose authorize_url is 'https://idp.example/realms/r/protocol/openid-connect/auth?kc_idp_hint=x' beside github: assert the items are ordered by name; assert the kc item's URL has that scheme, host and path and exactly the query {kc_idp_hint: x, client_id: <its client id>, response_type: code, scope: 'openid email profile'}; assert the answer holds no client secret"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "POST /api/v1/auth/callback names a ready oidc provider with a code its token endpoint accepts, and its userinfo endpoint answers status 200 with a JSON object whose sub is a non-empty string, whose email is a non-empty string and, unless the table says require_verified_email = false, whose email_verified is the JSON boolean true",
+          "action": "sign the user in with the identity the userinfo endpoint gives: provider is the table's name, provider_id is sub, the e-mail is email, the username is the trimmed preferred_username, or the trimmed name when that is empty, or <provider>-<sub> when both are, and the full name of a new user is name",
+          "contract": "status 200 with the user (provider, provider_id, username, email, full_name as read) and a new API key, as a login through github answers; the token request sends client_id, client_secret, code, redirect_uri and grant_type=authorization_code in its form body and the userinfo request sends the access token as a bearer token",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/identity/oauth_test.go, extending the table of TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor with an oidc provider on the fake provider, rows of userinfo answers and the identity expected: {sub, preferred_username 'alice', name 'Alice A', email, email_verified true} gives username 'alice', full name 'Alice A'; preferred_username '  ' gives username 'Alice A'; no preferred_username and no name gives '<provider>-<sub>'; with require_verified_email false, email_verified false, absent and the string 'true' each give the identity. id, err = client.Identity(ctx, 'kc', code, redirect); assert err == nil; assert id equals the row's identity with Provider 'kc'; assert the token request's form held client_id, client_secret, code, redirect_uri and grant_type=authorization_code, and the userinfo request carried 'Authorization: Bearer <token>'"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "for any identity read from an oidc provider, apply the sign-in rules of the other providers: a later login with the same provider and sub finds the same user and refreshes it, and each login revokes the user's live API keys and issues one",
+          "check": {
+            "same_as": "PATH-1"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "the userinfo endpoint of an oidc provider does not answer, answers another status than 200, answers a body that is not a JSON object, or answers without a non-empty string sub or without a non-empty string email",
+          "action": "refuse the login and create or change no user and no API key",
+          "contract": "status 502 with error_type upstream_error and the message `the identity provider failed`; the users and API keys are as before the request",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/identity/oauth_test.go, extending the table of TestOAuthClient_ReportsARejectedCodeOrAFailingProvider with an oidc provider and the userinfo answers: status 500; status 401; body '[]'; body 'nope'; {email, email_verified: true} without sub; sub ''; sub 7; {sub} without email; email ''. _, err = client.Identity(ctx, 'kc', code, redirect); assert errors.Is(err, identity.ErrUpstream); assert err's text holds nothing of the answer. The callback's answer for ErrUpstream, 502 with the fixed message and nothing created, is what TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing in internal/identity/login_test.go already asserts"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "unwanted",
+          "condition": "the userinfo answer of an oidc provider whose table does not say require_verified_email = false has an email_verified that is absent or is anything but the JSON boolean true",
+          "action": "refuse the login and create or change no user and no API key",
+          "contract": "status 502 with error_type upstream_error and the message `the identity provider has not verified the e-mail address`; the users and API keys are as before the request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/identity/login_test.go, extending the table of TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing with an oidc provider on the hub's own identity client and the userinfo answers: no email_verified; email_verified false; 'true'; 1; null. r = post('/api/v1/auth/callback', body); assert r.status == 502; assert r.error_type == 'upstream_error'; assert r.message == 'the identity provider has not verified the e-mail address'; assert the users and API keys are unchanged. One row with a google provider and email_verified false still answers the message 'the identity provider failed'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Choose the provider in the CLI",
+      "rationale": "A hub with one Keycloak should not have to teach every user a flag.",
+      "system": "parley CLI",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "parley login starts a browser login without --provider and the items of the hub's answer to GET /api/v1/auth/providers hold exactly one provider",
+          "action": "sign in through that provider, whatever its name",
+          "contract": "exit status 0; the browser is opened at that provider's authorize_url; the body of POST /api/v1/auth/callback names that provider; the API key is saved",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "the stub hub and the fake browser of internal/cli/helpers_test.go"
+            ],
+            "pseudocode": "in internal/cli/login_test.go, a new table-driven test beside TestLogin_SignsInThroughTheBrowserAndSavesTheKey, the stub hub answering GET /api/v1/auth/providers with the row's list: [keycloak] and no flag uses keycloak; [github] and no flag uses github; [github, keycloak] and no flag uses github; [keycloak, github, okta] and no flag uses github; [github, keycloak] and --provider keycloak uses keycloak; [keycloak] and --provider keycloak uses keycloak. code, stdout, stderr = runLogin(...); assert code == 0; assert the browser was opened at the chosen provider's authorize_url with redirect_uri and state added; assert the body of POST /api/v1/auth/callback has provider == the chosen name; assert the key was saved"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "parley login starts a browser login without --provider and the hub's answer holds several providers, github among them",
+          "action": "sign in through github",
+          "contract": "exit status 0; the body of POST /api/v1/auth/callback names github",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "parley login starts a browser login with --provider <name> and the hub's answer holds a provider of that name",
+          "action": "sign in through the named provider",
+          "contract": "exit status 0; the body of POST /api/v1/auth/callback names that provider",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "unwanted",
+          "condition": "parley login starts a browser login without --provider and the hub's answer holds several providers, none of them github",
+          "action": "fail with a usage error that lists the providers, open no browser and send no login",
+          "contract": "exit status 2; stderr holds an error of type usage_error with the message `--provider is required: <names>`, the names sorted and separated by `, `; no browser is opened, no POST /api/v1/auth/callback is sent and no credential is saved",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/login_test.go, extending the table of TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing: providers [okta, keycloak] and no flag gives the usage error '--provider is required: keycloak, okta'; an empty list and no flag gives the client error 'the hub offers no identity provider'; [keycloak] and --provider github gives the client error that names \"github\" and offers keycloak; an empty list and --provider github gives the client error that says \"github\" cannot be used. code, stdout, stderr = runLogin(...); assert code == 2; assert stderr holds the row's error type and message; assert the fake browser recorded no URL; assert the stub hub recorded the one GET and no POST; assert no credentials file was written"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "unwanted",
+          "condition": "parley login starts a browser login without --provider and the hub's answer holds no provider",
+          "action": "fail with a client error, open no browser and send no login",
+          "contract": "exit status 2; stderr holds an error of type client_error with the message `the hub offers no identity provider`; no browser is opened, no POST /api/v1/auth/callback is sent and no credential is saved",
+          "check": {
+            "same_as": "REQ-4.4"
+          }
+        },
+        {
+          "id": "REQ-4.6",
+          "pattern": "unwanted",
+          "condition": "parley login starts a browser login with --provider <name> and the hub's answer holds no provider of that name",
+          "action": "fail with the client error it gives today, open no browser and send no login",
+          "contract": "exit status 2; stderr holds an error of type client_error whose message is `the hub does not offer the identity provider \"<name>\"; it offers <names>`, or `the hub offers no identity provider, so \"<name>\" cannot be used` when the list is empty; no browser is opened, no POST /api/v1/auth/callback is sent and no credential is saved",
+          "check": {
+            "same_as": "REQ-4.4"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An operator adds an OpenID Connect provider by its issuer and a developer signs in through it",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "writes an [[oauth.providers]] table with type = \"oidc\", a name, an issuer, a client id and a client secret, and starts parleyd"
+        },
+        {
+          "actor": "parleyd",
+          "action": "loads the configuration, reads the provider's discovery document and takes its three endpoints"
+        },
+        {
+          "actor": "developer",
+          "action": "reads GET /api/v1/auth/providers, signs in at the provider's authorization endpoint and receives a code at a redirect address on 127.0.0.1"
+        },
+        {
+          "actor": "developer",
+          "action": "sends the provider's name, the code and the redirect address to POST /api/v1/auth/callback"
+        },
+        {
+          "actor": "parleyd",
+          "action": "exchanges the code at the token endpoint, reads the userinfo endpoint, creates the user with a personal org and answers the user with a new API key"
+        },
+        {
+          "actor": "developer",
+          "action": "reads GET /api/v1/user with the key, then signs in a second time and receives the same user with another key"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "configuration loader",
+          "hub composition and its identity start hook",
+          "identity service and its HTTP client",
+          "the hub's HTTP server and store",
+          "a stand-in OpenID Connect provider reached over HTTP on the loopback interface"
+        ],
+        "setup": [
+          "a stand-in provider served by httptest that answers the discovery document, the token endpoint and the userinfo endpoint with sub, preferred_username, name, email and email_verified true",
+          "a hub started with hubtest.StartWith whose TOML holds the oidc table with the stand-in's URL as issuer"
+        ],
+        "end_state": [
+          "the first callback answers 200 with a user whose provider is the table's name, whose provider_id is the stand-in's sub and whose username is its preferred_username",
+          "GET /api/v1/user with the answered key returns that user",
+          "a second callback answers the same user id with another key, and the first key is refused with 401",
+          "the stand-in received one request for the discovery document"
+        ],
+        "pseudocode": "a new test in internal/hub/identity_test.go: idp = stand-in; h = hubtest.StartWith(t, hubtest.Config{TOML: oidc table with issuer idp.URL}); items = GET /api/v1/auth/providers; assert the item's authorize_url starts with idp's authorization endpoint; a = POST /api/v1/auth/callback {provider, code, redirect_uri: 'http://127.0.0.1:1/callback'}; assert a.status == 200 and the user's provider, provider_id and username; assert GET /api/v1/user with a's key is that user; b = the same POST again; assert b's user id == a's and b's key != a's; assert GET /api/v1/user with a's key is 401; assert idp recorded one discovery read"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "The hub starts while the provider is down and offers it once it is back",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "starts parleyd with an oidc provider whose issuer does not answer"
+        },
+        {
+          "actor": "parleyd",
+          "action": "starts, logs a warning with the provider's name and the reason, and serves its routes"
+        },
+        {
+          "actor": "developer",
+          "action": "reads GET /api/v1/auth/providers without the provider and with Cache-Control: no-store, and is answered 503 by POST /api/v1/auth/callback for it"
+        },
+        {
+          "actor": "operator",
+          "action": "brings the provider back"
+        },
+        {
+          "actor": "developer",
+          "action": "reads GET /api/v1/auth/providers 30 s after the hub's last read"
+        },
+        {
+          "actor": "parleyd",
+          "action": "reads the discovery document again, lists the provider and signs the developer in at the next callback"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "configuration loader",
+          "hub composition and its identity start hook",
+          "identity service and its HTTP client",
+          "the hub's HTTP server, clock and log",
+          "a stand-in OpenID Connect provider reached over HTTP on the loopback interface"
+        ],
+        "setup": [
+          "a stand-in provider served by httptest that answers its discovery document with status 503 until the test switches it",
+          "a hub started with hubtest.StartWith on a clock the test advances, with a github table beside the oidc one, and its log read through hubtest.LogBuffer"
+        ],
+        "end_state": [
+          "the hub started and its log holds a warning that names the provider",
+          "before the switch the list holds github alone with Cache-Control: no-store and the callback for the provider answers 503 `provider unavailable: <name>` with no user created",
+          "after the switch and 30 s on the clock the list holds both providers with Cache-Control: public, max-age=300 and the callback answers 200 with the user"
+        ],
+        "pseudocode": "a new test in internal/hub/identity_test.go: idp = stand-in answering 503; h = hubtest.StartWith(t, hubtest.Config{TOML: github + oidc tables, Now: clock.Now}); assert the log holds a WARN record with the provider's name; l = GET /api/v1/auth/providers; assert names(l) == [github] and Cache-Control no-store; c = POST /api/v1/auth/callback for the provider; assert c.status == 503; idp.answerDocument(); clock.Advance(30s); l = GET /api/v1/auth/providers; assert names(l) == [github, <name>] and Cache-Control 'public, max-age=300'; c = POST /api/v1/auth/callback; assert c.status == 200 and c.user.provider == <name>"
+      }
+    }
+  ]
+}
