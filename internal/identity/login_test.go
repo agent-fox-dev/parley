@@ -519,6 +519,24 @@ func TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing(t *tes
 		{"google has not verified the e-mail", "google", func(f *fakeProvider) {
 			f.answer(fakeUserPath, http.StatusOK, object{"sub": "1099", "name": "alice", "email": "a@x", "email_verified": false})
 		}, 0, 502, "upstream_error", "the identity provider failed"},
+		{"oidc says nothing of the e-mail being verified", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email": "a@x"})
+		}, 0, 502, "upstream_error", "the identity provider has not verified the e-mail address"},
+		{"oidc has not verified the e-mail", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": false})
+		}, 0, 502, "upstream_error", "the identity provider has not verified the e-mail address"},
+		{"oidc says the e-mail is verified in a string", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": "true"})
+		}, 0, 502, "upstream_error", "the identity provider has not verified the e-mail address"},
+		{"oidc says the e-mail is verified in a number", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": 1})
+		}, 0, 502, "upstream_error", "the identity provider has not verified the e-mail address"},
+		{"oidc answers null for the e-mail being verified", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": nil})
+		}, 0, 502, "upstream_error", "the identity provider has not verified the e-mail address"},
+		{"oidc has no e-mail", "kc", func(f *fakeProvider) {
+			f.answer(fakeUserPath, http.StatusOK, object{"sub": "s-1", "preferred_username": "alice", "email_verified": true})
+		}, 0, 502, "upstream_error", "the identity provider failed"},
 		{"github hides the e-mail and lists no primary verified one", "github", func(f *fakeProvider) {
 			f.answer(fakeUserPath, http.StatusOK, hidden)
 			f.answer(fakeEmailsPath, http.StatusOK, []object{{"email": "a@x", "primary": true, "verified": false}})
@@ -527,7 +545,7 @@ func TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing(t *tes
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h, f := newOAuthHub(t, tc.timeout, []string{"github", "google"})
+			h, f := newOAuthHub(t, tc.timeout, []string{"github", "google", "kc"})
 			alice := h.seedAlice()
 			_, k1 := h.seedKey(alice.ID, 90)
 			tc.script(f)
@@ -538,7 +556,7 @@ func TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing(t *tes
 			if r.status != tc.status || r.errorField("error_type") != tc.errorType || r.errorField("message") != tc.message {
 				t.Errorf("answer = %d %s, want %d %s %q", r.status, r.body, tc.status, tc.errorType, tc.message)
 			}
-			for _, s := range []string{"code-1", "gh-secret", "gg-secret", "at-1", "boom-body"} {
+			for _, s := range []string{"code-1", "gh-secret", "gg-secret", "oi-secret", "at-1", "boom-body"} {
 				if strings.Contains(string(r.body), s) {
 					t.Errorf("answer %s holds %q", r.body, s)
 				}

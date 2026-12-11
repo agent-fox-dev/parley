@@ -144,13 +144,20 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 
 // provider is the configuration of the provider name with its endpoints on
 // the fake. Its client id and secret are gh-id and gh-secret for github,
-// gg-id and gg-secret for google.
+// gg-id and gg-secret for google. Any other name is an OpenID Connect
+// provider that writes its three endpoints and requires a verified e-mail,
+// with oi-id and oi-secret.
 func (f *fakeProvider) provider(name string) config.Provider {
-	short := map[string]string{"github": "gh", "google": "gg"}[name]
-	return config.Provider{
-		Name: name, ClientID: short + "-id", ClientSecret: short + "-secret",
+	p := config.Provider{
+		Name:         name,
 		AuthorizeURL: f.srv.URL + "/authorize", TokenURL: f.srv.URL + fakeTokenPath, UserinfoURL: f.srv.URL + fakeUserPath,
 	}
+	short, known := map[string]string{"github": "gh", "google": "gg"}[name]
+	if !known {
+		short, p.Type, p.RequireVerifiedEmail = "oi", config.TypeOIDC, true
+	}
+	p.ClientID, p.ClientSecret = short+"-id", short+"-secret"
+	return p
 }
 
 // recorded returns the requests received so far, in order.
@@ -170,11 +177,14 @@ func (f *fakeProvider) paths() []string {
 
 // errorKind names which of the client's error kinds err is.
 func errorKind(err error) string {
-	switch rejected, upstream := errors.Is(err, identity.ErrRejected), errors.Is(err, identity.ErrUpstream); {
-	case rejected && !upstream:
+	rejected, upstream, unverified := errors.Is(err, identity.ErrRejected), errors.Is(err, identity.ErrUpstream), errors.Is(err, identity.ErrEmailNotVerified)
+	switch {
+	case rejected && !upstream && !unverified:
 		return "rejected"
-	case upstream && !rejected:
+	case upstream && !rejected && !unverified:
 		return "upstream"
+	case unverified && !rejected && !upstream:
+		return "unverified"
 	}
 	return fmt.Sprintf("neither or both kinds: %v", err)
 }
@@ -191,21 +201,43 @@ func TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor(t *testing.T) {
 	google := func(username, fullName string) identity.Identity {
 		return identity.Identity{Provider: "google", ProviderID: "1099", Username: username, FullName: fullName, Email: "a@x"}
 	}
+	oidc := func(username, fullName string) identity.Identity {
+		return identity.Identity{Provider: "kc", ProviderID: "s-1", Username: username, FullName: fullName, Email: "a@x"}
+	}
 	cases := []struct {
 		name, provider string
 		user           object
 		readsEmails    bool
+		unverified     bool // the OpenID Connect provider's table says require_verified_email = false
 		want           identity.Identity
 	}{
-		{"github", "github", object{"id": 123, "login": "alice", "name": "Alice A", "email": "a@x"}, false, github("alice", "Alice A")},
-		{"github hiding the address", "github", object{"id": 123, "login": "alice", "email": nil}, true, github("alice", "")},
-		{"github with an empty address", "github", object{"id": 123, "login": "alice", "email": ""}, true, github("alice", "")},
-		{"github with a padded login", "github", object{"id": 123, "login": "  alice ", "email": "a@x"}, false, github("alice", "")},
-		{"github with an empty login", "github", object{"id": 123, "login": "", "email": "a@x"}, false, github("github-123", "")},
-		{"github without a login", "github", object{"id": 123, "email": "a@x"}, false, github("github-123", "")},
-		{"google", "google", object{"sub": "1099", "name": "Alice Smith", "email": "a@x", "email_verified": true}, false, google("Alice Smith", "Alice Smith")},
-		{"google without a name", "google", object{"sub": "1099", "email": "a@x", "email_verified": true}, false, google("google-1099", "")},
-		{"google with a blank name", "google", object{"sub": "1099", "name": "   ", "email": "a@x", "email_verified": true}, false, google("google-1099", "   ")},
+		{"oidc", "kc", object{"sub": "s-1", "preferred_username": "alice", "name": "Alice A", "email": "a@x", "email_verified": true},
+			false, false, oidc("alice", "Alice A")},
+		{"oidc with a padded preferred_username", "kc", object{"sub": "s-1", "preferred_username": " alice ", "email": "a@x", "email_verified": true},
+			false, false, oidc("alice", "")},
+		{"oidc with a blank preferred_username", "kc", object{"sub": "s-1", "preferred_username": "  ", "name": "Alice A", "email": "a@x", "email_verified": true},
+			false, false, oidc("Alice A", "Alice A")},
+		{"oidc without a preferred_username", "kc", object{"sub": "s-1", "name": " Alice A ", "email": "a@x", "email_verified": true},
+			false, false, oidc("Alice A", " Alice A ")},
+		{"oidc without a username or a name", "kc", object{"sub": "s-1", "email": "a@x", "email_verified": true}, false, false, oidc("kc-s-1", "")},
+		{"oidc with claims of other types beside the ones it reads", "kc",
+			object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": true, "groups": []string{"a"}, "address": object{"x": 1}},
+			false, false, oidc("alice", "")},
+		{"oidc taking an address that is not verified", "kc", object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": false},
+			false, true, oidc("alice", "")},
+		{"oidc taking an address without email_verified", "kc", object{"sub": "s-1", "preferred_username": "alice", "email": "a@x"},
+			false, true, oidc("alice", "")},
+		{"oidc taking an address whose email_verified is a string", "kc", object{"sub": "s-1", "preferred_username": "alice", "email": "a@x", "email_verified": "true"},
+			false, true, oidc("alice", "")},
+		{"github", "github", object{"id": 123, "login": "alice", "name": "Alice A", "email": "a@x"}, false, false, github("alice", "Alice A")},
+		{"github hiding the address", "github", object{"id": 123, "login": "alice", "email": nil}, true, false, github("alice", "")},
+		{"github with an empty address", "github", object{"id": 123, "login": "alice", "email": ""}, true, false, github("alice", "")},
+		{"github with a padded login", "github", object{"id": 123, "login": "  alice ", "email": "a@x"}, false, false, github("alice", "")},
+		{"github with an empty login", "github", object{"id": 123, "login": "", "email": "a@x"}, false, false, github("github-123", "")},
+		{"github without a login", "github", object{"id": 123, "email": "a@x"}, false, false, github("github-123", "")},
+		{"google", "google", object{"sub": "1099", "name": "Alice Smith", "email": "a@x", "email_verified": true}, false, false, google("Alice Smith", "Alice Smith")},
+		{"google without a name", "google", object{"sub": "1099", "email": "a@x", "email_verified": true}, false, false, google("google-1099", "")},
+		{"google with a blank name", "google", object{"sub": "1099", "name": "   ", "email": "a@x", "email_verified": true}, false, false, google("google-1099", "   ")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,6 +246,7 @@ func TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor(t *testing.T) {
 			f.answer(fakeUserPath, http.StatusOK, tc.user)
 			f.answer(fakeEmailsPath, http.StatusOK, emails)
 			p := f.provider(tc.provider)
+			p.RequireVerifiedEmail = p.RequireVerifiedEmail && !tc.unverified
 			client := identity.NewOAuthClient([]config.Provider{p}, nil, 0)
 
 			got, err := client.Identity(context.Background(), tc.provider, "code-1", redirectURI)
@@ -292,6 +325,27 @@ func TestOAuthClient_ReportsARejectedCodeOrAFailingProvider(t *testing.T) {
 			"upstream", []string{token, user}},
 		{"google verified without an address", "google", false, map[string]reply{user: {http.StatusOK, object{"sub": "1099", "email_verified": true}}},
 			"upstream", []string{token, user}},
+		{"oidc token 400 with an error member", "kc", false, map[string]reply{token: {http.StatusBadRequest, object{"error": "invalid_grant"}}},
+			"rejected", []string{token}},
+		{"oidc userinfo 500", "kc", false, map[string]reply{user: {http.StatusInternalServerError, "provider body: broken"}}, "upstream", []string{token, user}},
+		{"oidc userinfo 401", "kc", false, map[string]reply{user: {http.StatusUnauthorized, object{"error": "invalid_token"}}}, "upstream", []string{token, user}},
+		{"oidc userinfo 200 an array", "kc", false, map[string]reply{user: {http.StatusOK, "[]"}}, "upstream", []string{token, user}},
+		{"oidc userinfo 200 not JSON", "kc", false, map[string]reply{user: {http.StatusOK, "nope-body"}}, "upstream", []string{token, user}},
+		{"oidc userinfo 200 null", "kc", false, map[string]reply{user: {http.StatusOK, "null"}}, "upstream", []string{token, user}},
+		{"oidc without a sub", "kc", false, map[string]reply{user: {http.StatusOK, object{"email": "a@x", "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc with an empty sub", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": "", "email": "a@x", "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc with a sub that is a number", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": 7, "email": "a@x", "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc without an e-mail", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": "s-1", "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc with an empty e-mail", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": "s-1", "email": "", "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc with an e-mail that is a number", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": "s-1", "email": 7, "email_verified": true}}},
+			"upstream", []string{token, user}},
+		{"oidc with an address that is not verified", "kc", false, map[string]reply{user: {http.StatusOK, object{"sub": "s-1", "email": "a@x", "email_verified": false}}},
+			"unverified", []string{token, user}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

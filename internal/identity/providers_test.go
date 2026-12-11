@@ -34,6 +34,26 @@ func TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL(t *testing.T
 			t.Errorf("google authorize_url query = %v, want %v", q, want)
 		}
 	}
+	keycloak := config.Provider{
+		Type: config.TypeOIDC, Name: "kc", ClientID: "oi-id", ClientSecret: "oi-secret", RequireVerifiedEmail: true,
+		AuthorizeURL: "https://idp.example/realms/r/protocol/openid-connect/auth?kc_idp_hint=x",
+		TokenURL:     "https://idp.example/realms/r/protocol/openid-connect/token",
+		UserinfoURL:  "https://idp.example/realms/r/protocol/openid-connect/userinfo",
+	}
+	keycloakURL := func(t *testing.T, got string) {
+		t.Helper()
+		u, err := url.Parse(got)
+		if err != nil {
+			t.Fatalf("kc authorize_url %q: %v", got, err)
+		}
+		if base := u.Scheme + "://" + u.Host + u.Path; base != "https://idp.example/realms/r/protocol/openid-connect/auth" {
+			t.Errorf("kc authorize_url endpoint = %q", base)
+		}
+		want := url.Values{"kc_idp_hint": {"x"}, "client_id": {"oi-id"}, "scope": {"openid email profile"}, "response_type": {"code"}}
+		if q := u.Query(); !maps.EqualFunc(q, want, slices.Equal) {
+			t.Errorf("kc authorize_url query = %v, want %v", q, want)
+		}
+	}
 	exactly := func(want string) func(*testing.T, string) {
 		return func(t *testing.T, got string) {
 			if got != want {
@@ -55,6 +75,8 @@ func TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL(t *testing.T
 			[]item{{"github", exactly(githubURL)}, {"google", googleURL}}},
 		{"on a configured authorize_url", []config.Provider{enterprise},
 			[]item{{"github", exactly("https://ghe.example/login/oauth/authorize?client_id=gh-id&scope=user%3Aemail")}}},
+		{"an OpenID Connect provider beside github", []config.Provider{keycloak, github},
+			[]item{{"github", exactly(githubURL)}, {"kc", keycloakURL}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +116,7 @@ func TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL(t *testing.T
 				}
 				tc.want[i].url(t, authorizeURL)
 			}
-			for _, secret := range []string{"gh-secret", "gg-secret"} {
+			for _, secret := range []string{"gh-secret", "gg-secret", "oi-secret"} {
 				if strings.Contains(string(r.body), secret) {
 					t.Errorf("body holds the client secret %s", secret)
 				}

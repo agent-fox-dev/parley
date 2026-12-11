@@ -53,9 +53,9 @@ type callbackAnswer struct {
 
 // callback answers POST /auth/callback: it checks the body, reads the
 // identity behind the OAuth code from the provider, signs the user in and
-// answers the user with a new API key. A code the provider rejects is 401
-// and a provider that fails is 502, both with the fixed text of the error
-// kind, so that nothing of the provider's answer reaches the client.
+// answers the user with a new API key. A code the provider rejects is 401,
+// and a provider that fails, or has not verified the e-mail address it
+// must have verified, is 502, each with the fixed text of the error kind, so that nothing of the provider's answer reaches the client.
 func (s *Service) callback(w http.ResponseWriter, r *http.Request) error {
 	var req callbackRequest
 	if err := server.DecodeJSON(r, &req); err != nil {
@@ -74,6 +74,8 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) error {
 		return server.Unauthenticated(ErrRejected.Error())
 	case errors.Is(err, ErrUpstream):
 		return server.UpstreamError(ErrUpstream.Error())
+	case errors.Is(err, ErrEmailNotVerified):
+		return server.UpstreamError(ErrEmailNotVerified.Error())
 	case err != nil:
 		return err
 	}

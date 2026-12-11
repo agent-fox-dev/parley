@@ -17,26 +17,41 @@ type oauthProvider struct {
 	authorizeParams url.Values
 }
 
-// oauthProviders are the providers the hub can log in with, by name.
+// oauthProviders are the providers the hub knows by name.
 var oauthProviders = map[string]oauthProvider{
 	"github": {scope: "user:email"},
 	// Google requires response_type on its authorize endpoint.
 	"google": {scope: "openid email profile", authorizeParams: url.Values{"response_type": {"code"}}},
 }
 
+// oidcProvider is what the hub asks of every OpenID Connect provider an
+// operator names: the scopes that make the userinfo endpoint answer the
+// claims the hub reads, in the authorization code flow.
+var oidcProvider = oauthProvider{scope: "openid email profile", authorizeParams: url.Values{"response_type": {"code"}}}
+
+// flowOf is what the hub asks of p at its authorize endpoint: by its type
+// for an OpenID Connect provider, by its name for the others.
+func flowOf(p config.Provider) oauthProvider {
+	if p.Type == config.TypeOIDC {
+		return oidcProvider
+	}
+	return oauthProviders[p.Name]
+}
+
 // authorizeURL is where a client sends the browser to sign in with p: the
-// provider's authorize endpoint with the hub's client id and scopes. The
-// client secret never goes into it.
+// provider's authorize endpoint with the hub's client id and scopes, beside
+// the query parameters the endpoint already carries. The client secret
+// never goes into it.
 func authorizeURL(p config.Provider) (string, error) {
 	u, err := url.Parse(p.AuthorizeURL)
 	if err != nil {
 		return "", err
 	}
-	known := oauthProviders[p.Name]
+	flow := flowOf(p)
 	q := u.Query()
 	q.Set("client_id", p.ClientID)
-	q.Set("scope", known.scope)
-	for k, vs := range known.authorizeParams {
+	q.Set("scope", flow.scope)
+	for k, vs := range flow.authorizeParams {
 		q[k] = vs
 	}
 	u.RawQuery = q.Encode()

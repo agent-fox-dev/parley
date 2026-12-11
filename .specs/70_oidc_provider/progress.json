@@ -3,7 +3,7 @@
   "spec_id": "70",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T17:16:53Z",
+  "updated_at": "2026-12-11T17:20:46Z",
   "tasks": [
     {
       "id": 1,
@@ -145,7 +145,93 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "the sign-in after the identity is read does not look at the provider's kind and exists; the smoke test of the first execution path, written in the integration task, runs it with an OpenID Connect provider",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_RefreshesAnExistingUserAndKeepsTheRest",
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            },
+            {
+              "test": "./internal/identity:TestCallback_RevokesTheUsersLiveKeysAndIssuesTheNewOne",
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestOAuthClient_ReportsARejectedCodeOrAFailingProvider",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
