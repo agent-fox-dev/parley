@@ -359,6 +359,15 @@ People sign in to the hub through an identity provider; the hub has no
 passwords. Each `[[oauth.providers]]` table configures one provider, and a
 hub without any is used with the admin token and the tokens it issues.
 
+There are three kinds of provider, and a hub may have all of them side by
+side:
+
+| Kind | Table | What it is |
+|---|---|---|
+| GitHub | `name = "github"` | github.com, or a GitHub Enterprise server when you set the endpoints |
+| Google | `name = "google"` | Google accounts |
+| OpenID Connect | `type = "oidc"` and a `name` of your choice | any provider that speaks OpenID Connect, such as Keycloak; you may configure several, each under its own name |
+
 When someone signs in, the hub exchanges the provider's code, reads a
 stable user id and a verified e-mail address, creates the user on first
 sign-in, and issues an API key. The first user whose e-mail equals the
@@ -367,7 +376,7 @@ admin user exists.
 
 ### Setting one up
 
-1. Register an OAuth application with the provider (GitHub or Google). As
+1. Register an OAuth application with the provider. As
    its redirect URI, allow what your clients use: `parley login` listens on
    `http://127.0.0.1:<port>/callback`, and the hub accepts a redirect that
    is `http` on `localhost` or `127.0.0.1`, or that has the scheme, host
@@ -401,14 +410,95 @@ admin user exists.
 See [cli.md](cli.md#parley-login-and-your-account) and
 [api.md](api.md#signing-in-and-your-account).
 
+### An OpenID Connect provider, such as Keycloak
+
+At the provider, create a client for the hub. In Keycloak that is a client
+of the realm people sign in to, with:
+
+- **Client authentication on** (a confidential client), so that it has a
+  client secret. The hub sends the client id and the secret in the form
+  body of the token request.
+- **The standard flow** (the authorization code flow) enabled; the hub uses
+  no other.
+- **A redirect URI on the loopback interface that allows any port**, for
+  `parley login`, which listens on `http://127.0.0.1:<port>/callback` with
+  a port it picks. Add the hub's `external_url` when a page of the hub
+  signs people in.
+- **The scopes `email` and `profile`** among the client's default or
+  optional scopes; the hub asks for `openid email profile`.
+
+Then name the provider in the hub's configuration by its issuer, which for
+Keycloak is the URL of the realm:
+
+```toml
+[[oauth.providers]]
+type = "oidc"
+name = "keycloak"
+issuer = "https://sso.example.com/realms/engineering"
+client_id = "parley"
+client_secret = "${KEYCLOAK_CLIENT_SECRET}"
+```
+
+The hub reads the provider's endpoints from its discovery document, at
+`<issuer>/.well-known/openid-configuration`. You can write them out
+instead, or beside the issuer; a URL you write wins over the discovered
+one, and with all three written the document is never read:
+
+```toml
+[[oauth.providers]]
+type = "oidc"
+name = "keycloak"
+client_id = "parley"
+client_secret = "${KEYCLOAK_CLIENT_SECRET}"
+authorize_url = "https://sso.example.com/realms/engineering/protocol/openid-connect/auth"
+token_url = "https://sso.example.com/realms/engineering/protocol/openid-connect/token"
+userinfo_url = "https://sso.example.com/realms/engineering/protocol/openid-connect/userinfo"
+```
+
+The `name` is what people pass to `parley login --provider`, what
+`GET /api/v1/auth/providers` lists and what is stored as each user's
+`provider`, so choose it once. Whoever the provider lets use the client
+becomes a user of the hub; limit who may sign in at the provider.
+
+**When the provider is down.** The hub does not need the provider to
+start. It reads the discovery documents when it starts, all at the same
+time and for at most 10 seconds, and starts whatever they answer. A
+provider whose document could not be used is logged as a warning (`the
+discovery document of an identity provider cannot be used`, with
+`provider` and `reason`), is left out of `GET /api/v1/auth/providers`, and
+a sign-in through it is answered `503`. The hub reads the document again
+when a client lists the providers or signs in through that provider, at
+most once every 30 seconds, so a provider that came back is usable within
+that time without a restart. A document that was accepted is not read
+again: restart the hub after the provider's endpoints change.
+
+**Unverified e-mail addresses.** The hub requires the provider to say that
+the user's e-mail is verified (`email_verified: true`). An internal
+provider that does not verify addresses needs `require_verified_email =
+false`. The hub then trusts every address the provider gives, the
+bootstrap address included: the first user whose e-mail equals the address
+given to `parleyd --admin-email` becomes an admin while no admin exists.
+Set it only for a provider whose addresses its users cannot choose.
+
+The hub trusts the certificate authorities of the system it runs on; it
+has no setting for a private one. On Linux, `SSL_CERT_FILE` and
+`SSL_CERT_DIR` add to them.
+
 ### Keys
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `name` | string | required | `github` or `google`; each at most once |
+| `type` | string | none | `"oidc"` for an OpenID Connect provider; left out for `github` and `google` |
+| `name` | string | required | without `type`: `github` or `google`. With `type = "oidc"`: your name for the provider, 1 to 32 characters of `a-z`, `0-9`, `-` and `_`, starting with a letter, and not `github` or `google`. Each name at most once |
 | `client_id` | string | required | the application's client id; not a secret |
 | `client_secret` | string | required | the application's client secret; the hub replaces it by `[redacted]` in every log line |
-| `authorize_url`, `token_url`, `userinfo_url` | string | the provider's public endpoints | absolute `http` or `https` URLs; set them for a self-hosted provider such as GitHub Enterprise |
+| `authorize_url`, `token_url`, `userinfo_url` | string | the provider's public endpoints; for `oidc`, the ones of the discovery document | absolute `http` or `https` URLs; set them for a self-hosted provider such as GitHub Enterprise. For `oidc`: `https`, or `http` on `localhost` or `127.0.0.1` |
+| `issuer` | string | none | `oidc` only: the provider's issuer URL, `https`, or `http` on `localhost` or `127.0.0.1`. Required unless all three endpoints are set |
+| `require_verified_email` | boolean | `true` | `oidc` only: refuse a sign-in whose e-mail the provider has not verified |
+
+A table that breaks one of these rules keeps the hub from starting, with
+an error that names the table and the key, such as
+`oauth.providers[1].issuer`, and never a value.
 
 The `[oauth]` section holds nothing but these tables. The default endpoints
 are:

@@ -600,7 +600,10 @@ credential itself is never printed. On any failure nothing is saved.
 
 **Through the browser** (no `--api-key`). `parley` asks the hub for its
 sign-in providers, opens the provider's page in your browser and waits up
-to two minutes for you to finish there. The hub then issues a new API key.
+to two minutes for you to finish there. Without `--provider` it uses the
+hub's only provider, whatever its name; when the hub offers several, it
+uses `github` if that is one of them, and otherwise fails with
+`--provider is required: <names>`, exit status 2. The hub then issues a new API key.
 When no browser can be opened, the URL is printed on stderr for you to open
 by hand; the browser must be able to reach `127.0.0.1` on the machine
 `parley` runs on.
@@ -614,7 +617,7 @@ token here: pass that one per command instead.
 
 | Flag | Default | Effect |
 |---|---|---|
-| `--provider <name>` | `github` | the sign-in provider of the browser login; it must be one the hub offers |
+| `--provider <name>` | the hub's only provider, else `github` | the sign-in provider of the browser login; it must be one the hub offers |
 | `--expires <days>` | `90` | the lifetime of the new API key: `0` (no expiry), `30`, `60` or `90` |
 | `--api-key <credential>\|-` | | store this credential instead of signing in through the browser |
 
