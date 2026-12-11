@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ func newLoginCommand() *cobra.Command {
 		// environment or the file: it obtains the one it saves.
 		Auth: authNone,
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("provider", "github", "identity provider of the browser login")
+			fs.String("provider", "", "identity provider of the browser login (default: the hub's only provider, else github when the hub offers it)")
 			fs.String("expires", "90", "days the browser login's API key lives: 0, 30, 60 or 90 (0: no expiry)")
 		},
 		Run: login,
@@ -170,12 +171,13 @@ func loginExpires(value string) (int, error) {
 }
 
 // browserLogin signs in through the browser: it sends the browser to the
-// identity provider named provider, waits for the provider to send it back
+// identity provider named provider, or to the one the hub's list chooses
+// when provider is empty, waits for the provider to send it back
 // to a listener on the loopback interface with a code, and exchanges the
 // code at the hub for a new API key of days days. It returns the key and
 // the user.
 func browserLogin(ctx context.Context, hub *client, provider string, days int, opts options, stderr io.Writer) (string, loginUser, error) {
-	authorize, err := hubProvider(ctx, hub, provider)
+	provider, authorize, err := hubProvider(ctx, hub, provider)
 	if err != nil {
 		return "", loginUser{}, err
 	}
@@ -235,12 +237,16 @@ func browserLogin(ctx context.Context, hub *client, provider string, days int, o
 	return answer.APIKey.Key, user, nil
 }
 
-// hubProvider returns the authorize_url of the identity provider name from
-// the hub's GET /api/v1/auth/providers, which takes no credential.
-func hubProvider(ctx context.Context, hub *client, name string) (string, error) {
+// hubProvider returns the name and the authorize_url of the identity
+// provider to sign in through, from the hub's GET /api/v1/auth/providers,
+// which takes no credential: the provider called name, or, when name is
+// empty, the hub's only provider, else github when the hub offers it. A hub
+// with one provider thus needs no --provider, whatever the provider is
+// called.
+func hubProvider(ctx context.Context, hub *client, name string) (provider, authorizeURL string, err error) {
 	resp, err := hub.request(ctx, http.MethodGet, "/auth/providers", nil, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var list struct {
 		Items []struct {
@@ -249,19 +255,33 @@ func hubProvider(ctx context.Context, hub *client, name string) (string, error) 
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(resp.body, &list); err != nil {
-		return "", clientError("the hub's list of identity providers is not readable")
+		return "", "", clientError("the hub's list of identity providers is not readable")
+	}
+	wanted := name
+	switch {
+	case wanted != "":
+	case len(list.Items) == 1:
+		wanted = list.Items[0].Name
+	default:
+		wanted = "github"
 	}
 	var names []string
 	for _, item := range list.Items {
-		if item.Name == name {
-			return item.AuthorizeURL, nil
+		if item.Name == wanted {
+			return item.Name, item.AuthorizeURL, nil
 		}
 		names = append(names, item.Name)
 	}
-	if len(names) == 0 {
-		return "", clientError("the hub offers no identity provider, so %q cannot be used", name)
+	switch {
+	case len(names) == 0 && name == "":
+		return "", "", clientError("the hub offers no identity provider")
+	case len(names) == 0:
+		return "", "", clientError("the hub offers no identity provider, so %q cannot be used", name)
+	case name == "":
+		slices.Sort(names)
+		return "", "", usageError("--provider is required: %s", strings.Join(names, ", "))
 	}
-	return "", clientError("the hub does not offer the identity provider %q; it offers %s", name, strings.Join(names, ", "))
+	return "", "", clientError("the hub does not offer the identity provider %q; it offers %s", name, strings.Join(names, ", "))
 }
 
 // newState draws the sign-in's state: 32 hexadecimal characters.

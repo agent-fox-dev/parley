@@ -3,7 +3,7 @@
   "spec_id": "70",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T17:27:51Z",
+  "updated_at": "2026-12-11T17:30:56Z",
   "tasks": [
     {
       "id": 1,
@@ -357,7 +357,105 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.5",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.6",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,

@@ -282,6 +282,60 @@ func TestLogin_SignsInThroughTheBrowserAndSavesTheKey(t *testing.T) {
 	}
 }
 
+func TestLogin_ChoosesTheHubsProvider(t *testing.T) {
+	// Each provider has an authorize URL of its own, so the URL the browser
+	// is sent to tells which one was chosen.
+	authorize := func(name string) string { return "https://" + name + ".example/authorize?client_id=an-id" }
+	listing := func(names ...string) string {
+		var pairs []string
+		for _, name := range names {
+			pairs = append(pairs, name, authorize(name))
+		}
+		return providersAnswer(pairs...)
+	}
+	for _, tt := range []struct {
+		name      string
+		providers []string
+		flags     []string
+		want      string
+	}{
+		{"the only provider, whatever its name", []string{"keycloak"}, nil, "keycloak"},
+		{"the only provider when it is github", []string{"github"}, nil, "github"},
+		{"github among two", []string{"github", "keycloak"}, nil, "github"},
+		{"github among three, listed second", []string{"keycloak", "github", "okta"}, nil, "github"},
+		{"the named provider beside github", []string{"github", "keycloak"}, []string{"--provider", "keycloak"}, "keycloak"},
+		{"the named provider when it is the only one", []string{"keycloak"}, []string{"--provider", "keycloak"}, "keycloak"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := loginEnv(t)
+			hub := browserHub(t).answer(http.MethodGet, "/api/v1/auth/providers", http.StatusOK, listing(tt.providers...))
+			b := &fakeBrowser{query: approve}
+
+			code, _, stderr := runLogin(t, b, testWait, append([]string{"--endpoint-url", hub.URL}, tt.flags...)...)
+
+			if code != 0 {
+				t.Fatalf("exit status = %d, want 0; stderr %q", code, stderr)
+			}
+			if got := b.last(); len(b.urls) != 1 || got.Host != tt.want+".example" || got.Query().Get("client_id") != "an-id" ||
+				got.Query().Get("redirect_uri") == "" || got.Query().Get("state") == "" {
+				t.Errorf("the browser was sent to %v, want the authorize URL of %s with a redirect_uri and a state", b.urls, tt.want)
+			}
+			reqs := hub.recorded()
+			if len(reqs) != 2 || reqs[1].method != http.MethodPost || reqs[1].path != "/api/v1/auth/callback" {
+				t.Fatalf("requests = %v, want the providers, then POST /api/v1/auth/callback", reqs)
+			}
+			var body map[string]any
+			json.Unmarshal([]byte(reqs[1].body), &body)
+			if body["provider"] != tt.want {
+				t.Errorf("the sign-in names the provider %v, want %s", body["provider"], tt.want)
+			}
+			if data, _ := os.ReadFile(filepath.Join(dir, "config.toml")); !strings.Contains(string(data), testIssuedKey) {
+				t.Errorf("the config file holds %q, want the issued key saved", data)
+			}
+		})
+	}
+}
+
 func TestLogin_RefusesARedirectWithoutTheStateOrACode(t *testing.T) {
 	queries := map[string]func(string) string{
 		"another state": func(string) string { return "code=c1&state=wrong" },
@@ -410,8 +464,13 @@ func TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing(t *testing.T) {
 		// config, when set, is the content of the config file.
 		config string
 		want   string
-		// mentions are texts the message must hold.
+		// mentions are texts the message must hold, and message, when set,
+		// is the whole of it.
 		mentions []string
+		message  string
+		// asksHub says that the failure is found in the hub's list of
+		// providers, which the command has read by then.
+		asksHub bool
 	}{
 		{name: "key: no hub URL", args: keyLogin, noHubURL: true, want: "client_error", mentions: hubURLSources},
 		{name: "browser: no hub URL", noHubURL: true, want: "client_error", mentions: hubURLSources},
@@ -422,7 +481,17 @@ func TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing(t *testing.T) {
 		{name: "key: user a JSON array", args: keyLogin, path: "/api/v1/user", answer: &stubAnswer{200, "[]"}, want: "client_error"},
 		{name: "key: 502 without an envelope", args: keyLogin, path: "/api/v1/user", answer: &stubAnswer{502, "<html>bad gateway</html>"}, want: "client_error"},
 		{name: "browser: provider not listed", args: []string{"--provider", "google"}, want: "client_error", mentions: []string{"github"}},
-		{name: "browser: no provider listed", path: "/api/v1/auth/providers", answer: &stubAnswer{200, providersAnswer()}, want: "client_error"},
+		{name: "browser: no provider listed", path: "/api/v1/auth/providers", answer: &stubAnswer{200, providersAnswer()}, want: "client_error",
+			message: "the hub offers no identity provider"},
+		{name: "browser: the named provider and none listed", args: []string{"--provider", "github"}, path: "/api/v1/auth/providers",
+			answer: &stubAnswer{200, providersAnswer()}, want: "client_error",
+			message: `the hub offers no identity provider, so "github" cannot be used`},
+		{name: "browser: the named provider beside another", args: []string{"--provider", "github"}, path: "/api/v1/auth/providers",
+			answer: &stubAnswer{200, providersAnswer("keycloak", testAuthorizeURL)}, want: "client_error",
+			message: `the hub does not offer the identity provider "github"; it offers keycloak`},
+		{name: "browser: several providers, none of them github, and no --provider", path: "/api/v1/auth/providers",
+			answer: &stubAnswer{200, providersAnswer("okta", testAuthorizeURL, "keycloak", testAuthorizeURL)}, want: "usage_error",
+			message: "--provider is required: keycloak, okta", asksHub: true},
 		{name: "empty credential", args: []string{"--api-key", ""}, want: "usage_error"},
 		{name: "empty stdin", args: []string{"--api-key", "-"}, stdin: "", want: "usage_error"},
 		{name: "blank stdin", args: []string{"--api-key", "-"}, stdin: " \n", want: "usage_error"},
@@ -460,11 +529,20 @@ func TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing(t *testing.T) {
 					t.Errorf("message %q does not name %s", message, name)
 				}
 			}
+			if tt.message != "" && message != tt.message {
+				t.Errorf("message = %q, want %q", message, tt.message)
+			}
 			if len(b.urls) != 0 {
 				t.Errorf("the opener was called %d times, want none", len(b.urls))
 			}
-			if n := len(hub.recorded()); tt.want == "usage_error" && n != 0 {
+			reqs := hub.recorded()
+			if n := len(reqs); tt.want == "usage_error" && !tt.asksHub && n != 0 {
 				t.Errorf("the hub got %d requests, want none", n)
+			}
+			for _, r := range reqs {
+				if r.method == http.MethodPost {
+					t.Errorf("the hub got %s %s, want no sign-in sent", r.method, r.path)
+				}
 			}
 			if tt.config == "" {
 				wantAbsent(t, dir)
