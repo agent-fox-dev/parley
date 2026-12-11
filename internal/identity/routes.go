@@ -49,7 +49,12 @@ func (s *Service) listProviders(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	providers := slices.SortedFunc(slices.Values(s.deps.Providers), func(a, b config.Provider) int {
+	ready, all := s.deps.Providers.list(r.Context())
+	if !all {
+		// A cache would keep the shorter list after the provider came back.
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	providers := slices.SortedFunc(slices.Values(ready), func(a, b config.Provider) int {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	items := make([]providerItem, 0, len(providers))

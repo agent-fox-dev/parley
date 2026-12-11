@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/config"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
@@ -68,7 +67,11 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) error {
 	if s.deps.Client == nil {
 		return server.UpstreamError(ErrUpstream.Error())
 	}
-	id, err := s.deps.Client.Identity(r.Context(), req.Provider, req.Code, req.RedirectURI)
+	p, ready := s.deps.Providers.ready(r.Context(), req.Provider)
+	if !ready {
+		return server.Unavailable("provider unavailable: " + req.Provider)
+	}
+	id, err := s.deps.Client.Identity(r.Context(), p, req.Code, req.RedirectURI)
 	switch {
 	case errors.Is(err, ErrRejected):
 		return server.Unauthenticated(ErrRejected.Error())
@@ -105,7 +108,7 @@ func (s *Service) validCallback(req callbackRequest) (days int, err error) {
 		return 0, server.InvalidRequest("code is required")
 	case req.RedirectURI == "":
 		return 0, server.InvalidRequest("redirect_uri is required")
-	case !slices.ContainsFunc(s.deps.Providers, func(p config.Provider) bool { return p.Name == req.Provider }):
+	case !s.deps.Providers.known(req.Provider):
 		return 0, server.InvalidRequest("provider is not a configured identity provider")
 	case !allowedRedirect(req.RedirectURI, s.deps.ExternalURL):
 		return 0, server.InvalidRequest("redirect_uri is not allowed: it must be http on localhost or 127.0.0.1, or on the hub's external_url")

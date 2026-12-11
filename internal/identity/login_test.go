@@ -571,6 +571,47 @@ func TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing(t *tes
 	}
 }
 
+func TestCallback_Answers503ForAProviderThatIsNotReadyAndCallsNoEndpointOfIt(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, provider, redirectURI string
+		status                      int
+		errorType, message          string
+	}{
+		{"a body that passes the checks", "kc", "http://127.0.0.1:1/callback", 503, "unavailable", "provider unavailable: kc"},
+		{"a redirect URI that is not allowed", "kc", "https://evil.example/cb", 400, "invalid_request",
+			"redirect_uri is not allowed: it must be http on localhost or 127.0.0.1, or on the hub's external_url"},
+		{"a provider that is not configured", "okta", "http://127.0.0.1:1/callback", 400, "invalid_request",
+			"provider is not a configured identity provider"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeProvider(t)
+			f.answer(fakeDiscoveryPath, http.StatusInternalServerError, "down")
+			h := newTestHub(t, withDiscovery(0, f.discovered("kc")))
+			alice := h.seedAlice()
+			_, k1 := h.seedKey(alice.ID, 90)
+			before := h.records()
+
+			r := h.callback(map[string]any{"provider": tc.provider, "code": "code-1", "redirect_uri": tc.redirectURI})
+
+			if r.status != tc.status || r.errorField("error_type") != tc.errorType || r.errorField("message") != tc.message {
+				t.Errorf("answer = %d %s, want %d %s %q", r.status, r.body, tc.status, tc.errorType, tc.message)
+			}
+			if after := h.records(); !slices.Equal(after, before) {
+				t.Errorf("users, orgs, memberships, keys, revoked keys = %v, want %v", after, before)
+			}
+			if at := h.storedRevokedAt("API key", k1.KeyID); at != nil {
+				t.Errorf("k1 revoked at %v, want not revoked", at)
+			}
+			if paths := f.paths(); !slices.Equal(paths, []string{fakeDiscoveryPath}) {
+				t.Errorf("the provider received %v, want the one read of its discovery document at the start", paths)
+			}
+		})
+	}
+}
+
 func TestCallback_GivesAnIdentityNamedAsAnAgentTheNextFreeUsername(t *testing.T) {
 	t.Parallel()
 	h := newLoginHub(t, newIdentity("rev", "rev@example.com"))

@@ -27,6 +27,9 @@ const (
 	fakeTokenPath  = "/token"
 	fakeUserPath   = "/user"
 	fakeEmailsPath = "/user/emails"
+	// fakeDiscoveryPath is where the fake answers its discovery document
+	// when it is an OpenID Connect provider whose issuer is its own URL.
+	fakeDiscoveryPath = "/.well-known/openid-configuration"
 )
 
 // fakeProvider is an identity provider served by httptest. It answers each
@@ -50,7 +53,8 @@ type fakeAnswer struct {
 	status int // 0 is 200
 	body   string
 	delay  time.Duration
-	hold   bool // answer only after the client went away, which it never sees
+	hold   bool          // answer only after the client went away, which it never sees
+	gate   chan struct{} // answer once it is closed
 }
 
 type fakeRequest struct {
@@ -120,7 +124,7 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var answerAt <-chan time.Time
-	if a.hold {
+	if a.hold || a.gate != nil {
 		select {
 		case f.holding <- r.URL.Path:
 		default:
@@ -130,6 +134,7 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case <-answerAt:
+	case <-a.gate:
 	case <-r.Context().Done():
 		select {
 		case f.abandoned <- r.URL.Path:
@@ -158,6 +163,48 @@ func (f *fakeProvider) provider(name string) config.Provider {
 	}
 	p.ClientID, p.ClientSecret = short+"-id", short+"-secret"
 	return p
+}
+
+// gate holds path's answer back until the returned function is called, and
+// reports each request that waits on f.holding.
+func (f *fakeProvider) gate(path string) (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.answers[path]
+	a.gate = make(chan struct{})
+	f.answers[path] = a
+	return sync.OnceFunc(func() { close(a.gate) })
+}
+
+// document is the discovery document of the fake as an OpenID Connect
+// provider: its own URL as the issuer and its three endpoints.
+func (f *fakeProvider) document() map[string]any {
+	return map[string]any{
+		"issuer":                 f.srv.URL,
+		"authorization_endpoint": f.srv.URL + "/authorize",
+		"token_endpoint":         f.srv.URL + fakeTokenPath,
+		"userinfo_endpoint":      f.srv.URL + fakeUserPath,
+	}
+}
+
+// discovered is the configuration of an OpenID Connect provider name that
+// writes no endpoint and names the fake as its issuer.
+func (f *fakeProvider) discovered(name string) config.Provider {
+	return config.Provider{
+		Type: config.TypeOIDC, Name: name, ClientID: "oi-id", ClientSecret: "oi-secret", RequireVerifiedEmail: true,
+		Issuer: f.srv.URL,
+	}
+}
+
+// reads is how often the fake's discovery document was requested.
+func (f *fakeProvider) reads() int {
+	n := 0
+	for _, p := range f.paths() {
+		if strings.HasSuffix(p, fakeDiscoveryPath) {
+			n++
+		}
+	}
+	return n
 }
 
 // recorded returns the requests received so far, in order.
@@ -247,9 +294,9 @@ func TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor(t *testing.T) {
 			f.answer(fakeEmailsPath, http.StatusOK, emails)
 			p := f.provider(tc.provider)
 			p.RequireVerifiedEmail = p.RequireVerifiedEmail && !tc.unverified
-			client := identity.NewOAuthClient([]config.Provider{p}, nil, 0)
+			client := identity.NewOAuthClient(nil, 0)
 
-			got, err := client.Identity(context.Background(), tc.provider, "code-1", redirectURI)
+			got, err := client.Identity(context.Background(), p, "code-1", redirectURI)
 			if err != nil {
 				t.Fatalf("Identity: %v", err)
 			}
@@ -361,9 +408,9 @@ func TestOAuthClient_ReportsARejectedCodeOrAFailingProvider(t *testing.T) {
 				closed.Close()
 				p.TokenURL = closed.URL + fakeTokenPath
 			}
-			client := identity.NewOAuthClient([]config.Provider{p}, nil, 0)
+			client := identity.NewOAuthClient(nil, 0)
 
-			got, err := client.Identity(context.Background(), tc.provider, "code-1", redirectURI)
+			got, err := client.Identity(context.Background(), p, "code-1", redirectURI)
 			if kind := errorKind(err); kind != tc.want {
 				t.Errorf("error kind = %s, want %s", kind, tc.want)
 			}
@@ -405,12 +452,12 @@ func TestOAuthClient_AbandonsACallThatOutlastsTheTimeout(t *testing.T) {
 			f.answer(fakeUserPath, http.StatusOK, map[string]any{"id": 123, "login": "alice", "email": "a@x"})
 			f.hold(slow)
 			hc := &http.Client{Transport: steady{f, slow, tc.lag}}
-			client := identity.NewOAuthClient([]config.Provider{f.provider("github")}, hc, 50*time.Millisecond)
+			client := identity.NewOAuthClient(hc, 50*time.Millisecond)
 
 			// The provider never answers, so the call can end only by the
 			// client giving up; the default timeout would take far longer.
 			start := time.Now()
-			got, err := client.Identity(context.Background(), "github", "code-1", redirectURI)
+			got, err := client.Identity(context.Background(), f.provider("github"), "code-1", redirectURI)
 			elapsed := time.Since(start)
 			if kind := errorKind(err); kind != "upstream" {
 				t.Errorf("error kind = %s, want upstream", kind)

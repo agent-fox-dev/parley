@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,41 +57,39 @@ type Identity struct {
 
 // ProviderClient reads the identity behind an OAuth code from a provider.
 type ProviderClient interface {
-	// Identity exchanges code, issued for redirectURI, at the provider
-	// named provider and reads the user's identity with the access token.
-	// Its errors are ErrRejected, ErrUpstream or ErrEmailNotVerified.
-	Identity(ctx context.Context, provider, code, redirectURI string) (Identity, error)
+	// Identity exchanges code, issued for redirectURI, at the provider p,
+	// whose endpoints are known, and reads the user's identity with the
+	// access token. Its errors are ErrRejected, ErrUpstream or
+	// ErrEmailNotVerified.
+	Identity(ctx context.Context, p config.Provider, code, redirectURI string) (Identity, error)
 }
 
-// OAuthClient is the ProviderClient that talks to the configured providers
-// over HTTP.
+// OAuthClient is the ProviderClient that talks to a provider over HTTP.
 type OAuthClient struct {
-	providers []config.Provider
-	hc        *http.Client
-	timeout   time.Duration
+	callClient
 }
 
-// NewOAuthClient returns a client for providers, whose endpoints are
-// resolved, sending its requests with hc (http.DefaultClient when nil). Each
-// call to a provider is abandoned, and its connection closed, after timeout;
-// 0 is DefaultProviderTimeout.
-func NewOAuthClient(providers []config.Provider, hc *http.Client, timeout time.Duration) *OAuthClient {
+// callClient sends one request to a provider within a timeout.
+type callClient struct {
+	hc      *http.Client
+	timeout time.Duration
+}
+
+// NewOAuthClient returns a client that sends its requests with hc
+// (http.DefaultClient when nil). Each call to a provider is abandoned, and
+// its connection closed, after timeout; 0 is DefaultProviderTimeout.
+func NewOAuthClient(hc *http.Client, timeout time.Duration) *OAuthClient {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
 	if timeout <= 0 {
 		timeout = DefaultProviderTimeout
 	}
-	return &OAuthClient{providers: slices.Clone(providers), hc: hc, timeout: timeout}
+	return &OAuthClient{callClient{hc: hc, timeout: timeout}}
 }
 
 // Identity implements ProviderClient.
-func (c *OAuthClient) Identity(ctx context.Context, provider, code, redirectURI string) (Identity, error) {
-	i := slices.IndexFunc(c.providers, func(p config.Provider) bool { return p.Name == provider })
-	if i < 0 {
-		return Identity{}, fmt.Errorf("%w: the provider is not configured", ErrUpstream)
-	}
-	p := c.providers[i]
+func (c *OAuthClient) Identity(ctx context.Context, p config.Provider, code, redirectURI string) (Identity, error) {
 	token, err := c.exchange(ctx, p, code, redirectURI)
 	if err != nil {
 		return Identity{}, err
@@ -280,7 +277,7 @@ func (c *OAuthClient) getJSON(ctx context.Context, what, target, token string, v
 // when it passes, the request's context ends, which makes the transport
 // close the connection. The underlying error is dropped because its text
 // can hold the provider's URL or answer.
-func (c *OAuthClient) call(req *http.Request, what string) (status int, body []byte, err error) {
+func (c callClient) call(req *http.Request, what string) (status int, body []byte, err error) {
 	ctx, cancel := context.WithTimeout(req.Context(), c.timeout)
 	defer cancel()
 	resp, err := c.hc.Do(req.WithContext(ctx))
