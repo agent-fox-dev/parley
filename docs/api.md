@@ -1002,13 +1002,17 @@ nothing about other users' credentials.
 
 Lists the identity providers this hub can sign users in with, ordered by
 name, so that a client knows where to send the browser. Public; the answer
-may be cached for five minutes. A hub with no provider configured answers
+may be cached for five minutes. An OpenID Connect provider whose endpoints
+the hub could not read yet, because the provider was down, is left out;
+while one is, the answer carries `Cache-Control: no-store`, and the hub
+asks the provider again at most once every 30 seconds. A hub with no
+provider configured answers
 an empty list, and nobody can sign in to it (see
 [configuration.md](configuration.md#sign-in-providers)).
 
 | Field | Meaning |
 |---|---|
-| `name` | `github` or `google` |
+| `name` | `github`, `google`, or the name the operator gave an OpenID Connect provider |
 | `authorize_url` | the provider's authorize endpoint, already carrying the hub's `client_id` and the scopes the hub needs; add `redirect_uri` and `state` yourself |
 
 The answer never holds a client secret.
@@ -1052,6 +1056,13 @@ A later sign-in never changes your `id`, `role`, `full_name` or personal
 org. If your new username at the provider is taken on the hub, you keep the
 old one.
 
+From an OpenID Connect provider the hub reads the userinfo endpoint with
+the access token: `sub` is the user's `provider_id`, `email` the e-mail,
+and the username is `preferred_username`, or `name` when the provider
+gives none, or `<provider>-<sub>`; `name` is the display name. The e-mail
+counts as verified only when `email_verified` is the JSON boolean `true`,
+unless the operator configured the provider not to require it.
+
 A sign-in the hub refuses changes nothing: no user is created and no key is
 revoked.
 
@@ -1061,7 +1072,8 @@ revoked.
 | `401` `unauthenticated` | the provider rejected the code | start the flow again for a new code |
 | `403` `forbidden` | the user is blocked | ask an admin |
 | `409` `conflict` | the account cannot be created or refreshed: the e-mail belongs to another user, or no free username or org slug is left | ask an admin to resolve the clash |
-| `502` `upstream_error` | the provider could not be reached, did not answer in 15 seconds, or gave no user id or no verified e-mail | retry; verify your e-mail at the provider |
+| `502` `upstream_error` | the provider could not be reached, did not answer in 15 seconds, or gave no user id or no e-mail (`the identity provider failed`); or an OpenID Connect provider has not verified the e-mail (`the identity provider has not verified the e-mail address`) | retry; verify your e-mail at the provider |
+| `503` `unavailable` | the hub could not read the endpoints of this OpenID Connect provider yet (`provider unavailable: <name>`); the provider was not asked for the user | retry in 30 seconds; an operator checks the provider and the hub's log |
 
 ### `GET /api/v1/user`
 

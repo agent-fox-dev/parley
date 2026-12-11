@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +15,8 @@ import (
 	"github.com/agent-fox-dev/parley/internal/config"
 )
 
-// The two ways an identity read fails. Every error of an OAuthClient is one
-// of them, and its text is built from fixed words only: it never holds the
+// The ways an identity read fails. Every error of an OAuthClient is one of
+// them, and its text is built from fixed words only: it never holds the
 // code, a client secret, an access token or a provider's answer.
 var (
 	// ErrRejected is a code the provider refused: its token endpoint
@@ -26,6 +25,10 @@ var (
 	// ErrUpstream is a provider that failed: it could not be reached, did
 	// not answer in time or answered something the hub cannot use.
 	ErrUpstream = errors.New("the identity provider failed")
+	// ErrEmailNotVerified is an OpenID Connect provider that answered the
+	// user with an e-mail address it has not verified, while its
+	// configuration requires a verified one.
+	ErrEmailNotVerified = errors.New("the identity provider has not verified the e-mail address")
 )
 
 // DefaultProviderTimeout bounds each call to a provider when NewOAuthClient
@@ -38,7 +41,8 @@ const maxProviderAnswer = 1 << 20
 
 // Identity is a user as an identity provider vouches for them.
 type Identity struct {
-	// Provider is the provider's name, github or google.
+	// Provider is the provider's name: github, google, or the name of an
+	// OpenID Connect provider's table.
 	Provider string
 	// ProviderID is the user's stable id at the provider.
 	ProviderID string
@@ -53,50 +57,50 @@ type Identity struct {
 
 // ProviderClient reads the identity behind an OAuth code from a provider.
 type ProviderClient interface {
-	// Identity exchanges code, issued for redirectURI, at the provider
-	// named provider and reads the user's identity with the access token.
-	// Its errors are ErrRejected or ErrUpstream.
-	Identity(ctx context.Context, provider, code, redirectURI string) (Identity, error)
+	// Identity exchanges code, issued for redirectURI, at the provider p,
+	// whose endpoints are known, and reads the user's identity with the
+	// access token. Its errors are ErrRejected, ErrUpstream or
+	// ErrEmailNotVerified.
+	Identity(ctx context.Context, p config.Provider, code, redirectURI string) (Identity, error)
 }
 
-// OAuthClient is the ProviderClient that talks to the configured providers
-// over HTTP.
+// OAuthClient is the ProviderClient that talks to a provider over HTTP.
 type OAuthClient struct {
-	providers []config.Provider
-	hc        *http.Client
-	timeout   time.Duration
+	callClient
 }
 
-// NewOAuthClient returns a client for providers, whose endpoints are
-// resolved, sending its requests with hc (http.DefaultClient when nil). Each
-// call to a provider is abandoned, and its connection closed, after timeout;
-// 0 is DefaultProviderTimeout.
-func NewOAuthClient(providers []config.Provider, hc *http.Client, timeout time.Duration) *OAuthClient {
+// callClient sends one request to a provider within a timeout.
+type callClient struct {
+	hc      *http.Client
+	timeout time.Duration
+}
+
+// NewOAuthClient returns a client that sends its requests with hc
+// (http.DefaultClient when nil). Each call to a provider is abandoned, and
+// its connection closed, after timeout; 0 is DefaultProviderTimeout.
+func NewOAuthClient(hc *http.Client, timeout time.Duration) *OAuthClient {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
 	if timeout <= 0 {
 		timeout = DefaultProviderTimeout
 	}
-	return &OAuthClient{providers: slices.Clone(providers), hc: hc, timeout: timeout}
+	return &OAuthClient{callClient{hc: hc, timeout: timeout}}
 }
 
 // Identity implements ProviderClient.
-func (c *OAuthClient) Identity(ctx context.Context, provider, code, redirectURI string) (Identity, error) {
-	i := slices.IndexFunc(c.providers, func(p config.Provider) bool { return p.Name == provider })
-	if i < 0 {
-		return Identity{}, fmt.Errorf("%w: the provider is not configured", ErrUpstream)
-	}
-	p := c.providers[i]
+func (c *OAuthClient) Identity(ctx context.Context, p config.Provider, code, redirectURI string) (Identity, error) {
 	token, err := c.exchange(ctx, p, code, redirectURI)
 	if err != nil {
 		return Identity{}, err
 	}
 	var id Identity
-	switch p.Name {
-	case "github":
+	switch {
+	case p.Type == config.TypeOIDC:
+		id, err = c.oidc(ctx, p, token)
+	case p.Name == "github":
 		id, err = c.github(ctx, p, token)
-	case "google":
+	case p.Name == "google":
 		id, err = c.google(ctx, p, token)
 	default:
 		err = fmt.Errorf("%w: the hub cannot log in with the provider", ErrUpstream)
@@ -210,6 +214,42 @@ func (c *OAuthClient) google(ctx context.Context, p config.Provider, token strin
 	return Identity{ProviderID: user.Sub, Username: user.Name, FullName: user.Name, Email: user.Email}, nil
 }
 
+// oidc reads the identity from the userinfo endpoint of an OpenID Connect
+// provider. The user id is the sub claim; the username is
+// preferred_username, or the display name when the provider gives none. A
+// claim the hub reads that has another JSON type than it expects counts as
+// absent, so that a provider that answers email_verified as a string, as
+// some do, is a provider that has not verified the address and not one
+// that failed.
+func (c *OAuthClient) oidc(ctx context.Context, p config.Provider, token string) (Identity, error) {
+	var claims map[string]json.RawMessage
+	if err := c.getJSON(ctx, "user endpoint", p.UserinfoURL, token, &claims); err != nil {
+		return Identity{}, err
+	}
+	if claims == nil {
+		return Identity{}, fmt.Errorf("%w: the user endpoint did not answer the expected JSON", ErrUpstream)
+	}
+	text := func(name string) string {
+		var s string
+		_ = json.Unmarshal(claims[name], &s)
+		return s
+	}
+	id := Identity{ProviderID: text("sub"), Username: strings.TrimSpace(text("preferred_username")), FullName: text("name"), Email: text("email")}
+	if id.ProviderID == "" {
+		return Identity{}, fmt.Errorf("%w: the user endpoint answered no user id", ErrUpstream)
+	}
+	if id.Email == "" {
+		return Identity{}, fmt.Errorf("%w: the provider vouches for no e-mail address", ErrUpstream)
+	}
+	if p.RequireVerifiedEmail && string(claims["email_verified"]) != "true" {
+		return Identity{}, ErrEmailNotVerified
+	}
+	if id.Username == "" {
+		id.Username = id.FullName
+	}
+	return id, nil
+}
+
 // getJSON reads target with the access token and decodes its answer into
 // v. Anything but a 200 whose body is JSON of v's shape is a failure of the
 // provider; what names the endpoint in the error.
@@ -237,7 +277,7 @@ func (c *OAuthClient) getJSON(ctx context.Context, what, target, token string, v
 // when it passes, the request's context ends, which makes the transport
 // close the connection. The underlying error is dropped because its text
 // can hold the provider's URL or answer.
-func (c *OAuthClient) call(req *http.Request, what string) (status int, body []byte, err error) {
+func (c callClient) call(req *http.Request, what string) (status int, body []byte, err error) {
 	ctx, cancel := context.WithTimeout(req.Context(), c.timeout)
 	defer cancel()
 	resp, err := c.hc.Do(req.WithContext(ctx))

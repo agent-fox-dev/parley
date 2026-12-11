@@ -3,27 +3,489 @@
   "spec_id": "70",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T17:34:06Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "a table without type loads today as it must after the change; the rows guard that the new rules leave it alone",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints/github_with_a_plain_http_endpoint_on_any_host",
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            },
+            {
+              "test": "./internal/config:TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints/github_with_its_own_endpoints",
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.8",
+          "tests": [
+            {
+              "test": "./internal/config:TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue",
+              "failed": {
+                "at": "2026-12-11T17:13:48Z",
+                "tree": "426f2d2d4549599370ecc967a770957cfbfdef17"
+              },
+              "passed": {
+                "at": "2026-12-11T17:16:52Z",
+                "tree": "a7e3d5e9061f6629b244a58fed2f16a250c5465e"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_ListsTheConfiguredProvidersWithTheirAuthorizeURL",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/identity:TestOAuthClient_ReadsTheIdentityTheProviderVouchesFor",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "the sign-in after the identity is read does not look at the provider's kind and exists; the smoke test of the first execution path, written in the integration task, runs it with an OpenID Connect provider",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_RefreshesAnExistingUserAndKeepsTheRest",
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            },
+            {
+              "test": "./internal/identity:TestCallback_RevokesTheUsersLiveKeysAndIssuesTheNewOne",
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestOAuthClient_ReportsARejectedCodeOrAFailingProvider",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_RefusesALoginTheProviderRejectsOrFailsAndChangesNothing",
+              "failed": {
+                "at": "2026-12-11T17:17:59Z",
+                "tree": "4170e1a737688ded60633ca4dd05e0cae44e841b"
+              },
+              "passed": {
+                "at": "2026-12-11T17:20:46Z",
+                "tree": "2c785f02ceafa64c42133001520eb7760927e0d3"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_TakesTheEndpointsATableLeavesOutFromTheDiscoveryDocument",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "a provider that writes its three URLs is listed without a request since the login task; the rows guard that the discovery leaves it so",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_TakesTheEndpointsATableLeavesOutFromTheDiscoveryDocument/three_written_URLs_and_an_issuer",
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            },
+            {
+              "test": "./internal/identity:TestProviders_TakesTheEndpointsATableLeavesOutFromTheDiscoveryDocument/three_written_URLs_and_no_issuer",
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_StartsWithoutAProviderWhoseDiscoveryDocumentCannotBeUsed",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_LeavesOutAProviderThatIsNotReadyAndForbidsCachingTheList",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/identity:TestCallback_Answers503ForAProviderThatIsNotReadyAndCallsNoEndpointOfIt",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_ReadsTheDiscoveryDocumentAgainAtMostEvery30Seconds",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/identity:TestProviders_ReadsTheDiscoveryDocumentAgainAtMostEvery30Seconds",
+              "failed": {
+                "at": "2026-12-11T17:23:44Z",
+                "tree": "2de0557929b9032746de4e4149f03a6aea28eac6"
+              },
+              "passed": {
+                "at": "2026-12-11T17:27:49Z",
+                "tree": "5074eb21dfafc4ea88b0988d7fc39dc142c47a18"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheHubsProvider",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.5",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.6",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ReportsAFailureOnTheClientSideAndSavesNothing",
+              "failed": {
+                "at": "2026-12-11T17:28:18Z",
+                "tree": "c050c2f3e03f9aeeca9cc72c44c25e6571aa9fd8"
+              },
+              "passed": {
+                "at": "2026-12-11T17:30:54Z",
+                "tree": "3d9d30a99e34051f18cc5ab579a449f37a2abc74"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./internal/hub:TestRun_SignsAUserInThroughAnOpenIDConnectProviderNamedByItsIssuer",
+              "passed": {
+                "at": "2026-12-11T17:34:04Z",
+                "tree": "12f8e4db2522170954691589cfbc0d4c65ed9d06"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "tests": [
+            {
+              "test": "./internal/hub:TestRun_StartsWhileAnOpenIDConnectProviderIsDownAndOffersItOnceItIsBack",
+              "passed": {
+                "at": "2026-12-11T17:34:04Z",
+                "tree": "12f8e4db2522170954691589cfbc0d4c65ed9d06"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

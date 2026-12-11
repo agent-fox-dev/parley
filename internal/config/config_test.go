@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,70 @@ func TestLoad_RefusesTheWholeFileAndNamesTheOffendingKey(t *testing.T) {
 	}
 }
 
+func TestLoad_RefusesAProviderTableAndNamesItsKeyWithoutAValue(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t-value"
+	table := func(lines ...string) string {
+		return "[[oauth.providers]]\nclient_id = 'an-id'\nclient_secret = '" + secret + "'\n" + strings.Join(lines, "\n") + "\n"
+	}
+	oidc := func(lines ...string) string { return table(append([]string{"type = 'oidc'"}, lines...)...) }
+	const issuer = "issuer = 'https://idp.example/realms/r'"
+	const urls = "authorize_url = 'https://idp.example/a'\ntoken_url = 'https://idp.example/t'\nuserinfo_url = 'https://idp.example/u'"
+	cases := []struct {
+		name, file string
+		index      int
+		key        string
+		value      string // the refused value, which the error must not repeat; "" when there is none
+	}{
+		{"a type that is not oidc", table("name = 'kc'", "type = 'saml'", issuer), 0, "type", "saml"},
+		{"a type that is no string", table("name = 'kc'", "type = 1", issuer), 0, "type", ""},
+		{"no type and another name", table("name = 'keycloak'"), 0, "name", "keycloak"},
+		{"an empty name", oidc("name = ''", issuer), 0, "name", ""},
+		{"no name", oidc(issuer), 0, "name", ""},
+		{"an upper-case letter", oidc("name = 'Keycloak'", issuer), 0, "name", "Keycloak"},
+		{"a leading digit", oidc("name = '1idp'", issuer), 0, "name", "1idp"},
+		{"a dot", oidc("name = 'a.b'", issuer), 0, "name", "a.b"},
+		{"33 characters", oidc("name = '"+strings.Repeat("a", 33)+"'", issuer), 0, "name", strings.Repeat("a", 33)},
+		{"oidc named github", oidc("name = 'github'", issuer), 0, "name", ""},
+		{"oidc named google", oidc("name = 'google'", issuer), 0, "name", ""},
+		{"two oidc tables of one name", oidc("name = 'kc'", issuer) + oidc("name = 'kc'", issuer), 1, "name", ""},
+		{"github twice", table("name = 'github'") + table("name = 'github'"), 1, "name", ""},
+		{"no issuer and two URLs", oidc("name = 'kc'", "authorize_url = 'https://idp.example/a'", "token_url = 'https://idp.example/t'"), 0, "issuer", ""},
+		{"no issuer and no URL", oidc("name = 'kc'"), 0, "issuer", ""},
+		{"an http issuer on another host", oidc("name = 'kc'", "issuer = 'http://idp.example/r'"), 0, "issuer", "idp.example"},
+		{"an ftp issuer", oidc("name = 'kc'", "issuer = 'ftp://x.example'"), 0, "issuer", "x.example"},
+		{"an issuer that is no URL", oidc("name = 'kc'", "issuer = 'not a url'"), 0, "issuer", "not a url"},
+		{"an issuer without a host", oidc("name = 'kc'", "issuer = 'https://'"), 0, "issuer", ""},
+		{"an http authorize_url on another host", oidc("name = 'kc'", issuer, "authorize_url = 'http://idp.example/a'"), 0, "authorize_url", "idp.example/a"},
+		{"an ftp token_url", oidc("name = 'kc'", issuer, "token_url = 'ftp://x.example'"), 0, "token_url", "x.example"},
+		{"a userinfo_url that is no URL", oidc("name = 'kc'", issuer, "userinfo_url = 'not a url'"), 0, "userinfo_url", "not a url"},
+		{"a token_url without a host", oidc("name = 'kc'", issuer, "token_url = 'https://'"), 0, "token_url", ""},
+		{"an http userinfo_url on a host that starts as localhost", oidc("name = 'kc'", urls, "issuer = 'http://localhost.example/r'"), 0, "issuer", "localhost.example"},
+		{"issuer on a github table", table("name = 'github'", issuer), 0, "issuer", "idp.example"},
+		{"require_verified_email on a google table", table("name = 'google'", "require_verified_email = false"), 0, "require_verified_email", ""},
+		{"require_verified_email that is a string", oidc("name = 'kc'", issuer, "require_verified_email = 'true'"), 0, "require_verified_email", ""},
+		{"the second table", table("name = 'github'") + oidc("name = 'kc'"), 1, "issuer", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := config.Load(noEnv(), dirWith(t, tc.file))
+			if cfg != nil {
+				t.Errorf("returned a configuration: %+v", cfg)
+			}
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if want := fmt.Sprintf("oauth.providers[%d].%s:", tc.index, tc.key); !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want one containing %q", err, want)
+			}
+			if strings.Contains(err.Error(), secret) || (tc.value != "" && strings.Contains(err.Error(), tc.value)) {
+				t.Errorf("error = %v, holds a value of the table", err)
+			}
+		})
+	}
+}
+
 func TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints(t *testing.T) {
 	t.Parallel()
 	github := config.Provider{
@@ -233,6 +298,27 @@ func TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints(t *testing.T
 	enterprise.AuthorizeURL = "https://ghe.example/login/oauth/authorize"
 	enterprise.TokenURL = "https://ghe.example/login/oauth/access_token"
 	enterprise.UserinfoURL = "https://ghe.example/api/v3/user"
+	plain := github
+	plain.AuthorizeURL = "http://ghe.internal/login/oauth/authorize"
+	// An OpenID Connect table, and the provider it loads as: no endpoint
+	// but the ones it writes, and a verified e-mail required unless it says
+	// otherwise.
+	const longName = "a2345678901234567890123456789-_z"
+	const oidcURLs = "authorize_url = 'https://idp.example/a'\ntoken_url = 'https://idp.example/t'\nuserinfo_url = 'https://idp.example/u'"
+	oidcTable := func(name string, lines ...string) string {
+		return "[[oauth.providers]]\ntype = 'oidc'\nname = '" + name + "'\nclient_id = 'oi-id'\nclient_secret = 'oi-secret'\n" +
+			strings.Join(lines, "\n") + "\n"
+	}
+	oidc := func(name string, set ...func(*config.Provider)) config.Provider {
+		p := config.Provider{Type: "oidc", Name: name, ClientID: "oi-id", ClientSecret: "oi-secret", RequireVerifiedEmail: true}
+		for _, f := range set {
+			f(&p)
+		}
+		return p
+	}
+	withURLs := func(p *config.Provider) {
+		p.AuthorizeURL, p.TokenURL, p.UserinfoURL = "https://idp.example/a", "https://idp.example/t", "https://idp.example/u"
+	}
 	cases := []struct {
 		name string
 		file string
@@ -246,6 +332,28 @@ func TestLoad_ReturnsTheOAuthProvidersInFileOrderWithTheirEndpoints(t *testing.T
 			"token_url = 'https://ghe.example/login/oauth/access_token'\n" +
 			"userinfo_url = 'https://ghe.example/api/v3/user'\n",
 			[]config.Provider{enterprise}},
+		{"github with a plain http endpoint on any host", githubTable + "authorize_url = 'http://ghe.internal/login/oauth/authorize'\n",
+			[]config.Provider{plain}},
+		{"oidc by its issuer", oidcTable("kc", "issuer = 'https://idp.example/realms/r'"),
+			[]config.Provider{oidc("kc", func(p *config.Provider) { p.Issuer = "https://idp.example/realms/r" })}},
+		{"oidc by its three URLs", oidcTable("kc", oidcURLs),
+			[]config.Provider{oidc("kc", withURLs)}},
+		{"oidc by its issuer and one URL", oidcTable("kc", "issuer = 'https://idp.example/realms/r/'", "token_url = 'https://sso.example/t'"),
+			[]config.Provider{oidc("kc", func(p *config.Provider) {
+				p.Issuer, p.TokenURL = "https://idp.example/realms/r/", "https://sso.example/t"
+			})}},
+		{"oidc that takes an unverified e-mail", oidcTable("kc", oidcURLs, "require_verified_email = false"),
+			[]config.Provider{oidc("kc", withURLs, func(p *config.Provider) { p.RequireVerifiedEmail = false })}},
+		{"oidc that says it requires a verified e-mail", oidcTable("kc", oidcURLs, "require_verified_email = true"),
+			[]config.Provider{oidc("kc", withURLs)}},
+		{"oidc with an http issuer on 127.0.0.1", oidcTable("kc", "issuer = 'http://127.0.0.1:8080/realms/r'"),
+			[]config.Provider{oidc("kc", func(p *config.Provider) { p.Issuer = "http://127.0.0.1:8080/realms/r" })}},
+		{"oidc with an http issuer on localhost", oidcTable("kc", "issuer = 'http://localhost/r'"),
+			[]config.Provider{oidc("kc", func(p *config.Provider) { p.Issuer = "http://localhost/r" })}},
+		{"oidc with a name of one letter", oidcTable("a", oidcURLs), []config.Provider{oidc("a", withURLs)}},
+		{"oidc with a name of 32 characters", oidcTable(longName, oidcURLs), []config.Provider{oidc(longName, withURLs)}},
+		{"github, google and two oidc providers", githubTable + oidcTable("kc", oidcURLs) + googleTable + oidcTable("okta", "issuer = 'https://okta.example'"),
+			[]config.Provider{github, oidc("kc", withURLs), google, oidc("okta", func(p *config.Provider) { p.Issuer = "https://okta.example" })}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

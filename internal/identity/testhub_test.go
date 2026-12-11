@@ -24,6 +24,7 @@ import (
 	"uuid"
 
 	"github.com/agent-fox-dev/parley/internal/config"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/store"
@@ -44,6 +45,10 @@ type testHub struct {
 	svc        *identity.Service
 	adminToken string // "" when the hub is not bootstrapped
 	provider   *stubProvider
+	// failures are the providers whose discovery document could not be
+	// used when the hub was built, and log what the service logged since.
+	failures []identity.DiscoveryFailure
+	log      *hubtest.LogBuffer
 
 	mu    sync.Mutex
 	clock time.Time
@@ -58,6 +63,9 @@ type hubConfig struct {
 	providers   []config.Provider
 	externalURL string
 	client      identity.ProviderClient // nil: the stub provider
+	// discoveryTimeout bounds one read of a discovery document; 0 is the
+	// service's default.
+	discoveryTimeout time.Duration
 }
 
 type hubOption func(*hubConfig)
@@ -87,7 +95,19 @@ func withOAuth(f *fakeProvider, timeout time.Duration, names ...string) hubOptio
 		for _, name := range names {
 			c.providers = append(c.providers, f.provider(name))
 		}
-		c.client = identity.NewOAuthClient(c.providers, nil, timeout)
+		c.client = identity.NewOAuthClient(nil, timeout)
+	}
+}
+
+// withDiscovery configures the providers ps as they are, with no public
+// endpoint filled in, reads identities with the hub's own provider client,
+// and bounds each read of a discovery document by timeout (0 is the
+// service's default).
+func withDiscovery(timeout time.Duration, ps ...config.Provider) hubOption {
+	return func(c *hubConfig) {
+		c.providers = append(c.providers, ps...)
+		c.client = identity.NewOAuthClient(nil, 0)
+		c.discoveryTimeout = timeout
 	}
 }
 
@@ -126,7 +146,12 @@ func newTestHub(t *testing.T, opts ...hubOption) *testHub {
 	if client == nil {
 		client = h.provider
 	}
-	h.svc.Bind(identity.Deps{Store: st, Now: h.now, Providers: cfg.providers, ExternalURL: cfg.externalURL, Client: client})
+	h.log = &hubtest.LogBuffer{}
+	providers := identity.NewProviders(cfg.providers, identity.DiscoveryOptions{
+		Now: h.now, Timeout: cfg.discoveryTimeout, Logger: slog.New(slog.NewJSONHandler(h.log, nil)),
+	})
+	h.failures = providers.Discover(ctx)
+	h.svc.Bind(identity.Deps{Store: st, Now: h.now, Providers: providers, ExternalURL: cfg.externalURL, Client: client})
 	h.srv = server.New(server.Options{Logger: slog.New(slog.DiscardHandler), RateLimitDisabled: true, Now: h.now})
 	h.srv.SetAuthenticator(h.svc.Authenticate)
 	h.srv.SetScopeCheck(identity.ScopeCheck)
@@ -382,7 +407,7 @@ func (p *stubProvider) set(id identity.Identity, err error) {
 }
 
 // Identity implements identity.ProviderClient.
-func (p *stubProvider) Identity(context.Context, string, string, string) (identity.Identity, error) {
+func (p *stubProvider) Identity(context.Context, config.Provider, string, string) (identity.Identity, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++

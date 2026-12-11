@@ -375,7 +375,12 @@ the REST API, the git server and the event stream cannot disagree.
 ### Users, orgs and the admin token
 
 A **user** is a person who signed in through a configured identity
-provider. The first sign-in creates the user and a personal organization.
+provider: GitHub, Google, or an OpenID Connect provider the operator names.
+The identity service keeps, for every provider, whether its endpoints are
+known. An OpenID Connect provider named by its issuer becomes ready when
+its discovery document was read, at the start or at a later request, so a
+provider that is down never keeps the hub from starting.
+The first sign-in creates the user and a personal organization.
 A user has a role (`user` or `admin`) and a status (`active` or `blocked`).
 
 A user can also be an **agent**: a user of the kind `agent` that a person

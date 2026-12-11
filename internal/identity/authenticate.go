@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agent-fox-dev/parley/internal/config"
 	"github.com/agent-fox-dev/parley/internal/server"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
@@ -65,8 +64,8 @@ type Deps struct {
 	Store *store.Store
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
-	// Providers are the configured identity providers, in file order.
-	Providers []config.Provider
+	// Providers are the configured identity providers; nil is none.
+	Providers *Providers
 	// ExternalURL is [server].external_url, "" when unset.
 	ExternalURL string
 	// Client reads a user's identity from a provider at login; with none,
@@ -87,6 +86,9 @@ type Service struct {
 func (s *Service) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Providers == nil {
+		d.Providers = NewProviders(nil, DiscoveryOptions{Now: d.Now})
 	}
 	s.deps = d
 }
