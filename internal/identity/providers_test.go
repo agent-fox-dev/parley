@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -262,45 +263,68 @@ func TestProviders_StartsWithoutAProviderWhoseDiscoveryDocumentCannotBeUsed(t *t
 	cases := []struct {
 		name   string
 		script func(f *fakeProvider, p *config.Provider)
-		reason string
+		// timeout bounds the read; 0 is the service's 10 s, which only a
+		// row that waits for it shortens.
+		timeout time.Duration
+		reason  string
 	}{
 		{"the issuer refuses the connection", func(_ *fakeProvider, p *config.Provider) {
 			closed := httptest.NewServer(http.NotFoundHandler())
 			closed.Close()
 			p.Issuer = closed.URL
-		}, "did not answer"},
-		{"the issuer outlasts the timeout", func(f *fakeProvider, _ *config.Provider) { f.hold(fakeDiscoveryPath) }, "did not answer"},
-		{"status 404", func(*fakeProvider, *config.Provider) {}, "status 404"},
+		}, 0, "did not answer"},
+		{"the issuer outlasts the timeout", func(f *fakeProvider, _ *config.Provider) { f.hold(fakeDiscoveryPath) }, timeout, "did not answer"},
+		{"the issuer redirects to a host its endpoints may not be on", func(f *fakeProvider, p *config.Provider) {
+			// The document behind the redirect is one the hub would accept.
+			ln, err := net.Listen("tcp", "[::1]:0")
+			if err != nil {
+				t.Skipf("no IPv6 loopback to redirect to: %v", err)
+			}
+			redirecting := httptest.NewServer(nil)
+			t.Cleanup(redirecting.Close)
+			doc := f.document()
+			doc["issuer"] = redirecting.URL
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(doc)
+			}))
+			target.Listener.Close()
+			target.Listener = ln
+			target.Start()
+			t.Cleanup(target.Close)
+			redirecting.Config.Handler = http.RedirectHandler(target.URL+fakeDiscoveryPath, http.StatusFound)
+			p.Issuer = redirecting.URL
+		}, 0, "did not answer"},
+		{"status 404", func(*fakeProvider, *config.Provider) {}, 0, "status 404"},
 		{"status 500", func(f *fakeProvider, _ *config.Provider) {
 			f.answer(fakeDiscoveryPath, http.StatusInternalServerError, f.document())
-		}, "status 500"},
-		{"a body that is not JSON", func(f *fakeProvider, _ *config.Provider) { f.answer(fakeDiscoveryPath, http.StatusOK, "nope-body") }, "not a JSON object"},
-		{"a body that is an array", func(f *fakeProvider, _ *config.Provider) { f.answer(fakeDiscoveryPath, http.StatusOK, "[]") }, "not a JSON object"},
+		}, 0, "status 500"},
+		{"a body that is not JSON", func(f *fakeProvider, _ *config.Provider) { f.answer(fakeDiscoveryPath, http.StatusOK, "nope-body") }, 0, "not a JSON object"},
+		{"a body that is an array", func(f *fakeProvider, _ *config.Provider) { f.answer(fakeDiscoveryPath, http.StatusOK, "[]") }, 0, "not a JSON object"},
 		{"another issuer", func(f *fakeProvider, _ *config.Provider) {
 			doc := f.document()
 			doc["issuer"] = "https://other.example"
 			f.answer(fakeDiscoveryPath, http.StatusOK, doc)
-		}, "another issuer"},
+		}, 0, "another issuer"},
 		{"no issuer in the document", func(f *fakeProvider, _ *config.Provider) {
 			doc := f.document()
 			delete(doc, "issuer")
 			f.answer(fakeDiscoveryPath, http.StatusOK, doc)
-		}, "another issuer"},
+		}, 0, "another issuer"},
 		{"no token_endpoint", func(f *fakeProvider, _ *config.Provider) {
 			doc := f.document()
 			delete(doc, "token_endpoint")
 			f.answer(fakeDiscoveryPath, http.StatusOK, doc)
-		}, "token_endpoint"},
+		}, 0, "token_endpoint"},
 		{"an authorization_endpoint that is a number", func(f *fakeProvider, _ *config.Provider) {
 			doc := f.document()
 			doc["authorization_endpoint"] = 7
 			f.answer(fakeDiscoveryPath, http.StatusOK, doc)
-		}, "authorization_endpoint"},
+		}, 0, "authorization_endpoint"},
 		{"a userinfo_endpoint in plain http on another host", func(f *fakeProvider, _ *config.Provider) {
 			doc := f.document()
 			doc["userinfo_endpoint"] = "http://idp.example/userinfo-body"
 			f.answer(fakeDiscoveryPath, http.StatusOK, doc)
-		}, "userinfo_endpoint"},
+		}, 0, "userinfo_endpoint"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -309,7 +333,7 @@ func TestProviders_StartsWithoutAProviderWhoseDiscoveryDocumentCannotBeUsed(t *t
 			p := f.discovered("kc")
 			tc.script(f, &p)
 
-			h := newTestHub(t, withProviders(github), withDiscovery(timeout, p))
+			h := newTestHub(t, withProviders(github), withDiscovery(tc.timeout, p))
 
 			if len(h.failures) != 1 || h.failures[0].Provider != "kc" || !strings.Contains(h.failures[0].Reason, tc.reason) {
 				t.Fatalf("failures at the start = %+v, want one of kc whose reason holds %q", h.failures, tc.reason)
@@ -333,13 +357,15 @@ func TestProviders_StartsWithoutAProviderWhoseDiscoveryDocumentCannotBeUsed(t *t
 			f.hold(fakeDiscoveryPath)
 			ps = append(ps, f.discovered(name))
 		}
-		providers := identity.NewProviders(ps, identity.DiscoveryOptions{Timeout: timeout})
+		providers := identity.NewProviders(ps, identity.DiscoveryOptions{Timeout: 2 * time.Second})
 
 		begun := time.Now()
 		failures := providers.Discover(context.Background())
 
-		if took := time.Since(begun); took < timeout || took >= 3*timeout {
-			t.Errorf("the reads took %v, want one timeout of %v and less than three", took, timeout)
+		// Read one after the other, the three would take 6 s.
+		const together = 2 * time.Second
+		if took := time.Since(begun); took < together || took >= 2*together {
+			t.Errorf("the reads took %v, want one timeout of %v and less than two", took, together)
 		}
 		if len(failures) != 3 {
 			t.Errorf("failures = %+v, want one for each of the three providers", failures)
@@ -455,6 +481,42 @@ func TestProviders_ReadsTheDiscoveryDocumentAgainAtMostEvery30Seconds(t *testing
 		h.advance(time.Second)
 		list(t, h)
 		wantReads(t, f, 3)
+	})
+
+	t.Run("a read goes on when the request that started it is abandoned", func(t *testing.T) {
+		t.Parallel()
+		h, f := down(t)
+		f.answer(fakeDiscoveryPath, http.StatusOK, f.document())
+		release := f.gate(fakeDiscoveryPath)
+		defer release()
+		h.advance(30 * time.Second)
+
+		ctx, abandon := context.WithCancel(context.Background())
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/providers", nil).WithContext(ctx)
+			h.srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+		}()
+		select {
+		case <-f.holding:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the request started no read")
+		}
+		abandon()
+		// Time for a read that followed its request to notice; one that
+		// does not is still waiting whenever the answer is released.
+		time.Sleep(100 * time.Millisecond)
+		release()
+		<-answered
+
+		if names, _ := list(t, h); !slices.Equal(names, []string{"kc"}) {
+			t.Errorf("providers = %v, want kc: the read the abandoned request started was accepted", names)
+		}
+		wantReads(t, f, 2)
+		if log := h.log.String(); strings.Contains(log, `"level":"WARN"`) {
+			t.Errorf("log = %s, want no warning", log)
+		}
 	})
 
 	t.Run("a request that arrives while a read is running starts no second one", func(t *testing.T) {

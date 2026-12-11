@@ -234,12 +234,17 @@ func TestRun_StartsWhileAnOpenIDConnectProviderIsDownAndOffersItOnceItIsBack(t *
 		Now:  now,
 	})
 
-	var warned bool
+	var warnings []string
 	for _, line := range strings.Split(h.Log.String(), "\n") {
-		warned = warned || (strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, `"provider":"kc"`) && strings.Contains(line, "status 503"))
+		if strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, "discovery document") {
+			warnings = append(warnings, line)
+		}
 	}
-	if !warned {
-		t.Errorf("log = %s, want a warning that names kc and the status 503", h.Log.String())
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `"provider":"kc"`) || !strings.Contains(warnings[0], "status 503") {
+		t.Errorf("warnings about a discovery document = %q, want one that names kc and the status 503", warnings)
+	}
+	if strings.Contains(h.Log.String(), "oi-secret") {
+		t.Errorf("log = %s, holds the client secret", h.Log.String())
 	}
 	if names, _, cc := offeredProviders(t, h); !slices.Equal(names, []string{"github"}) || cc != "no-store" {
 		t.Errorf("while down: providers = %v with Cache-Control %q, want github alone and no-store", names, cc)

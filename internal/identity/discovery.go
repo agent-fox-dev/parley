@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,10 @@ const DefaultDiscoveryTimeout = 10 * time.Second
 // one provider's discovery document: a provider that is down is not asked
 // at every request, and one that came back is usable within this time.
 const discoveryInterval = 30 * time.Second
+
+// maxDiscoveryRedirects is how many redirects a read of a discovery
+// document follows.
+const maxDiscoveryRedirects = 5
 
 // discoveryPath is where an OpenID Connect provider publishes its
 // discovery document, under its issuer.
@@ -70,6 +75,9 @@ type Providers struct {
 // providerEntry is one provider and where its discovery stands. Its fields
 // are guarded by the mutex of its Providers.
 type providerEntry struct {
+	// name is the provider's name; it never changes, so it is read
+	// without the mutex.
+	name string
 	// provider is the configured provider, and once ready the provider
 	// with every endpoint set.
 	provider config.Provider
@@ -95,10 +103,20 @@ func NewProviders(configured []config.Provider, o DiscoveryOptions) *Providers {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	ps := &Providers{client: callClient{hc: o.Client, timeout: o.Timeout}, now: o.Now, logger: o.Logger}
+	// A redirect is followed only to where an endpoint may be: an issuer
+	// that sends the hub to a plain http host elsewhere would let whoever
+	// is on that hop name the token endpoint the client secret goes to.
+	hc := *o.Client
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxDiscoveryRedirects || !config.OIDCEndpoint(req.URL.String()) {
+			return errors.New("the issuer redirects to where a discovery document is not read from")
+		}
+		return nil
+	}
+	ps := &Providers{client: callClient{hc: &hc, timeout: o.Timeout}, now: o.Now, logger: o.Logger}
 	for _, p := range configured {
 		ready := p.AuthorizeURL != "" && p.TokenURL != "" && p.UserinfoURL != ""
-		ps.entries = append(ps.entries, &providerEntry{provider: p, ready: ready})
+		ps.entries = append(ps.entries, &providerEntry{name: p.Name, provider: p, ready: ready})
 	}
 	return ps
 }
@@ -123,7 +141,7 @@ func (ps *Providers) Discover(ctx context.Context) []DiscoveryFailure {
 	var failures []DiscoveryFailure
 	for i, e := range entries {
 		if reasons[i] != "" {
-			failures = append(failures, DiscoveryFailure{Provider: e.provider.Name, Reason: reasons[i]})
+			failures = append(failures, DiscoveryFailure{Provider: e.name, Reason: reasons[i]})
 		}
 	}
 	return failures
@@ -138,7 +156,7 @@ func (ps *Providers) known(name string) bool {
 func (ps *Providers) entry(name string) *providerEntry {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	i := slices.IndexFunc(ps.entries, func(e *providerEntry) bool { return e.provider.Name == name })
+	i := slices.IndexFunc(ps.entries, func(e *providerEntry) bool { return e.name == name })
 	if i < 0 {
 		return nil
 	}
@@ -188,7 +206,7 @@ func (ps *Providers) list(ctx context.Context) (ready []config.Provider, all boo
 // hub can use; "" is no such read.
 func (ps *Providers) warn(e *providerEntry, reason string) {
 	if reason != "" {
-		ps.logger.Warn("the discovery document of an identity provider cannot be used", "provider", e.provider.Name, "reason", reason)
+		ps.logger.Warn("the discovery document of an identity provider cannot be used", "provider", e.name, "reason", reason)
 	}
 }
 
@@ -213,7 +231,10 @@ func (ps *Providers) resolve(ctx context.Context, e *providerEntry) (p config.Pr
 	configured := e.provider
 	ps.mu.Unlock()
 
-	found, reason := ps.discover(ctx, configured)
+	// The read serves every request that waits for the provider, and the
+	// next one is 30 s away, so it does not end with the request that
+	// happened to start it; its own timeout bounds it.
+	found, reason := ps.discover(context.WithoutCancel(ctx), configured)
 
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
