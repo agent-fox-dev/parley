@@ -869,6 +869,9 @@ parley fork create demo --name greeting \
 # a fork with a sandbox running an agent in it
 parley fork create demo --name greeting --sandbox-profile agent -- my-agent --task "…"
 
+# a clone of it to work in yourself
+parley fork clone demo--greeting
+
 parley fork extend demo--greeting --ttl 2d
 parley fork delete demo--greeting
 ```
@@ -877,6 +880,7 @@ parley fork delete demo--greeting
 |---|---|
 | `parley fork create <parent> [-- command...]` | create a fork of the workspace `<parent>` |
 | `parley fork list <parent>` | list the forks of a workspace |
+| `parley fork clone <slug> [<directory>]` | clone a fork with git, with your profile as the clone's commit author |
 | `parley fork extend <slug> --ttl <duration>` | give a fork a new lifetime, counted from now; it may be shorter |
 | `parley fork delete <slug>` | delete a fork at once, with its branches, its secrets and the tokens bound to it |
 
@@ -887,6 +891,23 @@ why `delete` needs no `--confirm`.
 `create` prints `{"workspace": …, "remote": …}`: the fork and the git URL to
 clone. With a token it adds `token`, whose `token` member is the value,
 shown once; with a sandbox it adds `sandbox`.
+
+`clone` clones the fork with `git` into `<directory>`, by default a
+directory named after the slug, and sets two things in the clone's own
+configuration. Its commit author becomes your profile: `user.name` is your
+full name, or your user name without one, and `user.email` your e-mail
+address, as in a sandbox's clone. A plain `git clone` takes the author from
+the machine's git configuration instead, and a forge links a landed commit
+to your account only when its author's address is one the forge knows as
+yours. For a remote over HTTP, `parley` becomes the clone's [credential
+helper](#the-git-credential-helper), so fetches and pushes from the clone
+need no other set-up. The command prints `{"workspace", "remote",
+"directory", "author": {"name", "email"}}`, with `email` `null` for an
+agent. It needs a credential that can read the fork and your profile
+(`workspaces:read`, `users:read`), so a fork token minted for git alone
+cannot run it; it fails, and clones nothing, when the hub has no
+`[server].external_url` and so gives the fork no git URL. It runs `git` on
+your machine, so [`parley mcp`](#parley-mcp) does not serve it as a tool.
 
 | Command | Flag | Effect |
 |---|---|---|

@@ -65,6 +65,9 @@ func startWorkspaceHubAt(t *testing.T, origin *gitrepotest.Origin, slug string, 
 // maintenance passes run only when the test runs one (see
 // hubtest.Config.ManualMaintenance).
 type hubExtra struct {
+	// Server replaces the [server] lines of the hub, an external_url
+	// pointing nowhere, when it is not "".
+	Server            string
 	TOML              string
 	ManualMaintenance bool
 }
@@ -77,8 +80,12 @@ func startWorkspaceHubExtra(t *testing.T, origin *gitrepotest.Origin, slug strin
 		t.Fatal(err)
 	}
 	h := &workspaceHub{root: t.TempDir(), origin: origin}
+	server := `external_url = "https://hub.example/"`
+	if extra.Server != "" {
+		server = extra.Server
+	}
 	h.Hub = hubtest.StartWith(t, hubtest.Config{
-		Server: `external_url = "https://hub.example/"`,
+		Server: server,
 		TOML:   "[workspace]\npath = " + quote(h.root) + "\nworkers = 2\n" + extra.TOML,
 		Env: map[string]string{
 			"GIT_SSL_CAINFO":     origin.CAFile(),

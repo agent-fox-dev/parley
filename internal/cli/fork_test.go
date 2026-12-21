@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 )
 
 // forksPath is the route parley fork create posts to and parley fork list
@@ -215,7 +220,7 @@ func TestForkExtendDelete_SendTheRouteOnceAndPrintTheAnswer(t *testing.T) {
 	}
 }
 
-func TestForkExtendDelete_RefuseABadCommandLineBeforeAnyRequest(t *testing.T) {
+func TestForkExtendCloneDelete_RefuseABadCommandLineBeforeAnyRequest(t *testing.T) {
 	tests := []struct {
 		args []string
 		// says is what the message must name.
@@ -223,6 +228,9 @@ func TestForkExtendDelete_RefuseABadCommandLineBeforeAnyRequest(t *testing.T) {
 	}{
 		{forkCommand("extend", "demo", "--ttl", "2d"), `"demo"`},
 		{forkCommand("delete", "demo"), `"demo"`},
+		{forkCommand("clone", "demo"), `"demo"`},
+		{forkCommand("clone"), "<slug>"},
+		{forkCommand("clone", "demo--t1", "dir", "more"), `"more"`},
 		{forkCommand("extend", "--ttl", "2d"), "<slug>"},
 		{forkCommand("delete"), "<slug>"},
 		{forkCommand("delete", "demo--a", "demo--b"), `"demo--b"`},
@@ -278,6 +286,134 @@ func TestForkExtendDelete_PrintTheHubsRefusalAndFail(t *testing.T) {
 			}
 			if sent := hub.recorded(); len(sent) != 1 || sent[0].method != tt.method {
 				t.Errorf("the hub got %v, want one %s", sent, tt.method)
+			}
+		})
+	}
+}
+
+// userPath is the route of the caller's profile.
+const userPath = "/api/v1/user"
+
+// cloneHub is a stub hub that gives demo--t1 the git URL remote, null for
+// "", and answers GET /user with profile.
+func cloneHub(t *testing.T, remote, profile string) *stubHub {
+	t.Helper()
+	hubURL := "null"
+	if remote != "" {
+		hubURL = strconv.Quote(remote)
+	}
+	return newStubHub(t).
+		answer(http.MethodGet, forkPath, http.StatusOK, `{"slug":"demo--t1","kind":"fork","hub_url":`+hubURL+`}`).
+		answer(http.MethodGet, userPath, http.StatusOK, profile)
+}
+
+// localConfig is the value of key in the own configuration of the clone
+// in dir, and whether it has one.
+func localConfig(t *testing.T, dir, key string) (string, bool) {
+	t.Helper()
+	out, err := gitrepotest.Run(filepath.Join(dir, ".git"), "", "config", "--local", "--get", key)
+	return strings.TrimSpace(out), err == nil
+}
+
+func TestForkClone_ClonesTheForkWithYourProfileAsItsAuthor(t *testing.T) {
+	tests := []struct {
+		name, profile string
+		// author is the printed author; email "" is none.
+		author, email string
+	}{
+		{"a full name and an e-mail address", `{"username":"ada","full_name":"Ada Lovelace","email":"ada@example.com"}`, "Ada Lovelace", "ada@example.com"},
+		{"no full name", `{"username":"ada","full_name":"","email":"ada@example.com"}`, "ada", "ada@example.com"},
+		{"an agent, which has no e-mail address", `{"username":"reviewer","full_name":"","email":""}`, "reviewer", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := filepath.Join(t.TempDir(), "demo--t1.git")
+			gitrepotest.InitBare(t, remote, "main")
+			head := gitrepotest.CommitOn(t, remote, "main", "", "Start", map[string]string{"a.txt": "a\n"})
+			dir := filepath.Join(t.TempDir(), "work")
+			hub := cloneHub(t, remote, tt.profile)
+
+			code, stdout, stderr := runAgainst(t, hub, forkCommand("clone", "demo--t1", dir)...)
+
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit status = %d, stderr %q; want 0 and nothing", code, stderr)
+			}
+			email := "null"
+			if tt.email != "" {
+				email = strconv.Quote(tt.email)
+			}
+			want, _ := json.Marshal(map[string]any{"workspace": "demo--t1", "remote": remote, "directory": dir,
+				"author": map[string]any{"name": tt.author, "email": json.RawMessage(email)}})
+			wantJSONBody(t, stdout, string(want))
+			if got := strings.TrimSpace(gitrepotest.Git(t, filepath.Join(dir, ".git"), "rev-parse", "HEAD")); got != head {
+				t.Errorf("the clone is at %s, want the fork's main %s", got, head)
+			}
+			if name, _ := localConfig(t, dir, "user.name"); name != tt.author {
+				t.Errorf("user.name = %q, want %q", name, tt.author)
+			}
+			if got, set := localConfig(t, dir, "user.email"); got != tt.email || set != (tt.email != "") {
+				t.Errorf("user.email = %q (set %v), want %q", got, set, tt.email)
+			}
+		})
+	}
+}
+
+func TestForkClone_ClonesIntoTheSlugByDefault(t *testing.T) {
+	remote := filepath.Join(t.TempDir(), "demo--t1.git")
+	gitrepotest.InitBare(t, remote, "main")
+	gitrepotest.CommitOn(t, remote, "main", "", "Start", map[string]string{"a.txt": "a\n"})
+	t.Chdir(t.TempDir())
+	hub := cloneHub(t, remote, `{"username":"ada","email":"ada@example.com"}`)
+
+	code, _, stderr := runAgainst(t, hub, forkCommand("clone", "demo--t1")...)
+
+	if code != 0 {
+		t.Fatalf("exit status = %d, stderr %q; want 0", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join("demo--t1", "a.txt")); err != nil {
+		t.Errorf("the clone is not in ./demo--t1: %v", err)
+	}
+}
+
+func TestForkClone_FailsWithoutAClone(t *testing.T) {
+	profile := `{"username":"ada","email":"ada@example.com"}`
+	refused := `{"error":{"code":403,"message":"the credential lacks users:read","error_type":"insufficient_scope"}}`
+	tests := []struct {
+		name string
+		hub  func(t *testing.T, remote string) *stubHub
+		// code is the exit status; for 2, typ is the client error's type
+		// and says what its message names.
+		code      int
+		typ, says string
+	}{
+		{"a hub without an external URL", func(t *testing.T, _ string) *stubHub { return cloneHub(t, "", profile) }, 2, "client_error", "external_url"},
+		{"a fork the hub does not know", func(t *testing.T, _ string) *stubHub {
+			return newStubHub(t).answer(http.MethodGet, userPath, http.StatusOK, profile)
+		}, 1, "", ""},
+		{"a credential that cannot read the profile", func(t *testing.T, remote string) *stubHub {
+			return cloneHub(t, remote, "").answer(http.MethodGet, userPath, http.StatusForbidden, refused)
+		}, 1, "", ""},
+		{"a remote git cannot clone", func(t *testing.T, remote string) *stubHub {
+			return cloneHub(t, remote+"-missing", profile)
+		}, 2, "client_error", "git clone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := filepath.Join(t.TempDir(), "demo--t1.git")
+			gitrepotest.InitBare(t, remote, "main")
+			dir := filepath.Join(t.TempDir(), "work")
+
+			code, stdout, stderr := runAgainst(t, tt.hub(t, remote), forkCommand("clone", "demo--t1", dir)...)
+
+			if tt.code == 2 {
+				if message := wantClientFailure(t, code, stdout, stderr, tt.typ); !strings.Contains(message, tt.says) {
+					t.Errorf("message = %q, want it to name %s", message, tt.says)
+				}
+			} else if code != tt.code || stdout != "" {
+				t.Errorf("exit status %d, stdout %q; want %d and nothing", code, stdout, tt.code)
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Errorf("the directory %s is there (%v), want none", dir, err)
 			}
 		})
 	}

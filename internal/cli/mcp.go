@@ -253,9 +253,10 @@ func readSelection(groups string, leaves []*cobra.Command) ([]groupSelection, er
 
 // commandTools are the tools of the commands under root that s selects,
 // ordered by name. Whatever is selected, a command is a tool only when a
-// user's credential runs it, it prints no secret the hub shows once, and it
-// neither needs a terminal nor runs until interrupted: the rule holds for commands added
-// later, without a list to keep.
+// user's credential runs it, it prints no secret the hub shows once, it
+// neither needs a terminal nor runs until interrupted, and it does not work
+// on the local machine: the rule holds for commands added later, without a
+// list to keep.
 func commandTools(root *cobra.Command, s mcpSettings) ([]commandTool, error) {
 	leaves := leafCommands(root)
 	selection, err := readSelection(s.groups, leaves)
@@ -268,7 +269,7 @@ func commandTools(root *cobra.Command, s mcpSettings) ([]commandTool, error) {
 		words := wordsOf(cmd)
 		i := slices.IndexFunc(selection, func(g groupSelection) bool { return g.name == words[0] })
 		switch {
-		case i < 0, decl.Auth != authUser, decl.ShowsOnce, decl.PrintsSecret, decl.Interactive:
+		case i < 0, decl.Auth != authUser, decl.ShowsOnce, decl.PrintsSecret, decl.Interactive, decl.Local:
 			continue
 		}
 		reading := s.readOnly || selection[i].readOnly

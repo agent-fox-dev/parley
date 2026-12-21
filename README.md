@@ -135,6 +135,10 @@ git push -u origin greeting \
     -o parley.intent="Issue #41 asks for a greeting route"
 ```
 
+To work in a fork yourself, `parley fork clone demo--greeting` clones it
+with the name and e-mail address you signed in with as the commit author,
+and with `parley` as git's credential helper.
+
 Land the change when policy allows it, and publish the branch to origin:
 
 ```sh

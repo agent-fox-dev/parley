@@ -32,8 +32,9 @@ const forkSlugSeparator = "--"
 
 // newForkCommand builds parley fork: the task forks of a workspace.
 func newForkCommand() *cobra.Command {
-	return group("fork", "Create, list, extend and delete the task forks of a workspace",
+	return group("fork", "Create, list, clone, extend and delete the task forks of a workspace",
 		newForkCreateCommand(),
+		newForkCloneCommand(),
 		declare(command{
 			Name:        "list",
 			Description: "List the forks of a workspace you can read, newest first",
