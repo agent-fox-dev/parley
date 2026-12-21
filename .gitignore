@@ -5,7 +5,8 @@ coverage.txt
 bin/
 
 # own stuff
-hack/
+/hack/
+/tmp/
 prompts.md
 stuff.md
 docs/prd/proposals/*
