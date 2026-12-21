@@ -90,7 +90,6 @@ type Component struct {
 	// User-Agent they carry.
 	transport http.RoundTripper
 	agent     string
-
 }
 
 // Bind gives the component its dependencies, and builds from d.Client the
