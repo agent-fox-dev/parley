@@ -1,0 +1,3 @@
+Command parleyd is the Parley hub. Its work is done by internal/hub: main hands
+it the process's arguments, environment and working directory and exits with the
+status it returns.

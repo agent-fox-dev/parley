@@ -156,7 +156,8 @@ how an agent does all of it over HTTP alone.
 
 ## Build and deploy
 
-- **Binaries.** `go build ./cmd/...`. `parleyd` uses a C toolchain (cgo)
+- **Binaries.** `go build ./cmd/...`, or `make build` to install both
+  with their version, commit and build time. `parleyd` uses a C toolchain (cgo)
   to outline source files in languages other than Go; built without one it
   still runs and outlines Go alone. `parley` needs none and builds with
   `CGO_ENABLED=0`.
