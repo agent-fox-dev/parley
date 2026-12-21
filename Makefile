@@ -23,7 +23,7 @@ help: ## Show this help
 # Go alone, when none is). parley needs no cgo.
 .PHONY: build
 build: ## Install the parleyd and parley commands
-	go install $(LDFLAGS) ./cmd/parleyd
+	go build $(LDFLAGS) -o ./bin/parleyd ./cmd/parleyd
 	CGO_ENABLED=0 go install $(LDFLAGS) ./cmd/parley
 
 .PHONY: test
