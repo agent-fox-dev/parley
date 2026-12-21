@@ -92,11 +92,18 @@ need Go 1.27 and, where the hub runs, `git` 2.38 or later.
 ```sh
 go build ./cmd/...                        # builds ./parleyd and ./parley
 
+printf '[server]\nexternal_url = "http://localhost:8080"\n' > config.toml
+
 ./parleyd --admin-email you@example.com   # first run: writes ./admin_token and exits
 #  save the token somewhere safe and delete the file; the hub does not
 #  start while it is there
 ./parleyd                                 # serves on 0.0.0.0:8080
 ```
+
+`external_url` is the address clients reach the hub at. The hub builds the
+git remote of every workspace and fork from it; without it, `hub_url` and
+a fork's `remote` are `null`. Behind a proxy or another host name, set it
+to the address clients actually use.
 
 The admin token administers the hub. People sign in through an identity
 provider you [configure](docs/configuration.md#sign-in-providers), which
