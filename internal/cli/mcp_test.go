@@ -203,7 +203,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 
 	defaults := []string{"activity", "change", "claim", "fork", "land", "sandbox", "scm"}
 	want := commandsOf(cmds, func(group string, c commandHelp) bool {
-		if c.Name == "sandbox shell" {
+		if c.Name == "sandbox shell" || c.Name == "fork clone" {
 			return false
 		}
 		return slices.Contains(defaults, group) || group == "workspace" && reads(c)
@@ -347,7 +347,7 @@ func TestMCPList_ServesTheGroupsNamed(t *testing.T) {
 	}
 }
 
-func TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal(t *testing.T) {
+func TestMCPList_NeverServesWhatAdministersTheHubShowsASecretNeedsATerminalOrWorksLocally(t *testing.T) {
 	opts := withProbeGroup(defaultOptions(), probeGet, probeSecret, probeTerminal, probePublic, probeAdmin)
 	cmds := helpCommands(t, opts)
 	// The groups are listed one at a time: with the probes, every group in
@@ -382,6 +382,8 @@ func TestMCPList_NeverServesWhatAdministersTheHubShowsASecretOrNeedsATerminal(t 
 	}
 	for _, never := range []string{
 		"sandbox_shell", "events_tail", "mcp", "probe_secret", "probe_terminal", "probe_public", "probe_admin_purge",
+		// It runs git and writes a clone on the machine parley mcp runs on.
+		"fork_clone",
 		// Each prints a secret the hub shows once.
 		"webhook_create", "webhook_rotate_secret", "forge_webhook_set",
 	} {

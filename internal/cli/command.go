@@ -74,6 +74,10 @@ type command struct {
 	// Interactive marks a command that needs a terminal or runs until it
 	// is interrupted, which nothing but a person at a shell can use.
 	Interactive bool `json:"interactive,omitempty"`
+	// Local marks a command that works on the machine it runs on, such as
+	// one that runs git there and writes a directory. A tool of parley mcp
+	// acts through the hub alone, so no such command is one.
+	Local bool `json:"local,omitempty"`
 	// FailOn are the command's --fail-on-… conditions.
 	FailOn []failOn `json:"-"`
 	// Timeout, when not zero, bounds each of the command's requests in

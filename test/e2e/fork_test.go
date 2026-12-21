@@ -7,8 +7,14 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +22,9 @@ import (
 	"github.com/agent-fox-dev/parley/internal/fork"
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/hub"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/server"
+	"github.com/agent-fox-dev/parley/internal/spawn"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -214,5 +222,77 @@ func TestMemberForkFollowsParent(t *testing.T) {
 	status, body = h.Call(t, http.MethodPatch, "/api/v1/workspaces/demo", h.memberKey, map[string]any{"description": "x"})
 	if status != http.StatusForbidden || str(decoded(t, body), "error", "error_type") != "forbidden" {
 		t.Errorf("the member's update of demo = %d %s, want 403 forbidden", status, body)
+	}
+}
+
+// startFrontedForkHub is startForkHub behind a reverse proxy whose URL is
+// the hub's external_url, so that the git URLs the hub gives are ones a
+// client reaches. The proxy listens before the hub starts, since the hub
+// reads its external_url at the start. It returns the hub and the proxy's
+// URL.
+func startFrontedForkHub(t *testing.T) (*forkHub, string) {
+	t.Helper()
+	var to atomic.Pointer[httputil.ReverseProxy]
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { to.Load().ServeHTTP(w, r) }))
+	t.Cleanup(front.Close)
+	h := startForkHubExtra(t, nil, hubExtra{Server: "external_url = " + quote(front.URL)}, nil)
+	target, err := url.Parse(h.URL(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	to.Store(httputil.NewSingleHostReverseProxy(target))
+	return h, front.URL
+}
+
+// A developer clones a fork with parley fork clone and pushes from the
+// clone with plain git: the clone authenticates through the helper the
+// command set in it, and its commits carry the developer's profile, not
+// whatever identity the machine's git configuration holds.
+func TestForkClone_ADeveloperPushesFromTheCloneAsTheirProfile(t *testing.T) {
+	parallel(t)
+	h, front := startFrontedForkHub(t)
+	if status, body := h.Call(t, http.MethodPost, "/api/v1/workspaces/demo/forks", h.key, map[string]any{"name": "t1"}); status != http.StatusCreated {
+		t.Fatalf("create the fork = %d %s, want 201", status, body)
+	}
+	// No credential helper, no identity and no PATH entry for parley come
+	// from anywhere but the clone.
+	env := []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"PARLEY_CONFIG_DIR=" + t.TempDir(), "PARLEY_ENDPOINT_URL=" + front, "PARLEY_API_KEY=" + h.key,
+	}
+	dir := filepath.Join(t.TempDir(), "work")
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := spawn.Command(name, args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s = %v: %s", filepath.Base(name), strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+
+	var printed struct {
+		Remote string `json:"remote"`
+		Author struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		} `json:"author"`
+	}
+	if out := run(credentialHelper(t), "fork", "clone", "demo--t1", dir); json.Unmarshal([]byte(out), &printed) != nil {
+		t.Fatalf("parley fork clone printed %q, not one JSON object", out)
+	}
+	_, body := h.Call(t, http.MethodGet, "/api/v1/user", h.key, nil)
+	profile := hubtest.Decode(t, body)
+	if printed.Remote != front+"/git/acme/demo--t1.git" || printed.Author.Name != profile["username"] || printed.Author.Email != profile["email"] {
+		t.Errorf("printed %+v, want the remote %s/git/acme/demo--t1.git and the author %v <%v>", printed, front, profile["username"], profile["email"])
+	}
+
+	run("git", "-C", dir, "switch", "--quiet", "-c", "feat")
+	run("git", "-C", dir, "commit", "--quiet", "--allow-empty", "-m", "Add feat")
+	run("git", "-C", dir, "push", "--quiet", "origin", "feat")
+	want := printed.Author.Name + " <" + printed.Author.Email + ">"
+	if got := gitrepotest.Git(t, h.repo("demo--t1"), "log", "-1", "--format=%an <%ae>", "refs/heads/feat"); got != want {
+		t.Errorf("the pushed commit's author is %q, want %q", got, want)
 	}
 }
