@@ -1,0 +1,1 @@
+Command parley is the command-line client of the Parley hub.

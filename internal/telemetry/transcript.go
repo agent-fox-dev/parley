@@ -142,4 +142,3 @@ func transcriptItemOf(tr trace) transcriptItem {
 	}
 	return it
 }
-
