@@ -1,112 +1,47 @@
 # Agent Instructions
 
-## Before You Code
-
-Before making any changes, orient yourself:
-
-Read `.specs/steering.md`, the project's steering directives:
-
 @.specs/steering.md
 
-1. **Read the ADRs** in `docs/adr/`: the decisions the code follows, which
-   the code alone does not show.
-2. **Read the errata of what you build on**, not all of them:
-   `docs/errata/NN_*.md` for the specs your change depends on or whose code
-   it changes (NN is the spec number), and the project-wide ones, which have
-   no number.
-3. **Check git state:** `git log --oneline -20`, `git status --short --branch`.
+## Orientation
 
-Do not read the rest of `docs/` to orient yourself. A spec package holds what
-a change needs from the PRDs in `docs/prd/`. The reference docs describe the
-code, and the code is authoritative: open one only to update it, at the
-section the change makes wrong, found by searching it.
+Before changing code, read the ADRs in `docs/adr/` (decisions the code alone
+does not show) and the errata in `docs/errata/NN_*.md` of the specs whose code
+you change. Then work from the code: `go doc ./internal/<package>` gives a
+package's API. Open the rest of `docs/` only to update it.
 
-A subagent that is handed a brief by a session which did these steps works
-from the brief, and does not repeat steps 1 and 2.
+Read only files tracked by git. What `.gitignore` excludes is private.
 
-Only read files tracked by git (`git ls-files`): what `.gitignore` excludes
-is private notes and local secrets, not project material.
+## Specs
 
-Do not implement anything before completing these steps.
+A spec package in `.specs/NN_name/` holds `prd.md`, `requirements.json` (EARS
+criteria and their checks), `tasks.json` (the plan and its `test_commands`)
+and `progress.json`, which only `speca` writes. Its `external_apis` may be
+unverified: check them against the module version in `go.mod`.
 
-## Spec-Driven Workflow
+## Checks
 
-This project uses spec-driven development. Specifications live in
-`.specs/NN_name/` (numbered by creation order) and contain:
+Between the tasks of a spec, run the package's gate:
+`speca <package> --gate task`, or `--gate full` at the baseline, after the
+integration task and on the merged tree. Do not swap in another target.
 
-- `prd.md` — product requirements, goals, tech stack, high-level design
-- `requirements.json` — EARS-syntax acceptance criteria, each with its check, execution paths, each with its smoke check, external API contracts
-- `tasks.json` — implementation plan: implement tasks owning criteria, with steps, test commands and cross-spec dependencies; the integration task is derived from it
-- `progress.json` — the state of every task, the integration task included; written by the tools (`speca`), never by hand
-- `architecture.md` — (optional) detailed architecture
+`make check` (gofmt, go vet, golangci-lint, go test) runs once on the merged
+tree before the merge commit. Outside a spec it is the only gate.
 
-`.specs/archive/` holds old specs. Ignore them for coding tasks, except for reference.
+## Git
 
-Cross-reference `external_apis` in `requirements.json` against installed
-libraries — API signatures in specs may be unverified assumptions.
+Branch from `main` as `feature/<name>`; never commit to `main`. Use
+conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), commit
+only the files of the change, and add no `Co-Authored-By` or other AI
+attribution. Push the branch, merge it into `main`, push `main`, and finish
+on `main` with a clean tree and a short note of what was done and what
+remains.
 
-## Quality Commands
+## Where documents go
 
-The gate between tasks is what the spec packages define: every spec's
-`tasks.json` lists its `test_commands`, and `speca <package> --gate task`
-runs its `linter`, then its `all_tests` (`--gate full` at the baseline, after
-the integration task and on the merged tree). They must pass. Do not
-substitute a more thorough target for them between tasks.
-
-If the repository has a `Makefile` (or another task runner), look at its
-targets (`make help`, or read it). Where a target such as `check` is more
-thorough than the `test_commands` — for example `make check` running
-formatting, static analysis and linting on top of the tests — run it once,
-before committing a merge, on the merged tree. Where there is none, the gate
-on the merged tree is the last check.
-
-## Git Workflow
-
-When implementing a spec or any other feature:
-
-- **Branch from `main`:** `feature/<descriptive-name>`.
-- **Never commit directly** to `main`.
-- **Conventional commits:** `<type>: <description>` (e.g. `feat:`, `fix:`,
-  `refactor:`, `docs:`, `test:`, `chore:`).
-- **Commit discipline:** only commit files relevant to the current change.
-- **Never add `Co-Authored-By` lines.** No AI attribution in commits — ever.
-- **Feature branches are pushed to origin** — push to origin, then merge into main and then switch back to main for the next task.
-
-## Scope Discipline
-
-- Focus on one coherent change per session.
-- Do not include unrelated "while here" fixes.
-- Priority: fix broken behavior before adding new behavior.
-
-## Documentation
-
-- **PRDs** live in `docs/prd/`. The Parley PRD is split there per section as
-  `NN_snake_case_topic.md` (`00_overview.md` to `17_sequencing_and_decisions.md`)
-  plus `appendix_*.md`. Where a new, separate PRD goes is not settled yet:
-  ask before creating one.
-- **ADRs** live in `docs/adr/NN-imperative-verb-phrase.md`. To choose NN,
-  list existing files, find the max numeric prefix, and use the next number
-  zero-padded to two digits for consistency (three digits once past 99).
-- **Errata** live in `docs/errata/NN_snake_case_topic.md` — for spec
-  divergences. NN is the spec number the erratum relates to (e.g.
-  `28_github_issue_rest_api.md` for spec 28). For project-wide errata not
-  tied to a specific spec, omit the numeric prefix.
-- **Generated API docs** live in `docs/generated` (generated by `make doc` and
-  committed; see the Generated Docs section of `.specs/steering.md`).
-- **Reference docs** live in `docs/`: `api.md`, `cli.md`, `configuration.md`
-  and `architecture.md`. None exists yet; `.specs/steering.md` says when
-  each one is created and updated.
-- **Other docs** live in `docs/{topic}.md`.
-- When you add or change user-facing behavior, public APIs, configuration, or
-  architecture, update the relevant documentation in the same session.
-
-## Session Completion
-
-A session is not complete until:
-
-1. The quality suite (see Quality Commands) passes (no regressions).
-2. Changes are committed with a clear conventional commit message.
-3. The feature branch is pushed to origin and merged into `main`, and `main`
-   is pushed.
-4. `git status` shows a clean working tree.
-5. You provide a brief handoff note summarizing what was done and what remains.
+- PRD: `docs/prd/NN_topic.md`, the Parley PRD split per section. Ask before
+  adding a separate PRD.
+- ADR: `docs/adr/NN-imperative-verb-phrase.md`, NN the next free number.
+- Erratum: `docs/errata/NN_topic.md` for a divergence from spec NN; without
+  a prefix for a project-wide one.
+- Reference: `docs/api.md`, `docs/cli.md`, `docs/configuration.md`,
+  `docs/architecture.md`. The steering directives say when each changes.
