@@ -534,6 +534,9 @@ every sandbox route answers `404` `sandboxes_disabled`. See
 
 ### Enabling sandboxes
 
+You need a running OpenShell gateway first. To set one up on a Mac, follow
+[OpenShell on macOS](openshell-macos.md).
+
 1. **Point the hub at the gateway** and choose exactly one way to
    authenticate. Sandboxes also need `[server].external_url`, because a
    sandbox reaches the hub at that address.

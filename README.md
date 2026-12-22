@@ -211,6 +211,7 @@ The longer acceptance scenarios run only when asked for:
 | [CLI guide](docs/cli.md) | run the hub with `parleyd` and work with it through `parley` |
 | [API reference](docs/api.md) | write a client or an agent against the REST API and git |
 | [Configuration](docs/configuration.md) | configure the hub: sign-in, sandboxes, secret keys, retention |
+| [OpenShell on macOS](docs/openshell-macos.md) | install and start a local OpenShell gateway for sandboxes |
 | [Performance targets](docs/performance.md) | measure a hub against its targets |
 | [Decisions](docs/adr/) | read why a structural choice was made |
 | [Product requirements](docs/prd/00_overview.md) | read what the product is meant to do, section by section |
