@@ -1,0 +1,502 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "75",
+  "spec_name": "change_obligations",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Reporting an obligation",
+      "rationale": "Whoever notices that two changes do not fit needs a place to say what has to be done.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the owner of the workspace or an agent assigned to it puts an obligation under a new key on a draft or open change",
+          "action": "store it as open and answer it",
+          "contract": "HTTP 201 with {\"change\",\"key\",\"instruction\",\"from\",\"paths\",\"state\":\"open\",\"due\",\"reported_by\",\"answer\":null,\"decision\":null,\"created_at\",\"updated_at\"}",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/obligation/routes_test.go, with a world over a hub with an owner, a member and the agent rev: rows over the owner and rev, with and without from and paths"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "its reporter puts the key again",
+          "action": "change nothing when instruction, from and paths are the same and reopen is not true, and otherwise store the content and make it open without answer and decision",
+          "contract": "HTTP 200 with the object; updated_at and the event log unchanged in the first case",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, a table over the states and {same, other instruction, same with reopen}"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "the key is held by another reporter",
+          "action": "refuse the report and change nothing",
+          "contract": "HTTP 409 with error_type obligation_exists",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "the key breaks the form of a check name or starts with parley., instruction is missing, empty or longer than 2000 characters, paths has more than 50 globs or a malformed one, or from names the change itself, no change of the workspace or an abandoned one",
+          "action": "refuse the report and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request and a message that names the member",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, a table with 2000 characters and 50 globs accepted, 2001 and 51 refused"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "the caller is neither the owner nor an agent assigned to the workspace, or lacks changes:approve",
+          "action": "refuse the report and store nothing",
+          "contract": "HTTP 403 with error_type forbidden; a caller who cannot read the workspace gets the 404 of a missing one",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: the member, rev without its assignment, a token with changes:read alone"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "the change is landed or abandoned, the workspace is archived, or the change has 50 obligations that are not dismissed and the key is new",
+          "action": "refuse the report and store nothing",
+          "contract": "HTTP 409 with change_closed, workspace_archived or too_many_obligations",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go; the 51st key is refused and an existing key still accepted; two reports at once at 49 store one"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Following the source and the versions of the change",
+      "rationale": "Whichever of two changes lands first is free, and the other one has to follow; a confirmation is about the code it saw.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "answer due true for an obligation without from and for one whose source has landed, and false otherwise",
+          "contract": "the member due",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: without from true; from an open change false; reported after the source landed true"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a change lands",
+          "action": "make due every obligation from it on the draft and open changes of the workspace and evaluate their landings again",
+          "contract": "one parley.change.obligation with due true for each; the landing of a change whose rule asks for obligations turns pending",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/policy/obligations_test.go, on the world of internal/policy/helpers_test.go: 12 and 13 each hold one from the other; 12 lands: the one on 13 is due and 13, ready before, is pending; a restart between the land and this step ends in the same state"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a change is abandoned",
+          "action": "dismiss the open and answered obligations from it",
+          "contract": "state dismissed, decision {\"by\": null, \"reason\": \"source_abandoned\"}, one event each",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "event_driven",
+          "condition": "an abandoned change is restored",
+          "action": "bring back the obligations its abandon dismissed",
+          "contract": "answered where they had an answer, else open; one the owner dismissed stays dismissed",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go, three rows"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "a version with other content is recorded",
+          "action": "make each confirmed obligation of the change answered, without its decision, and leave the others",
+          "contract": "state answered; a rule that asks for confirmed holds the change again",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go, a table over the four states"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "event_driven",
+          "condition": "a version patch-equivalent to the one before is recorded",
+          "action": "leave every obligation as it is",
+          "contract": "no event and no change of state",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go, the same table"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Answering and deciding",
+      "rationale": "The author says what was done; somebody else says that it is enough.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "a caller who may edit the change answers an open or answered obligation with a comment",
+          "action": "store the answer and make it answered",
+          "contract": "HTTP 200; answer {\"comment\",\"version\": the current one,\"by\",\"at\"}; a second answer replaces the first",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: the author with a token of the scope changes:write; before and after it is due"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "the reporter or the workspace's owner confirms an answered obligation",
+          "action": "make it confirmed",
+          "contract": "HTTP 200; decision {\"by\",\"reason\": null,\"at\"}",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: rows over rev, who reported, and the owner with an API key"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "the reporter or the workspace's owner dismisses an open or answered obligation with a reason",
+          "action": "make it dismissed",
+          "contract": "HTTP 200; decision {\"by\",\"reason\",\"at\"}",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "the caller of confirm or dismiss is neither of them, or their credential created the current version of the change or an earlier one",
+          "action": "refuse and change nothing",
+          "contract": "HTTP 403 with error_type forbidden",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: another assigned agent; the member; the owner's PAT that pushed version 1 while version 2 came from another credential"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "unwanted",
+          "condition": "an open or decided obligation is confirmed, or a confirmed or dismissed one is answered or dismissed",
+          "action": "refuse and change nothing",
+          "contract": "HTTP 409 with obligation_not_answered for a confirm and obligation_decided for the others",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, a table over state and action"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "unwanted",
+          "condition": "the key names no obligation of the change, comment or reason is missing, empty or longer than 2000 characters, or the change is closed",
+          "action": "refuse and change nothing",
+          "contract": "404 obligation_not_found, 400 invalid_request, 409 change_closed",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, a table"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Obligations in the landing policy",
+      "rationale": "The policy says whether an answer is enough.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "a policy with require.obligations none, answered or confirmed is put",
+          "action": "store it, an absent member as none",
+          "contract": "the normal form of every requirement has \"obligations\"",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestValidate_AcceptsADocumentAndReturnsItsNormalForm of internal/policy/document_test.go"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "require.obligations has another value",
+          "action": "refuse the document",
+          "contract": "HTTP 400 with error_type invalid_policy and field require.obligations in a rule, obligations in default",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestValidate_RefusesADocumentThatBreaksTheFormat of internal/policy/document_test.go"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "ubiquitous",
+          "action": "for any requirement, take it as satisfied only when no due obligation of the change is open and, at the level confirmed, none is answered",
+          "contract": "\"obligations\": {\"level\",\"outstanding\": [{\"key\",\"state\",\"from\"}]} ordered by key, [] for the level none; the landing is pending while one is outstanding and nothing blocks it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go, a table over level x state x due -> outstanding and status; the paths of an obligation change nothing"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "event_driven",
+          "condition": "an obligation is reported, answered, confirmed, dismissed or becomes due",
+          "action": "evaluate the landing again in the same transaction",
+          "contract": "the change object read after the answer shows the new landing, and parley.change.ready is written when it becomes landable",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go: dismissing the only outstanding one writes one parley.change.ready; an event writer that fails for it leaves the obligation as it was with 500"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "event_driven",
+          "condition": "a land of a change held back only by obligations is requested with an override by one who may override",
+          "action": "land it",
+          "contract": "landed with the override; without one 409 policy_blocked with the outstanding obligations in blocked.requirements",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Reading and finding obligations",
+      "rationale": "Each step belongs to one party, who should find it, and the agent in a fork must be able to work off its list and nothing else.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "GET …/changes/:number/obligations is called by a reader",
+          "action": "list the obligations by key in the list envelope, with state (repeatable) and due as filters",
+          "contract": "400 invalid_request for a value outside the states or a due that is not true or false",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go: five of them, limit 2, each filter"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "an obligation is reported, changes its state or becomes due",
+          "action": "write one parley.change.obligation in the same transaction",
+          "contract": "metadata {\"number\",\"ref\",\"version\",\"key\",\"state\",\"due\",\"from\"}, resource the change, the caller or the hub as actor, and no text of the instruction, the answer or the reason",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, a table over the actions; the encoded event does not contain the instruction's text"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "optional",
+          "condition": "the caller's token is bound to a task fork",
+          "action": "let it list and answer the obligations of the parent's changes whose source is the fork, and refuse the rest",
+          "contract": "200 for its own change; the 404 of an unknown change for another; the refusal of every route outside the contributor table for report, confirm and dismiss",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/obligation/routes_test.go, and the two routes in the rows of TestGuard_LetsAForkTokenOntoTheContributorRoutesOfTheParentOnly of internal/access/guard_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "event_driven",
+          "condition": "a workspace is deleted",
+          "action": "remove its obligations in the delete's transaction",
+          "contract": "a change numbered again under the same slug has none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/obligations_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.5",
+          "pattern": "event_driven",
+          "condition": "an outstanding obligation is open, or is answered and has to be confirmed",
+          "action": "list the reason obligation, or obligation_confirm",
+          "contract": "{\"kind\":\"obligation\",\"who\":\"author\",\"key\",\"from\",\"rules\"}; {\"kind\":\"obligation_confirm\",\"who\": \"reviewer\" for a reporter who is an agent and \"person\" otherwise,\"key\",\"reporter\",\"rules\"}",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the table test of internal/policy/next_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.6",
+          "pattern": "event_driven",
+          "condition": "the reporter of an answered obligation that has to be confirmed, or the workspace's owner when that reporter is a person, calls GET /user/inbox",
+          "action": "hold the change in their inbox",
+          "contract": "as contains \"reporter\" or \"owner\"; the author has it with the reason obligation while it is open",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in the inbox test of internal/policy/inbox_test.go; as=reporter is a value the filter takes"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Obligations from the shell",
+      "rationale": "Agents work through the CLI and its MCP tools.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "event_driven",
+          "condition": "one of parley obligation list, report, answer, confirm and dismiss is run",
+          "action": "send the one request of its route with a member or parameter for each flag given",
+          "contract": "report: PUT with instruction, from, paths, reopen; answer: POST …/answer {\"comment\"}; confirm: POST …/confirm; dismiss: POST …/dismiss {\"reason\"}; list: GET with state and due; exit code 0",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in a new internal/cli/obligation_test.go, on the stub hub, one table"
+          }
+        },
+        {
+          "id": "REQ-6.2",
+          "pattern": "unwanted",
+          "condition": "a required flag is missing or empty, --state is none of the four, or --from is no positive integer",
+          "action": "refuse the command line and send no request",
+          "contract": "exit code 2 and a message that names the flag",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/obligation_test.go, one table; --state and --from are added to it for list and report"
+          }
+        },
+        {
+          "id": "REQ-6.3",
+          "pattern": "event_driven",
+          "condition": "parley mcp lists its tools with the default selection",
+          "action": "list the five commands of the group obligation, obligation_list alone as a reading tool",
+          "contract": "obligation:read serves obligation_list only",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the listing tests of internal/cli/mcp_test.go"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "The change that lands second follows the one that landed first",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "opens change 12, which renames a setting; another opens change 13 from a task fork, which uses the old name"
+        },
+        {
+          "actor": "review agent",
+          "action": "reports an obligation on 13 from 12, and one on 12 from 13"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores both, neither due"
+        },
+        {
+          "actor": "developer",
+          "action": "lands 12"
+        },
+        {
+          "actor": "parleyd",
+          "action": "makes the obligation on 13 due and stores its landing pending"
+        },
+        {
+          "actor": "agent",
+          "action": "sees it with parley inbox and the fork's token, changes the name, pushes and runs parley obligation answer"
+        },
+        {
+          "actor": "review agent",
+          "action": "finds the answer in its own inbox and runs parley obligation confirm"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "posts the confirmation and prints the obligation"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores 13 ready and writes parley.change.ready"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline with the binding guard",
+          "the change, policy, land and obligation components with a real store and real repositories"
+        ],
+        "setup": [
+          "a hub with the workspace demo, the assigned agent rev, a task fork with a bound token, and a policy whose default has obligations \"confirmed\""
+        ],
+        "end_state": [
+          "12 landed although it held an obligation from 13, which was not due",
+          "13 was pending with the key in outstanding after the land, and is ready at the end",
+          "the inboxes of the fork's token and of rev are empty",
+          "the log holds parley.change.obligation for 13 with open, open and due, answered and confirmed, in this order"
+        ],
+        "pseudocode": "a new test/e2e/obligation_test.go, TestObligation_TheChangeThatLandsSecondFollowsTheFirst"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "The owner dismisses what does not apply",
+      "steps": [
+        {
+          "actor": "review agent",
+          "action": "reports an obligation without a source on an open change"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing pending"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley obligation dismiss with a reason"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing ready"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "the policy and obligation components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path"
+        ],
+        "end_state": [
+          "the change is ready, and the list shows the obligation dismissed with the owner and the reason"
+        ],
+        "pseudocode": "in test/e2e/obligation_test.go, TestObligation_TheOwnerDismissesWhatDoesNotApply"
+      }
+    }
+  ]
+}

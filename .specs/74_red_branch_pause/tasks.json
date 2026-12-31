@@ -1,0 +1,141 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "74",
+  "spec_name": "red_branch_pause",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/branchhealth/... ./internal/land/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "73",
+      "reason": "reads the state and the suspects of a rule and is told when a report changes them"
+    },
+    {
+      "spec": "71",
+      "reason": "adds the reasons paused and broke_branch and the entries of landed changes"
+    },
+    {
+      "spec": "27",
+      "reason": "adds pause to the evaluation of a landing and to its re-evaluation"
+    },
+    {
+      "spec": "25",
+      "reason": "a blocked attempt shows what held the change back"
+    },
+    {
+      "spec": "29",
+      "reason": "uses the override, the revert of a change and the automatic lander"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Take pause, paths and exclude in a rule for after landing",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the rows to internal/policy/document_test.go and confirm they fail",
+        "Add the three members with their defaults; validate paths and exclude with the function rules use",
+        "Refuse paths and exclude without pause, but accept the defaults written out, so that a stored document validates to itself",
+        "Document them in docs/api.md"
+      ],
+      "touches": [
+        "internal/policy/document.go",
+        "internal/policy/document_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Hold a change back while its branch is red",
+      "criteria": [
+        "REQ-2",
+        "REQ-3.5"
+      ],
+      "steps": [
+        "Write a new internal/policy/branch_pause_test.go and confirm it fails",
+        "Give the policy component a source of branch states, registered on the instance while the hub is composed (ADR 08): asked with a workspace, a branch and the caller's querier, it answers the red rules with their failed checks, their suspects and since when; without one nothing is held",
+        "A landing evaluated because a change, its evidence or the policy changed uses the states package 73 stored with the last report, so that it asks git nothing about the branch; after a policy replacement the states of new or changed rules are computed before its transaction",
+        "Judge a land with the states computed from the branch when its attempt is judged",
+        "Add paused to the evaluation's result, the stored landing and the blocked attempt; make a ready result pending when it is not empty, and leave a blocked one",
+        "Leave a rule out for a change whose reverts names one of its suspects",
+        "Check that the override rule needs no change, since the landing is pending",
+        "Document paused in docs/api.md with the landing and the attempt, and the source in docs/architecture.md"
+      ],
+      "touches": [
+        "internal/policy/evaluate.go",
+        "internal/policy/ports.go",
+        "internal/policy/reevaluate.go",
+        "internal/branchhealth/health.go",
+        "internal/change/change.go",
+        "internal/land/attempt.go",
+        "internal/hub/branchhealth.go",
+        "internal/hub/policy.go",
+        "internal/policy/branch_pause_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/branchhealth/... ./internal/land/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Evaluate the changes again when a branch turns red or green",
+      "criteria": [
+        "REQ-3.1",
+        "REQ-3.2",
+        "REQ-3.3",
+        "REQ-3.4"
+      ],
+      "steps": [
+        "Add the tests to internal/policy/branch_pause_test.go and confirm they fail",
+        "Let package 73's component tell an observer, in the report's transaction, that the state of a rule on a branch changed; the hub registers the policy as that observer",
+        "Evaluate again the draft and open changes whose target is that branch, with the pass a policy replacement uses, narrowed to the branch",
+        "Rely on the announcement step for parley.change.ready and on the automatic lander for the land; neither changes"
+      ],
+      "touches": [
+        "internal/branchhealth/health.go",
+        "internal/policy/reevaluate.go",
+        "internal/hub/branchhealth.go",
+        "internal/policy/branch_pause_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/branchhealth/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Show held changes and suspects to those they concern",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the rows to internal/policy/next_test.go and internal/policy/branch_pause_test.go, and confirm they fail",
+        "Add paused to the table of reasons, with who hub",
+        "Add to the inbox the landed suspects of every red rule in the workspaces the caller can read, for their author and for the owner, through the source of branch states; leave out a suspect that a landed change reverts",
+        "Order and page these entries with the others, by the instant their landed version was recorded",
+        "Document both reasons in docs/api.md, and in docs/cli.md the loop of an author who finds a suspect in parley inbox and reverts it"
+      ],
+      "touches": [
+        "internal/policy/next.go",
+        "internal/policy/next_test.go",
+        "internal/policy/inbox.go",
+        "internal/policy/branch_pause_test.go",
+        "test/e2e/branch_pause_test.go",
+        "docs/api.md",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

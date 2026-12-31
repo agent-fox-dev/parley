@@ -1,0 +1,162 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "72",
+  "spec_name": "review_escalation",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/land/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "71",
+      "reason": "adds the reason question to the table of the next move and to the inbox"
+    },
+    {
+      "spec": "64",
+      "reason": "extends the status of a named agent in a requirement and its decision"
+    },
+    {
+      "spec": "28",
+      "reason": "adds the third verdict, question and answers to the verdicts, their counting and their carrying"
+    },
+    {
+      "spec": "65",
+      "reason": "a question settles the review request, and fresh_agents asks again"
+    },
+    {
+      "spec": "29",
+      "reason": "an override passes a requirement held back by a question"
+    },
+    {
+      "spec": "62",
+      "reason": "only a user of the kind agent may ask"
+    },
+    {
+      "spec": "09",
+      "reason": "declares parley change escalate through the command declaration"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the new command as a tool"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Store the verdict needs_person with its question",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Write the tests of a new internal/policy/escalation_test.go and the rows in internal/policy/approval_routes_test.go and facts_test.go, and confirm they fail",
+        "Add a schema step after the existing ones of internal/policy that lets change_approvals hold the verdict needs_person and a question; the table has a CHECK on verdict, which SQLite cannot alter, so the step makes a new table, copies every row and takes the old one's place, in its transaction",
+        "Read question in the body of the verdict route, with the limits and the form of the criteria, and refuse it with the other verdicts",
+        "Refuse needs_person from a user who is not an agent, after the refusals every verdict has",
+        "Store it as the agent's one verdict on the version, answer question and answers in every approval object, and write parley.change.needs_person",
+        "Document the verdict, the question and the event in docs/api.md, and say there that yes has to mean that the version may land"
+      ],
+      "touches": [
+        "internal/policy/review_schema.go",
+        "internal/policy/approval.go",
+        "internal/policy/approval_routes.go",
+        "internal/policy/approval_routes_test.go",
+        "internal/policy/facts_test.go",
+        "internal/policy/escalation_test.go",
+        "internal/policy/helpers_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Hold the landing until a person answers",
+      "criteria": [
+        "REQ-2",
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the landing and answer tests to internal/policy/escalation_test.go and confirm they fail",
+        "Read answers with an approve or a reject, check each id against the questions on the version the verdict is for, and store which questions a verdict answers so that a replaced or withdrawn verdict takes its answers along and a repeated approve keeps them",
+        "In the evidence of a requirement decide the status of a named agent that asked: approved when an approve that counts toward this requirement's approvers answers the question, else needs_person; use the counter of the verdicts for who counts, so that the rule on the creating credential holds here too",
+        "Give the entry of an agent approval_id and question while it is needs_person, and only then",
+        "Treat needs_person as a verdict given where the review requests look for pending entries; it needs no change when they compare with pending alone",
+        "Correct the comments and tests that name the three statuses of an agent",
+        "Document answers and the status in docs/api.md with one example, and in docs/architecture.md where the evidence is described if it names the statuses"
+      ],
+      "touches": [
+        "internal/policy/approval.go",
+        "internal/policy/approval_routes.go",
+        "internal/policy/facts.go",
+        "internal/policy/evaluate.go",
+        "internal/policy/counting.go",
+        "internal/policy/review_schema.go",
+        "internal/policy/review_requests_test.go",
+        "internal/policy/agents_test.go",
+        "internal/policy/escalation_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... ./internal/land/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Carry questions and answers to patch-equivalent versions",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the version tests to internal/policy/escalation_test.go and the row in internal/policy/facts_test.go, and confirm they fail",
+        "Carry the question with the verdict where the version observer copies the verdicts, and point the answers of the carried verdicts at the carried questions, whose ids are new",
+        "Do the same where a verdict on an earlier version is carried forward to the current one",
+        "Leave out a carried question under fresh_agents, as a carried verdict of an agent is left out today"
+      ],
+      "touches": [
+        "internal/policy/carry.go",
+        "internal/policy/facts.go",
+        "internal/policy/facts_test.go",
+        "internal/policy/escalation_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Show the question in the next move, the inbox and the CLI",
+      "criteria": [
+        "REQ-5",
+        "REQ-6"
+      ],
+      "steps": [
+        "Add the rows to internal/policy/next_test.go, internal/policy/inbox_test.go, internal/cli/change_review_test.go and internal/cli/mcp_test.go, and confirm they fail",
+        "Add question after approval in the table of reasons, one per question with every rule it holds back",
+        "Address it to a person who matches the approvers of one of those rules, whether or not they have approved",
+        "Declare parley change escalate through declare (ADR 02) beside the other verdict commands, and add --answer to approve and reject",
+        "Correct the tests that list or count the tools of parley mcp",
+        "Document the reason in docs/api.md and the command and the flag in docs/cli.md, with the exchange of the first path as the example"
+      ],
+      "touches": [
+        "internal/policy/next.go",
+        "internal/policy/next_test.go",
+        "internal/policy/inbox.go",
+        "internal/policy/inbox_test.go",
+        "internal/cli/change_review.go",
+        "internal/cli/change.go",
+        "internal/cli/change_review_test.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/escalation_test.go",
+        "docs/api.md",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

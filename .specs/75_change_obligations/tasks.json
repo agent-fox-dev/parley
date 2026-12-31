@@ -1,0 +1,220 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "75",
+  "spec_name": "change_obligations",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/obligation/... ./internal/policy/... ./internal/access/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "71",
+      "reason": "adds two reasons to the next move and the role reporter to the inbox"
+    },
+    {
+      "spec": "27",
+      "reason": "adds obligations to a requirement of the policy and to its evaluation"
+    },
+    {
+      "spec": "28",
+      "reason": "applies the rule that a credential which created a version does not certify it"
+    },
+    {
+      "spec": "64",
+      "reason": "extends the requirement beside its agents"
+    },
+    {
+      "spec": "63",
+      "reason": "an agent reports only where it is assigned"
+    },
+    {
+      "spec": "22",
+      "reason": "is told of new versions and whether they are patch-equivalent"
+    },
+    {
+      "spec": "23",
+      "reason": "is told of an abandon and a restore, and uses the rule of who may edit a change"
+    },
+    {
+      "spec": "25",
+      "reason": "makes obligations due after a land"
+    },
+    {
+      "spec": "08",
+      "reason": "adds the list and the answer to the routes a fork's token reaches"
+    },
+    {
+      "spec": "14",
+      "reason": "registers the removal on the workspace teardown"
+    },
+    {
+      "spec": "09",
+      "reason": "declares the commands"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the group"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Report and list obligations",
+      "criteria": [
+        "REQ-1",
+        "REQ-2.1",
+        "REQ-5.1",
+        "REQ-5.4"
+      ],
+      "steps": [
+        "Write a new internal/obligation/routes_test.go with its world in one helpers file, and confirm it fails",
+        "Make a new package internal/obligation with its schema step, its component and its routes, composed by a part of its own in internal/hub (ADR 01) and bound in a start hook",
+        "Serve the PUT with the scope changes:approve and read access, and decide in the handler that the caller owns the workspace or is an agent assigned to it",
+        "Count and insert in one store transaction, so that the limit holds for reports at the same time",
+        "Read due from the state of the source change, not from a copy",
+        "Serve the list with its filters and its paging",
+        "Register the removal of a workspace's obligations on the teardown (ADR 07)",
+        "Document the object and both routes in docs/api.md in a section of its own, and the package in docs/architecture.md"
+      ],
+      "touches": [
+        "internal/obligation/component.go",
+        "internal/obligation/store.go",
+        "internal/obligation/routes.go",
+        "internal/obligation/helpers_test.go",
+        "internal/obligation/routes_test.go",
+        "internal/hub/obligation.go",
+        "internal/hub/hub.go",
+        "internal/policy/obligations_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/obligation/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Answer, confirm and dismiss",
+      "criteria": [
+        "REQ-3",
+        "REQ-5.2",
+        "REQ-5.3"
+      ],
+      "steps": [
+        "Add the tests to internal/obligation/routes_test.go and the rows to internal/access/guard_test.go, and confirm they fail",
+        "Serve the three POST routes; take who may edit the change from the change component's own rule",
+        "Compare the credential of a confirmation or a dismissal with those of the versions up to the current one, by the function the counting of verdicts uses",
+        "Write parley.change.obligation with every change of state, a report included, in its transaction",
+        "Add the list and the answer to the contributor table, and confine both to the changes from the token's fork as the list of verdicts is",
+        "Document the routes, the states and the event in docs/api.md"
+      ],
+      "touches": [
+        "internal/obligation/routes.go",
+        "internal/obligation/decide.go",
+        "internal/obligation/routes_test.go",
+        "internal/access/contributor_routes.go",
+        "internal/access/guard_test.go",
+        "internal/policy/counting.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/obligation/... ./internal/access/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Hold the landing back while obligations are outstanding",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Write a new internal/policy/obligations_test.go, add the rows to internal/policy/document_test.go, and confirm they fail",
+        "Add obligations to a requirement's form and normal form, so that a stored document without it reads as none",
+        "Give the policy component a source of obligations, registered on the instance while the hub is composed (ADR 08) and asked through the caller's transaction; without one nothing is outstanding",
+        "Add the member to the requirement in the landing and to the condition for satisfied",
+        "Evaluate the landing again in the transaction of every write of an obligation, through the policy's function for its other triggers",
+        "Correct the tests that compare a whole requirement or a whole normal form",
+        "Document the member in docs/api.md with the policy document and with the landing"
+      ],
+      "touches": [
+        "internal/policy/document.go",
+        "internal/policy/document_test.go",
+        "internal/policy/evaluate.go",
+        "internal/policy/ports.go",
+        "internal/obligation/component.go",
+        "internal/obligation/store.go",
+        "internal/hub/obligation.go",
+        "internal/policy/obligations_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/obligation/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Follow the source and the versions of the change",
+      "criteria": [
+        "REQ-2.2",
+        "REQ-2.3",
+        "REQ-2.4",
+        "REQ-2.5",
+        "REQ-2.6"
+      ],
+      "steps": [
+        "Add the tests to internal/policy/obligations_test.go and confirm they fail",
+        "After a land, make the obligations from each landed change due and evaluate the changes that hold them; follow the event log by position (ADR 05), so that a stop between the land and this step loses nothing",
+        "Follow abandon and restore in the same way, and remember which obligations an abandon dismissed",
+        "Register a version observer on the change component that turns confirmed into answered for a version that is not patch-equivalent to the one before, ahead of the evaluation of its landing",
+        "Say in docs/api.md that due is true as soon as the source has landed, that the event and the stored landings follow shortly after, and that a land in between is judged with the obligation due"
+      ],
+      "touches": [
+        "internal/obligation/follow.go",
+        "internal/obligation/component.go",
+        "internal/hub/obligation.go",
+        "internal/policy/obligations_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/obligation/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Show obligations in the next move and the inbox, and add the commands",
+      "criteria": [
+        "REQ-5.5",
+        "REQ-5.6",
+        "REQ-6"
+      ],
+      "steps": [
+        "Write internal/cli/obligation_test.go and add the rows to internal/policy/next_test.go, internal/policy/inbox_test.go and internal/cli/mcp_test.go, and confirm they fail",
+        "Add the two reasons to the table of the next move; keep the kind of the reporter in what the source of obligations answers, so that the derivation stays pure",
+        "Add the role reporter to the inbox, after owner, and to the values of as in the route and in parley inbox",
+        "Declare the group obligation through declare (ADR 02) and add it to the default selection of parley mcp",
+        "Correct the tests that list or count the tools",
+        "Document the reasons in docs/api.md and the group in docs/cli.md, with the exchange of the first path as the example"
+      ],
+      "touches": [
+        "internal/policy/next.go",
+        "internal/policy/next_test.go",
+        "internal/policy/inbox.go",
+        "internal/policy/inbox_test.go",
+        "internal/cli/obligation.go",
+        "internal/cli/obligation_test.go",
+        "internal/cli/inbox.go",
+        "internal/cli/root.go",
+        "internal/cli/mcp.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/obligation_test.go",
+        "docs/api.md",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

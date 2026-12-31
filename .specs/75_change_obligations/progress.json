@@ -1,0 +1,41 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/progress.v3.json",
+  "spec_id": "75",
+  "spec_name": "change_obligations",
+  "schema_version": 3,
+  "updated_at": "",
+  "activation": {
+    "profile": "full",
+    "intent_hash": "d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef",
+    "contract_hash": {
+      "requirements.json": "9767fc50901611b5f0ce3143fe36fb63e3e531767ce7dc52ac72d62aae854d43",
+      "tasks.json": "052a911cb970d5e553587da068f6b5fbeb6667d64f5e12402dc45e29c7a2b0a1"
+    }
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "state": "pending"
+    },
+    {
+      "id": 2,
+      "state": "pending"
+    },
+    {
+      "id": 3,
+      "state": "pending"
+    },
+    {
+      "id": 4,
+      "state": "pending"
+    },
+    {
+      "id": 5,
+      "state": "pending"
+    },
+    {
+      "id": 6,
+      "state": "pending"
+    }
+  ]
+}

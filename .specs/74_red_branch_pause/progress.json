@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/progress.v3.json",
+  "spec_id": "74",
+  "spec_name": "red_branch_pause",
+  "schema_version": 3,
+  "updated_at": "",
+  "activation": {
+    "profile": "full",
+    "intent_hash": "32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591",
+    "contract_hash": {
+      "requirements.json": "f528f914dd28c1a4ef981c57e2fc1e953c65743c122e9b9bcaa1e10b25f5f93f",
+      "tasks.json": "7e92ca1583235d11226bada7293bbbdaf77eed7b54e907a8d12bdf0a708fdaf5"
+    }
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "state": "pending"
+    },
+    {
+      "id": 2,
+      "state": "pending"
+    },
+    {
+      "id": 3,
+      "state": "pending"
+    },
+    {
+      "id": 4,
+      "state": "pending"
+    },
+    {
+      "id": 5,
+      "state": "pending"
+    }
+  ]
+}

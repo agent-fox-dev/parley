@@ -1,0 +1,333 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "74",
+  "spec_name": "red_branch_pause",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "The rule that holds changes back",
+      "rationale": "A flaky check must not stop a team that only wanted to be told.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a policy document with pause, paths or exclude in a rule of after_landing is put",
+          "action": "validate and store them",
+          "contract": "normal form {\"pause\": false, \"paths\": [\"**\"], \"exclude\": []} where absent; the forms and limits of paths and exclude are those of a rule of rules",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestValidate_AcceptsADocumentAndReturnsItsNormalForm of internal/policy/document_test.go"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "pause is not a boolean, paths or exclude breaks the limits of a rule, or paths or exclude is given while pause is false or absent",
+          "action": "refuse the document",
+          "contract": "HTTP 400 with error_type invalid_policy, rule, index and field",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestValidate_RefusesADocumentThatBreaksTheFormat of internal/policy/document_test.go; the normal form of a rule without pause validates to itself"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Holding a change back",
+      "rationale": "A change that lands on a broken branch widens the search for the fault.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "state_driven",
+          "condition": "a rule with pause is red on a branch and a draft or open change into it touches a file its paths select and exclude does not",
+          "action": "show the rule in the landing's paused, and store the landing pending where it would be ready",
+          "contract": "\"paused\": [{\"rule\",\"branch\",\"checks\",\"since\"}] in the policy's order; requirements as without the pause",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/policy/branch_pause_test.go, on the world of internal/policy/helpers_test.go with a red main: a table of (files, exclude, target) -> (status, paused): api/x.go -> pending with the rule; docs/x.md -> ready; an excluded file -> ready; the same file into release/1 -> ready; two red rules -> both, in order"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "state_driven",
+          "condition": "the rule is green or unknown on the branch, or has no pause",
+          "action": "hold nothing back",
+          "contract": "\"paused\": []",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go, three rows"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "state_driven",
+          "condition": "the change is blocked by its policy or by its own state",
+          "action": "keep it blocked and show paused beside the reason",
+          "contract": "status blocked, reason unchanged, paused with the rule",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: a draft and a change under a block rule"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "optional",
+          "condition": "the change reverts a suspect of the rule",
+          "action": "not hold it back by that rule",
+          "contract": "paused without the rule; another red rule that does not suspect the reverted change still holds it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: 13 is the suspect; the revert of 13 is ready; the revert of 12, which is no suspect, is pending"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "a land of a held change is requested without an override",
+          "action": "end the attempt blocked and move nothing",
+          "contract": "HTTP 409 with error_type policy_blocked; the attempt has status blocked and blocked.paused as the landing; the branch head is unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go, with land of internal/policy/helpers_test.go"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "event_driven",
+          "condition": "a land of a held change is requested with an override by one who may override",
+          "action": "land it",
+          "contract": "status landed with the override and its reason",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: the owner with an API key and a reason lands it; the author who is not the owner is refused as for every override"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "event_driven",
+          "condition": "POST …/policy/evaluate is called for paths a red rule selects",
+          "action": "leave the state of the branch out",
+          "contract": "\"paused\": [] in the answer",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row in the tests of the preview in internal/policy/evaluate_test.go or its route's"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Following the branch",
+      "rationale": "A held change must land by itself when the branch is good again.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "a report turns a rule with pause red or green on a branch",
+          "action": "evaluate again, in the report's transaction, every draft and open change into that branch",
+          "contract": "after the answer to the report every landing shows the new state; changes into other branches keep their stored landing",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: three open changes into main and one into release/1; red: the two that touch api/ are pending; green: ready"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "a landing or an event of that evaluation cannot be stored",
+          "action": "fail the report as a whole",
+          "contract": "HTTP 500 with error_type internal; the result, the state and every landing are as before",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go, with an event writer that fails for parley.change.ready"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "a held change becomes landable because the branch is green",
+          "action": "announce it, and land it when auto_land is on",
+          "contract": "one parley.change.ready for its head; the change is landed by the hub",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: one change with auto_land and one without"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "event_driven",
+          "condition": "the policy is replaced",
+          "action": "evaluate every draft and open change with the states of the new document's rules",
+          "contract": "a rule given pause while main is red holds the changes at once; a rule removed releases them",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go, two rows"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "ubiquitous",
+          "action": "for any land, judge the change with the state of the branch when its attempt is judged, and with the version it lands",
+          "contract": "a land requested before the report that turned the rule red and judged after it is blocked; an attempt judged already is not stopped",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: the branch is moved by force to a commit with a passed result, which evaluates nothing; the land that follows is judged green and lands"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Who sees that a branch is broken",
+      "rationale": "Nobody has to act on a held change; somebody has to act on the landed one that broke the branch.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "state_driven",
+          "condition": "a draft or open change is held",
+          "action": "list one reason paused per rule in its next move, before land and auto_land in the table of kinds",
+          "contract": "{\"kind\":\"paused\",\"who\":\"hub\",\"rule\",\"branch\",\"checks\"}; who is hub when nothing else is missing",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in internal/policy/next_test.go: held and complete -> hub; held with a pending approval -> person"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "state_driven",
+          "condition": "a landed change is a suspect of a red rule of its target branch and no landed change reverts it",
+          "action": "hold it in the inbox of its author, as author, and of the workspace's owner, as owner",
+          "contract": "entry with who \"author\", now true and the reason {\"kind\":\"broke_branch\",\"who\":\"author\",\"rule\",\"branch\",\"checks\",\"sha\": first_red}, for rules with and without pause; next of the change stays null",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: the author of 13 and the owner get it; the author of 12 does not; with the filter as=owner the owner gets it once"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "the rule is green, a report shows that the change is no suspect, or its revert lands",
+          "action": "drop it from the inbox",
+          "contract": "no entry with broke_branch for the change",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go, a table over the three"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "ubiquitous",
+          "action": "for any token bound to a workspace or a task fork, confine the entries with broke_branch as every entry of the inbox",
+          "contract": "a token bound to a fork gets those of changes whose source was the fork, as author",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/branch_pause_test.go: the fork's token gets 13, which came from it, and not another suspect"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A broken branch holds back, is repaired and lets go",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "sets a rule of after_landing with pause for api/** on main"
+        },
+        {
+          "actor": "agent",
+          "action": "lands change 13, and opens change 14 on api/ with auto_land and change 15 on docs/"
+        },
+        {
+          "actor": "developer",
+          "action": "the developer's runner reports the landed commit as failed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores 14 pending with paused and lands 15 when asked"
+        },
+        {
+          "actor": "agent",
+          "action": "the author of 13 sees it in parley inbox and runs parley change revert demo 13"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "posts the revert and prints the new change"
+        },
+        {
+          "actor": "parleyd",
+          "action": "lands the revert although the branch is red"
+        },
+        {
+          "actor": "developer",
+          "action": "the runner reports the new head as passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "announces 14 and lands it by itself"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the change, policy, land and branch components with a real store and a real repository",
+          "the automatic lander"
+        ],
+        "setup": [
+          "the hub of test/e2e/branch_checks_test.go with a policy whose rule build has pause and paths [\"api/**\"]"
+        ],
+        "end_state": [
+          "main holds the commits of 15, of the revert and of 14, in this order, after 13",
+          "14 landed with the trigger auto_land and no override",
+          "the inbox of 13's author is empty"
+        ],
+        "pseudocode": "a new test/e2e/branch_pause_test.go, TestBranchPause_HeldChangesLandByThemselvesOnceTheBranchIsRepaired"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "The owner lands a fix while the branch is red",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "opens a change on api/ that repairs the branch without reverting anything"
+        },
+        {
+          "actor": "parleyd",
+          "action": "shows it pending with paused"
+        },
+        {
+          "actor": "developer",
+          "action": "the owner runs parley change land with --override and a reason"
+        },
+        {
+          "actor": "parleyd",
+          "action": "lands it and records the override with the reason"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "the policy, land and branch components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path with main red"
+        ],
+        "end_state": [
+          "the change is landed and its attempt shows the override with the reason",
+          "a second change on api/ is still pending with paused"
+        ],
+        "pseudocode": "in test/e2e/branch_pause_test.go, TestBranchPause_AnOwnersOverrideLandsAFix, with the override flags of test/e2e/approvals_checks_test.go"
+      }
+    }
+  ]
+}
