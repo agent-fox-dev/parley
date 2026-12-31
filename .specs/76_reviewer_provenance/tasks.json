@@ -1,0 +1,147 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "76",
+  "spec_name": "reviewer_provenance",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "72",
+      "reason": "covers the verdict needs_person, its answers and parley change escalate"
+    },
+    {
+      "spec": "28",
+      "reason": "adds reviewer to the verdicts and reads them for a workspace"
+    },
+    {
+      "spec": "62",
+      "reason": "only a user of the kind agent sends reviewer"
+    },
+    {
+      "spec": "25",
+      "reason": "reads the attempt that landed a version"
+    },
+    {
+      "spec": "29",
+      "reason": "reads the override with its reason, and the revert of a change"
+    },
+    {
+      "spec": "09",
+      "reason": "declares the two commands and the flags"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the two as tools"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Store and answer what an agent says about itself",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the rows to internal/policy/approval_routes_test.go and internal/policy/facts_test.go and confirm they fail",
+        "Add a schema step for the three values of a verdict, null for the stored ones",
+        "Read reviewer in the body, for the three verdicts, and refuse it from a user who is not an agent",
+        "Answer it in every approval object and write it into the metadata of the verdict events",
+        "Carry it where the verdicts are carried",
+        "Document it in docs/api.md with the verdict routes, and say that the hub does not check it"
+      ],
+      "touches": [
+        "internal/policy/review_schema.go",
+        "internal/policy/approval.go",
+        "internal/policy/approval_routes.go",
+        "internal/policy/approval_routes_test.go",
+        "internal/policy/carry.go",
+        "internal/policy/facts_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Work out what became of a verdict and list the verdicts",
+      "criteria": [
+        "REQ-2",
+        "REQ-3"
+      ],
+      "steps": [
+        "Write a new internal/policy/verdicts_test.go and confirm it fails",
+        "Write one pure function from a verdict and what is stored about its change (its versions with their patch equivalence, its state, the version that landed, its override, the state of its revert, the persons' verdicts on it) to the outcome and who overruled it, in the order of the PRD's table",
+        "Read the version that landed and the override from the land attempt the landed change names, through a port the hub binds, because internal/policy cannot import internal/land",
+        "Serve the list: verdicts of users of the kind agent, without carried copies; a verdict of a deleted agent has no user to ask, so store with each verdict from now on whether an agent gave it and fill it for the stored ones from the users that exist",
+        "Read the changes of a page once each, and read on until the page is full when outcome is given",
+        "Leave both routes out of the contributor table",
+        "Document the route and the table of outcomes in docs/api.md"
+      ],
+      "touches": [
+        "internal/policy/outcome.go",
+        "internal/policy/verdicts.go",
+        "internal/policy/verdicts_test.go",
+        "internal/policy/review_schema.go",
+        "internal/policy/approval.go",
+        "internal/policy/handlers.go",
+        "internal/policy/ports.go",
+        "internal/hub/policy.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Count verdicts and outcomes per reviewer",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the tests to internal/policy/verdicts_test.go and confirm they fail",
+        "Count over the same selection the list uses, with the same function for the outcome, so that the two cannot differ",
+        "Order and page the entries with the list envelope",
+        "Document the route in docs/api.md with one example answer that compares two configurations"
+      ],
+      "touches": [
+        "internal/policy/verdicts.go",
+        "internal/policy/verdicts_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Add the flags and the two commands",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the rows to internal/cli/change_review_test.go and internal/cli/mcp_test.go and confirm they fail",
+        "Add the three flags to the verdict commands in the one place that builds them",
+        "Declare verdicts and review-stats in the group change through declare (ADR 02)",
+        "Correct the tests that list or count the tools of parley mcp",
+        "Document them in docs/cli.md with the two paths as examples: comparing two configurations, and an agent that reads its overruled verdicts"
+      ],
+      "touches": [
+        "internal/cli/change_review.go",
+        "internal/cli/change.go",
+        "internal/cli/change_review_test.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/reviewer_provenance_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}

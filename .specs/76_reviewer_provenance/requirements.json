@@ -1,0 +1,336 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "76",
+  "spec_name": "reviewer_provenance",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "What a verdict says about its reviewer",
+      "rationale": "The name of an agent stays while its configuration and its model change.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "an agent posts a verdict with reviewer",
+          "action": "store its config, model and url with the verdict and answer them",
+          "contract": "\"reviewer\": {\"config\",\"model\",\"url\"} with null for a member not given, in the answer and in GET …/approvals; \"reviewer\": null for a verdict without it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion of internal/policy/approval_routes_test.go, for the three verdicts"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "reviewer is no object, is empty, has another member, has a config of 0 or more than 200 characters, a model of 0 or more than 100, a line break in either, or a url that is not absolute http or https of at most 2048 characters",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request and a message that names the member",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in TestPostApproval_RefusesAndStoresNothing of internal/policy/approval_routes_test.go, with 200, 100 and 2048 characters accepted and 201, 101 and 2049 refused"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "a caller who is not an agent sends reviewer",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row in the same table of internal/policy/approval_routes_test.go"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "event_driven",
+          "condition": "a verdict with reviewer is stored",
+          "action": "add it to the metadata of its event",
+          "contract": "\"reviewer\" in the metadata of parley.change.approve, .reject and .needs_person, null where none was given",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in TestPostApproval_WritesOneEventInTheVerdictsTransaction of internal/policy/approval_routes_test.go"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "event_driven",
+          "condition": "a version patch-equivalent to the verdict's is recorded",
+          "action": "carry reviewer with the verdict",
+          "contract": "the carried approval has the same reviewer",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row beside the test of carried verdicts in internal/policy/facts_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "What became of a verdict",
+      "rationale": "An approval that was reverted and a rejection that was overridden tell more than their number.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "for any verdict an agent gave, answer one outcome by the first line of the PRD's table that applies, with a verdict covering its version and every version patch-equivalent to it",
+          "contract": "outcome one of upheld, overruled, reverted, answered, superseded and open",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in a new internal/policy/verdicts_test.go, a table over (verdict, what happened) with one row per line of the PRD's table and these: approved v1, v2 patch-equivalent landed -> upheld; approved, landed, the revert open -> upheld; the revert landed -> reverted; approved and rejected by a person on v1 -> overruled; rejected v1, new content -> upheld; asked, no answer, new content -> superseded; anything on a current open version -> open"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "state_driven",
+          "condition": "the outcome is overruled",
+          "action": "answer who or what overruled the verdict",
+          "contract": "overruled_by {\"kind\":\"override\",\"by\",\"reason\"} from the land's override; {\"kind\":\"policy\",\"by\":null,\"reason\":null} when the version landed without one; {\"kind\":\"rejection\",\"by\",\"reason\": the comment} for an approve; null for every other outcome",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go, over the world with the land part: the owner lands a rejected version with an override and its reason; a change whose rules do not name the agent lands over its reject; the owner rejects what the agent approved"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a landed change is reverted, or an open one lands or gets new content, after the verdict",
+          "action": "answer the new outcome on the next read",
+          "contract": "no write is needed between the two reads",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go: open -> upheld after the land -> reverted after the revert landed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Reading the verdicts of a workspace",
+      "rationale": "An agent that wants to learn needs its overruled verdicts, with the reason.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "GET /workspaces/:slug/verdicts is called by a reader of the workspace",
+          "action": "list the verdicts agents gave there, newest first, in the list envelope",
+          "contract": "{\"id\",\"change\",\"ref\",\"version\",\"agent\",\"verdict\",\"question\",\"comment\",\"reviewer\",\"outcome\",\"overruled_by\",\"created_at\"}; no verdict of a person and no carried copy",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go: two agents and the owner give verdicts on two changes, one of them rebased; limit 2; a workspace without verdicts and a task fork give an empty list"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "agent, verdict, outcome, config, model or since is given",
+          "action": "keep the verdicts that match all of them",
+          "contract": "a page is short only at the end, with outcome too; an agent nobody has is an empty list",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go, a table over each and two combined"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "unwanted",
+          "condition": "verdict or outcome has a value outside its list, or since is no RFC 3339 time",
+          "action": "refuse the request",
+          "contract": "HTTP 400 with error_type invalid_request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go, three rows"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "ubiquitous",
+          "action": "for any caller, answer both routes under the access rule of the workspace's other reads",
+          "contract": "404 of a missing workspace to who cannot read it; a token bound to a task fork gets on the parent the refusal of every route outside the contributor table; a token without changes:read is 403",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go, a table over the two routes"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "event_driven",
+          "condition": "an agent that gave verdicts is unassigned or deleted",
+          "action": "keep its verdicts in both answers",
+          "contract": "agent is the username stored with the verdict",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Comparing reviewers",
+      "rationale": "The counts per configuration show whether a change of the reviewer was an improvement.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "GET /workspaces/:slug/review-stats is called by a reader of the workspace",
+          "action": "answer one entry per agent, config and model with the counts of its verdicts and outcomes, in the list envelope",
+          "contract": "{\"agent\",\"config\",\"model\",\"verdicts\",\"outcomes\",\"first_at\",\"last_at\"} with every verdict and outcome as a member, 0 where none; by agent, then last_at descending; config and model null for verdicts without them",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go: one agent with two configurations and one verdict without, a second agent; limit 2"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "ubiquitous",
+          "action": "for any workspace, agent and since, count the verdicts the list of verdicts answers for the same filters",
+          "contract": "the sum of verdicts equals the sum of outcomes and the number of entries of GET …/verdicts with the same agent and since",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/verdicts_test.go, on the world of the test above, for {no filter, agent, since, both}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Provenance and outcomes from the shell",
+      "rationale": "The agent gives its verdict through the CLI or its MCP tools.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "parley change approve, reject or escalate is run with --reviewer-config, --reviewer-model or --reviewer-url",
+          "action": "send reviewer with a member for each flag given",
+          "contract": "no member reviewer without the flags",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestChangeReviewCommands_SendTheOneRequestOfTheirRoute of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "parley change verdicts or parley change review-stats is run",
+          "action": "send the one GET of its route with a parameter for each flag given",
+          "contract": "exit code 0 and the list on stdout",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the same table of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "unwanted",
+          "condition": "one of the three flags is given empty, or --verdict or --outcome has a value outside its list",
+          "action": "refuse the command line and send no request",
+          "contract": "exit code 2 and a message that names the flag",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "event_driven",
+          "condition": "parley mcp lists the tools of the group change",
+          "action": "list change_verdicts and change_review_stats as reading tools",
+          "contract": "present in the default selection and in change:read",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the listing tests of internal/cli/mcp_test.go"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A new configuration of a reviewer is compared with the old one",
+      "steps": [
+        {
+          "actor": "review agent",
+          "action": "approves change 12 with --reviewer-config 4f1c"
+        },
+        {
+          "actor": "developer",
+          "action": "lands 12, finds a fault, and lands its revert"
+        },
+        {
+          "actor": "review agent",
+          "action": "approves change 14 with --reviewer-config 9ab2"
+        },
+        {
+          "actor": "developer",
+          "action": "lands 14 and runs parley change review-stats demo --agent sec-review"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "sends the GET and prints the list"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers one reverted under 4f1c and one upheld under 9ab2"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the change, policy and land components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub, the agent and its token of test/e2e/review_requests_test.go"
+        ],
+        "end_state": [
+          "two entries for sec-review with the configurations and the counts above",
+          "GET …/approvals of 12 shows the configuration"
+        ],
+        "pseudocode": "a new test/e2e/reviewer_provenance_test.go, TestReviewerProvenance_TheCountsTellTwoConfigurationsApart"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An agent reads why it was overruled",
+      "steps": [
+        {
+          "actor": "review agent",
+          "action": "rejects a version with a comment"
+        },
+        {
+          "actor": "developer",
+          "action": "the owner lands it with an override and a reason"
+        },
+        {
+          "actor": "review agent",
+          "action": "runs parley change verdicts demo --agent sec-review --outcome overruled"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers the verdict with the agent's comment and the owner's reason"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "the policy and land components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path with a rule that names sec-review"
+        ],
+        "end_state": [
+          "one entry with outcome overruled, overruled_by.kind override, the owner and the reason"
+        ],
+        "pseudocode": "in test/e2e/reviewer_provenance_test.go, TestReviewerProvenance_AnAgentReadsWhyItWasOverruled, with the override of TestApprovalsChecks_AnOverrideLandsPastARemovedReviewer in test/e2e/approvals_checks_test.go"
+      }
+    }
+  ]
+}
