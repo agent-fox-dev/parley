@@ -1,0 +1,419 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "71",
+  "spec_name": "next_move",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "The next move of a change",
+      "rationale": "Whoever reads a change should not have to combine five members to learn who has to act.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "ubiquitous",
+          "action": "answer, for any draft or open change, the member next with at least one reason and who the first of author, runner, reviewer, person, hub and ready that a reason has",
+          "contract": "{\"who\", \"reasons\": [{\"kind\", \"who\", …}]}; reasons ordered by who in that order, then by the order of the table of kinds in the PRD, then by the landing's order",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in a new internal/policy/next_test.go, a table over change values built in the test, among them {failed check and missing approval -> author; pending check and pending agent -> runner; pending agent and missing approval -> reviewer; missing approval and mergeable unknown -> person; mergeable unknown alone -> hub; landable, auto_land false -> ready}: next(ch).who == want and the kinds of the reasons are the wanted list in order"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "a requirement of the landing is not satisfied",
+          "action": "list one reason for each thing it waits for, with check_failed, check_pending, agent_rejected and verdict named once with every rule that names the check or agent, and approval and blocked once per rule",
+          "contract": "check_failed and check_pending {name, rules}; agent_rejected and verdict {agent, rules}; rejected {rules}; approval {rule, missing: required - counted, approvers}; blocked {rule}; rules in the landing's order",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/next_test.go, one table row per kind, and one where the rules a and b both name the check ci and the agent sec: check_pending {name: \"ci\", rules: [\"a\",\"b\"]} once, verdict {agent: \"sec\", rules: [\"a\",\"b\"]} once; approvals 2 with 1 counted gives missing 1"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "event_driven",
+          "condition": "the change cannot land for a reason outside the policy or needs a restack",
+          "action": "list cannot_land, conflict, restack, mergeability or restacking as its stored members say",
+          "contract": "cannot_land {cause: landing.reason} for nothing_to_land, target_not_found, merge_commits and unrelated_history; conflict for mergeable conflict; restack {cause: restack_reason} when needs_restack is true and a reason is set, restacking when none is; mergeability for mergeable unknown",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/next_test.go, a table over the four causes, the three values of mergeable and needs_restack with each restack_reason and with none"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "state_driven",
+          "condition": "the change is a draft",
+          "action": "list draft and its other reasons with who author, and no reason with another who",
+          "contract": "who \"author\"; reasons[0] == {\"kind\":\"draft\",\"who\":\"author\"}",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/next_test.go: a draft with a pending check, a missing approval and mergeable conflict has the reasons draft and conflict only"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "event_driven",
+          "condition": "a draft or open change below the change in its stack is not landable",
+          "action": "list one reason below naming the lowest such change",
+          "contract": "{\"kind\":\"below\",\"who\":\"hub\",\"number\": its number}; none when every change below is landable",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/policy/next_routes_test.go: a stack 1 <- 2 <- 3 where the policy asks an approval of 1 only: GET change 3 has who hub and below with number 1; after the approval of 1, change 3 has who ready and no below"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "event_driven",
+          "condition": "the change is open, its mergeable clean, its landing ready and every change below it landable",
+          "action": "list auto_land when auto_land is on and land when it is off",
+          "contract": "{\"kind\":\"auto_land\",\"who\":\"hub\"} or {\"kind\":\"land\",\"who\":\"ready\"}, the only reason",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/policy/next_test.go, two rows over auto_land"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "state_driven",
+          "condition": "the change is landed or abandoned",
+          "action": "answer next as null",
+          "contract": "\"next\": null",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/next_routes_test.go: land one change and abandon another; GET of each has the member next with the value null"
+          }
+        },
+        {
+          "id": "REQ-1.8",
+          "pattern": "event_driven",
+          "condition": "a counted rejection by a person is outstanding for a requirement",
+          "action": "answer approvals.rejected true in that requirement, and list the reason rejected",
+          "contract": "approvals {\"required\",\"counted\",\"approvers\",\"rejected\": true}; false once the rejection is withdrawn or replaced; a requirement stored without the member reads as false",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "extends TestFacts_ACountedRejectKeepsTheRequirementUnsatisfied of internal/policy/facts_test.go: with the owner's reject the requirement shows rejected true and next lists rejected with the rule; after the withdrawal false; the decoding of a stored requirement without the member is a row of internal/policy/next_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Where the next move is shown",
+      "rationale": "Every reader of a change should see the same answer, and a list should be narrowed to one party.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "answer next in every change object, on the read, the list and every write that answers the change, from the same read as the other members",
+          "contract": "the member next is present in the answers of GET …/changes/:number, GET …/changes, POST …/changes and PATCH …/changes/:number, and agrees with state, mergeable and landing of the same object",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/next_routes_test.go, a table over the four routes for a change whose rule names a pending check: who runner with check_pending"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "GET …/changes has the parameter next one or more times",
+          "action": "keep the draft and open changes whose who is one of the values, combined with the other filters, the order and the paging of the list",
+          "contract": "only matching changes, no page shorter than limit while more match, and no change twice across the pages",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/next_routes_test.go: five changes, two with who author and three with who person: next=author lists two; next=author&next=person lists five; next=person&limit=2 gives pages of 2 and 1; next=author&state=landed lists none"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "a value of the parameter next is not one of the six",
+          "action": "refuse the request",
+          "contract": "HTTP 400 with error_type invalid_request and a message that lists the six values",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row in TestList_FiltersOrdersAndPagesTheChanges of internal/change/list_test.go or, where the evaluator is needed, in internal/policy/next_routes_test.go: next=nobody is 400 invalid_request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "What the inbox holds",
+      "rationale": "A person or an agent asks one question and gets everything in which they have to act.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "a user calls GET /user/inbox",
+          "action": "answer one entry for each draft or open change, in the workspaces the caller can read that are not archived, that has a reason addressed to the caller",
+          "contract": "entry {\"workspace\",\"number\",\"ref\",\"title\",\"version\",\"head_sha\",\"author\",\"session_id\",\"as\",\"who\",\"now\",\"reasons\"}; reasons only those addressed to the caller; as the roles in the order author, reviewer, approver, owner; now true exactly when a reason of the entry has the change's who; a caller nothing waits for gets an empty list",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/policy/inbox_test.go, on the world of internal/policy/helpers_test.go with an owner, a member and the agent sec: a table of (caller, change) -> (as, kinds of reasons, now); an archived workspace's change is in nobody's inbox; a change the caller only reads is not in theirs"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "the caller is the author of the change",
+          "action": "address to them, as author, every reason with who author, and land when they own the workspace or land.by_author is on",
+          "contract": "as contains \"author\"; with land.by_author off and an author who is not the owner the reason land is not in the author's entry",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, rows: a failed check on the member's change is in the member's inbox only; a landable change is in it with land; with land.by_author false it is not"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "a requirement misses approvals and the caller is a person who matches one of its approvers and has no approving verdict on the current version",
+          "action": "address approval to them, as approver",
+          "contract": "as contains \"approver\"; the approvers owner, member and user:<name> are matched as the counting of verdicts matches them; after the caller approves, the entry has no approval reason for them",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, rows over approvers [owner], [member], [user:rob] and the callers owner, member and rob; approvals 2 with the owner's approval given is in the other approver's inbox and not in the owner's"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "event_driven",
+          "condition": "the caller is an agent assigned to the workspace that a verdict reason names, or the owner of a workspace whose change has the reason blocked, or land while land.by_author is off",
+          "action": "address the reason to them, as reviewer or as owner",
+          "contract": "as contains \"reviewer\" or \"owner\"; an agent whose assignment was removed gets no entry",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, rows: sec gets the change that waits for its verdict; the owner gets the one a block rule governs; after sec is unassigned its inbox is empty"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "event_driven",
+          "condition": "the request has as, workspace, session_id or now=true",
+          "action": "keep only the reasons of the roles named, the changes of the workspace or of the session, and the entries whose now is true, and drop an entry left without a reason",
+          "contract": "a workspace the caller cannot read gives an empty list, byte for byte as one that does not exist",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, a table over the four filters and two of them combined"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "ubiquitous",
+          "action": "order the entries by the instant the current version was recorded, oldest first, then workspace, then number, and page them with the list envelope",
+          "contract": "following next_cursor from the first page gives each entry once in that order",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "modelled on TestReviewRequests_ListWhatWaitsForTheAgentOldestCurrentVersionFirst of internal/policy/review_requests_test.go: five entries in two workspaces, limit 2, three pages"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Who may read the inbox",
+      "rationale": "The inbox crosses workspaces, so a bound token must not see through it what its binding hides.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "unwanted",
+          "condition": "the caller is the admin token, or lacks the scope changes:read",
+          "action": "refuse the request",
+          "contract": "HTTP 403 with error_type forbidden",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, two rows over the credentials"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "limit, cursor, as or now has a value the route does not take",
+          "action": "refuse the request",
+          "contract": "HTTP 400 with error_type invalid_request; for as and now the message names the values taken",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go, a table over limit=0, cursor=x, as=boss, now=maybe"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "optional",
+          "condition": "the caller's token is bound to a repository workspace",
+          "action": "answer only the entries of the workspaces the binding covers",
+          "contract": "no entry of another workspace, whatever the filters",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go: the owner of demo and other, with a token bound to demo, gets the entries of demo only, with workspace=other an empty list; the route is in the rows of TestGuard_PassesTheAllowlistAndRefusesEveryOtherRouteThatNamesNoWorkspaceBeforeTheScopeCheck of internal/access/guard_test.go"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "optional",
+          "condition": "the caller's token is bound to a task fork",
+          "action": "answer the changes of the fork's parent whose source is the fork, with the role author alone",
+          "contract": "entries have workspace the parent and as [\"author\"]; no change of another source, and no reason of another role although the token's user owns the parent",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/inbox_test.go: the owner's token bound to the fork f1 of demo; changes from f1, from f2 and from demo itself, each with a failed check and a missing approval: one entry, from f1, with check_failed only"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "The inbox in the CLI",
+      "rationale": "Agents and people ask from the shell.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "parley inbox is run",
+          "action": "send one GET /user/inbox with a parameter for each flag given and print the answer",
+          "contract": "--as (repeatable) as, --workspace workspace, --session session_id, --now now=true, --limit, --cursor; exit code 0",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in a new internal/cli/inbox_test.go, on the stub hub, a table of flags -> query as in TestChangeList_SendsAParameterForEachFlagGiven"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "unwanted",
+          "condition": "--as of parley inbox or --next of parley change list has a value outside its list",
+          "action": "refuse the command line and send no request",
+          "contract": "exit code 2 and the values taken on stderr",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in internal/cli/inbox_test.go and in TestChange_RefusesABadCommandLineBeforeAnyRequest of internal/cli/change_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "event_driven",
+          "condition": "parley change list is run with --next one or more times",
+          "action": "send one parameter next for each",
+          "contract": "GET …/changes?next=author&next=person",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestChangeList_SendsAParameterForEachFlagGiven of internal/cli/change_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "event_driven",
+          "condition": "parley mcp lists its tools with the default or a read-only selection",
+          "action": "list inbox as a reading tool",
+          "contract": "a tool named inbox with the read-only hint",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the listing tests of internal/cli/mcp_test.go"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An agent returns to its fork and finds what needs it",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "opened two changes from its task fork; a runner reports the required check of the first as failed and of the second as passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landings: the first waits for its author, the second for the owner's approval"
+        },
+        {
+          "actor": "agent",
+          "action": "runs parley inbox with the token bound to its fork"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "sends GET /user/inbox and prints the list"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers the first change alone, as author, with check_failed"
+        },
+        {
+          "actor": "agent",
+          "action": "pushes a fix, and the runner reports the check as passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers an empty inbox to the agent, and both changes to the owner as approver"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline with the binding guard",
+          "the change, policy and access components with a real store and real repositories"
+        ],
+        "setup": [
+          "a hub with the workspace demo, its owner, and a task fork with a token bound to it",
+          "a policy whose default asks one approval by the owner and the check ci"
+        ],
+        "end_state": [
+          "the first call printed one entry with check_failed naming ci and now true",
+          "after the fix the fork's token prints no entry",
+          "the owner's parley inbox --now prints both changes with approval"
+        ],
+        "pseudocode": "a new test/e2e/inbox_test.go, TestInbox_AnAgentIsShownOnlyWhatNeedsItAndTheOwnerTheRest, on the hub the tests of test/e2e/approvals_checks_test.go use: open the changes from the fork; change check first ci failed, second ci passed; list(forkToken) == [first: check_failed]; push; change check first ci passed; list(forkToken) == []; list(owner, --now) == [first, second], each with approval"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A person approves what waits for them",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "runs parley inbox --now in the morning"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "prints the change that waits for the approval of the workspace's owner"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley change approve on it"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing ready and answers next with who ready"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley change list demo --next ready and lands the change"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers next null for the landed change, and the inbox no longer holds it"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the change, policy and land components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path with one change of another user whose check passed"
+        ],
+        "end_state": [
+          "parley change list --next ready printed the change after the approval",
+          "the change is landed and its next is null",
+          "the owner's inbox is empty"
+        ],
+        "pseudocode": "in test/e2e/inbox_test.go, TestInbox_AnApprovalTakesTheChangeOutOfTheInbox: as the steps say, through the CLI"
+      }
+    }
+  ]
+}

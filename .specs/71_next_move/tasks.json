@@ -1,0 +1,179 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "71",
+  "spec_name": "next_move",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/policy/... ./internal/change/... ./internal/access/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "23",
+      "reason": "adds the member next to the change object and the filter next to its list, and uses the definition of landable"
+    },
+    {
+      "spec": "24",
+      "reason": "reads the stack below a change and its restack state"
+    },
+    {
+      "spec": "27",
+      "reason": "reads the requirements of the stored landing"
+    },
+    {
+      "spec": "28",
+      "reason": "adds approvals.rejected to a requirement and matches approvers by its counting rule"
+    },
+    {
+      "spec": "29",
+      "reason": "reads auto_land and the setting land.by_author"
+    },
+    {
+      "spec": "64",
+      "reason": "reads the status of each required agent"
+    },
+    {
+      "spec": "65",
+      "reason": "models the inbox on the list of review requests: its reading of stored landings, its order and its paging"
+    },
+    {
+      "spec": "08",
+      "reason": "adds the route to the binding guard's allowlist and confines it to the binding"
+    },
+    {
+      "spec": "09",
+      "reason": "declares parley inbox through the command declaration"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the inbox as a tool"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Derive the next move of a change and answer it in the change object",
+      "criteria": [
+        "REQ-1",
+        "REQ-2.1"
+      ],
+      "steps": [
+        "Write the table tests of a new internal/policy/next_test.go and internal/policy/next_routes_test.go, and confirm they fail",
+        "Add rejected to the approvals of a requirement, true while the evidence reports a counted rejection outstanding, and read a stored requirement without it as false",
+        "Write one pure function in internal/policy that takes a change with its landing and the number of the lowest change below that is not landable, or none, and returns the next move; it reads only stored members and decodes the requirements as the review requests do",
+        "Keep the kinds, their who and their order in one table in that file, so that packages 72, 74 and 75 add a row each",
+        "Decide landable with the condition the announcement of parley.change.ready uses, exported from internal/change instead of written again",
+        "Give the change component a collaborator that answers next for a change through the caller's querier, registered on the instance while the hub is composed (ADR 08), because internal/change cannot import internal/policy; it is asked where the change object is read for an answer, not where the hub reads a change for its own work",
+        "Find the changes below through depends_on, down to the change that depends on nothing",
+        "Answer null for a landed or abandoned change, and with no collaborator registered",
+        "Correct the tests that compare a whole change object or requirement",
+        "Document next, its table of reasons and approvals.rejected in docs/api.md beside the change object and the landing, and the collaborator in docs/architecture.md"
+      ],
+      "touches": [
+        "internal/policy/next.go",
+        "internal/policy/next_test.go",
+        "internal/policy/evaluate.go",
+        "internal/policy/facts_test.go",
+        "internal/change/change.go",
+        "internal/change/collaborators.go",
+        "internal/change/landable.go",
+        "internal/change/read.go",
+        "internal/hub/policy.go",
+        "internal/policy/next_routes_test.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/change/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Filter the changes of a workspace by who has to act",
+      "criteria": [
+        "REQ-2.2",
+        "REQ-2.3",
+        "REQ-5.3"
+      ],
+      "steps": [
+        "Add the list rows to internal/policy/next_routes_test.go and the CLI rows to internal/cli/change_test.go, and confirm they fail",
+        "Read the repeatable parameter next with the other filters of the list and refuse a value outside the six",
+        "Apply it as the filter path is applied: the store narrows the candidates to draft and open changes and the derived value decides, reading on until the page is full, so that a page is short only at the end; a stack listing keeps the changes that match",
+        "Add --next, repeatable, to parley change list and check its values before the request",
+        "Document the parameter in docs/api.md and the flag in docs/cli.md"
+      ],
+      "touches": [
+        "internal/change/list.go",
+        "internal/change/list_test.go",
+        "internal/policy/next_routes_test.go",
+        "internal/cli/change.go",
+        "internal/cli/change_test.go",
+        "docs/api.md",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/change/... ./internal/hub/... ./internal/cli/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Serve GET /user/inbox",
+      "criteria": [
+        "REQ-3",
+        "REQ-4"
+      ],
+      "steps": [
+        "Write the inbox tests in a new internal/policy/inbox_test.go and the allowlist row in internal/access/guard_test.go, and confirm they fail",
+        "Serve GET /user/inbox from the policy component with the scope changes:read and the mark of a route that needs a user",
+        "Read, in one snapshot of the store as the review requests do, the draft and open changes of every workspace the caller can read that is not archived, and derive the next move of each",
+        "Decide for each reason whether it is addressed to the caller, from the caller's user, the access level on the workspace, the assignment of an agent and the approver forms; match the forms with the function that counts verdicts, not with a copy of it",
+        "Read the effective setting land.by_author through a port the hub binds to the workspace settings",
+        "For a token bound to a repository keep the workspaces of its covered set; for one bound to a task fork read the changes of the fork's parent whose source is the fork and keep the role author",
+        "Apply the filters, drop entries without a reason, sort and page as the review requests do",
+        "Add the route to the allowlist of internal/access and say in docs/api.md what a bound token gets",
+        "Document the route with one example answer in docs/api.md beside GET /user/review-requests, and say there when to use which"
+      ],
+      "touches": [
+        "internal/policy/inbox.go",
+        "internal/policy/ports.go",
+        "internal/policy/handlers.go",
+        "internal/access/allowlist.go",
+        "internal/access/guard_test.go",
+        "internal/hub/policy.go",
+        "internal/policy/inbox_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/access/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Add parley inbox",
+      "criteria": [
+        "REQ-5.1",
+        "REQ-5.2",
+        "REQ-5.4"
+      ],
+      "steps": [
+        "Write internal/cli/inbox_test.go and the rows of internal/cli/mcp_test.go, and confirm they fail",
+        "Declare parley inbox through declare (ADR 02) as a read with the auth of a user, no argument and the flags of the criteria",
+        "Add inbox to the default selection of parley mcp and correct the tests that list or count the tools",
+        "Document the command in docs/cli.md with the two loops: an agent that returns, and a person in the morning"
+      ],
+      "touches": [
+        "internal/cli/inbox.go",
+        "internal/cli/inbox_test.go",
+        "internal/cli/root.go",
+        "internal/cli/mcp.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/inbox_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}
