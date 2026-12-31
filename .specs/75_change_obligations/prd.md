@@ -2,9 +2,12 @@
 spec_id: "75"
 spec_name: "change_obligations"
 title: "Record what a change must account for before it lands"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:44Z"
-intent_hash: null
+intent_hash: "d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef"
+contract_hash:
+  requirements.json: "9767fc50901611b5f0ce3143fe36fb63e3e531767ce7dc52ac72d62aae854d43"
+  tasks.json: "052a911cb970d5e553587da068f6b5fbeb6667d64f5e12402dc45e29c7a2b0a1"
 schema_version: 3
 source: "docs/prd/30_obligations.md"
 ---
@@ -212,7 +215,7 @@ that is not a confirmation.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Packages 27 `landing_policy`, 28 `approvals_and_checks` and 64
   `required_agents_in_policy` (active, implemented): the requirement and its
   evaluation.

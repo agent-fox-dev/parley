@@ -2,9 +2,12 @@
 spec_id: "74"
 spec_name: "red_branch_pause"
 title: "Hold back landings into a broken branch until it is good again"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:44Z"
-intent_hash: null
+intent_hash: "32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591"
+contract_hash:
+  requirements.json: "f528f914dd28c1a4ef981c57e2fc1e953c65743c122e9b9bcaa1e10b25f5f93f"
+  tasks.json: "7e92ca1583235d11226bada7293bbbdaf77eed7b54e907a8d12bdf0a708fdaf5"
 schema_version: 3
 source: "docs/prd/29_red_branch_pause.md"
 ---
@@ -146,8 +149,8 @@ input, not a second gate.
 
 ## Dependencies
 
-- Package 73 `branch_checks` (draft): the rules, the states and the suspects.
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 73 `branch_checks` (active, not implemented): the rules, the states and the suspects.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Package 27 `landing_policy` (active, implemented): the evaluation and the
   document.
 - Package 25 `optimistic_landing` (active, implemented): the attempt that is

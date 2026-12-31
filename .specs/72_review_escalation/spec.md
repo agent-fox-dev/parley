@@ -4,11 +4,11 @@
 
 - **Spec:** `72_review_escalation` (id `72`, name `review_escalation`)
 - **Title:** Let a review agent ask a person before a change lands
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:43Z
 - **Source:** docs/prd/27_review_escalation.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489`
 
 
 # Let a review agent ask a person before a change lands
@@ -174,7 +174,7 @@ override.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox this adds to.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox this adds to.
 - Package 64 `required_agents_in_policy` (active, implemented): the entry of
   an agent in a requirement.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts, who

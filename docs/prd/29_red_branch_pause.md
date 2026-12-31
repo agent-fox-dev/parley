@@ -135,8 +135,8 @@ input, not a second gate.
 
 ## Dependencies
 
-- Package 73 `branch_checks` (draft): the rules, the states and the suspects.
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 73 `branch_checks` (active, not implemented): the rules, the states and the suspects.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Package 27 `landing_policy` (active, implemented): the evaluation and the
   document.
 - Package 25 `optimistic_landing` (active, implemented): the attempt that is

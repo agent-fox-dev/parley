@@ -4,11 +4,11 @@
 
 - **Spec:** `73_branch_checks` (id `73`, name `branch_checks`)
 - **Title:** Report checks on landed commits and say what broke a branch
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:44Z
 - **Source:** docs/prd/28_branch_checks.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `baa134a090d6da9caf34d3a924a91910c30b81db4619398adbbe6e4186d6c1b8`
 
 
 # Report checks on landed commits and say what broke a branch

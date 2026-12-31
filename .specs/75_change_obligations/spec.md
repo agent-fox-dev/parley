@@ -4,11 +4,11 @@
 
 - **Spec:** `75_change_obligations` (id `75`, name `change_obligations`)
 - **Title:** Record what a change must account for before it lands
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:44Z
 - **Source:** docs/prd/30_obligations.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef`
 
 
 # Record what a change must account for before it lands
@@ -214,7 +214,7 @@ that is not a confirmation.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Packages 27 `landing_policy`, 28 `approvals_and_checks` and 64
   `required_agents_in_policy` (active, implemented): the requirement and its
   evaluation.

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/progress.v3.json",
+  "spec_id": "73",
+  "spec_name": "branch_checks",
+  "schema_version": 3,
+  "updated_at": "",
+  "activation": {
+    "profile": "full",
+    "intent_hash": "baa134a090d6da9caf34d3a924a91910c30b81db4619398adbbe6e4186d6c1b8",
+    "contract_hash": {
+      "requirements.json": "8f95f343ed79c154a5003be84dca9ed4d1f1a964ba5b5680b82bdb81f26a8757",
+      "tasks.json": "38ee422c83f32432cd2cb8c1a55323cee2789943908e1ca482834a78794ae7ca"
+    }
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "state": "pending"
+    },
+    {
+      "id": 2,
+      "state": "pending"
+    },
+    {
+      "id": 3,
+      "state": "pending"
+    },
+    {
+      "id": 4,
+      "state": "pending"
+    },
+    {
+      "id": 5,
+      "state": "pending"
+    },
+    {
+      "id": 6,
+      "state": "pending"
+    }
+  ]
+}

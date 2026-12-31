@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/progress.v3.json",
+  "spec_id": "76",
+  "spec_name": "reviewer_provenance",
+  "schema_version": 3,
+  "updated_at": "",
+  "activation": {
+    "profile": "full",
+    "intent_hash": "cd1c959777cc38290bdf6ff21f9c0d2d5e21b6267079ec8b4e0226b73fb8aca7",
+    "contract_hash": {
+      "requirements.json": "3057041c404385323501c26d742844b995c8fb3bbc778be2bd54a89eef6fd72d",
+      "tasks.json": "6bcb62fd82a51aabd2a9ed0caa25aec5371b7a9060c589799542d3e398c3f2b2"
+    }
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "state": "pending"
+    },
+    {
+      "id": 2,
+      "state": "pending"
+    },
+    {
+      "id": 3,
+      "state": "pending"
+    },
+    {
+      "id": 4,
+      "state": "pending"
+    },
+    {
+      "id": 5,
+      "state": "pending"
+    }
+  ]
+}

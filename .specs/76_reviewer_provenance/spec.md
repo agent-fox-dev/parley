@@ -4,11 +4,11 @@
 
 - **Spec:** `76_reviewer_provenance` (id `76`, name `reviewer_provenance`)
 - **Title:** Record which reviewer gave a verdict, and what became of it
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:44Z
 - **Source:** docs/prd/31_reviewer_provenance.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `cd1c959777cc38290bdf6ff21f9c0d2d5e21b6267079ec8b4e0226b73fb8aca7`
 
 
 # Record which reviewer gave a verdict, and what became of it
@@ -160,7 +160,7 @@ decided on the same version.
 
 ## Dependencies
 
-- Package 72 `review_escalation` (draft): the verdict `needs_person`, its
+- Package 72 `review_escalation` (active, not implemented): the verdict `needs_person`, its
   answers and `parley change escalate`.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts.
 - Package 62 `agent_users_and_tokens` (active, implemented): agents.

@@ -201,7 +201,7 @@ that is not a confirmation.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Packages 27 `landing_policy`, 28 `approvals_and_checks` and 64
   `required_agents_in_policy` (active, implemented): the requirement and its
   evaluation.

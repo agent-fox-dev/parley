@@ -2,9 +2,12 @@
 spec_id: "72"
 spec_name: "review_escalation"
 title: "Let a review agent ask a person before a change lands"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:43Z"
-intent_hash: null
+intent_hash: "bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489"
+contract_hash:
+  requirements.json: "9de009576332e2585413b6fdac6583b2d2f7cc87391081543b18fb4211900ef8"
+  tasks.json: "648edbe03ae8091a70a8ad610f2356737b493d257f99a6d0a06cd810f6834591"
 schema_version: 3
 source: "docs/prd/27_review_escalation.md"
 ---
@@ -172,7 +175,7 @@ override.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox this adds to.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox this adds to.
 - Package 64 `required_agents_in_policy` (active, implemented): the entry of
   an agent in a requirement.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts, who

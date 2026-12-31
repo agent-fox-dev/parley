@@ -4,11 +4,11 @@
 
 - **Spec:** `74_red_branch_pause` (id `74`, name `red_branch_pause`)
 - **Title:** Hold back landings into a broken branch until it is good again
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:44Z
 - **Source:** docs/prd/29_red_branch_pause.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591`
 
 
 # Hold back landings into a broken branch until it is good again
@@ -148,8 +148,8 @@ input, not a second gate.
 
 ## Dependencies
 
-- Package 73 `branch_checks` (draft): the rules, the states and the suspects.
-- Package 71 `next_move` (draft): the reasons and the inbox.
+- Package 73 `branch_checks` (active, not implemented): the rules, the states and the suspects.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox.
 - Package 27 `landing_policy` (active, implemented): the evaluation and the
   document.
 - Package 25 `optimistic_landing` (active, implemented): the attempt that is

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/progress.v3.json",
+  "spec_id": "72",
+  "spec_name": "review_escalation",
+  "schema_version": 3,
+  "updated_at": "",
+  "activation": {
+    "profile": "full",
+    "intent_hash": "bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489",
+    "contract_hash": {
+      "requirements.json": "9de009576332e2585413b6fdac6583b2d2f7cc87391081543b18fb4211900ef8",
+      "tasks.json": "648edbe03ae8091a70a8ad610f2356737b493d257f99a6d0a06cd810f6834591"
+    }
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "state": "pending"
+    },
+    {
+      "id": 2,
+      "state": "pending"
+    },
+    {
+      "id": 3,
+      "state": "pending"
+    },
+    {
+      "id": 4,
+      "state": "pending"
+    },
+    {
+      "id": 5,
+      "state": "pending"
+    }
+  ]
+}

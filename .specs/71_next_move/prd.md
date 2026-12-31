@@ -2,9 +2,12 @@
 spec_id: "71"
 spec_name: "next_move"
 title: "Say whose move it is on every change, and list what waits for the caller"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:43Z"
-intent_hash: null
+intent_hash: "f70b8828e32cb7763bc647a53afad18442d07c34ada27b5f76dba57097f690f3"
+contract_hash:
+  requirements.json: "7a8711a3661bc6032b1533d2ed647c29c8d29f7b2727a29447f184910430bbeb"
+  tasks.json: "f3f80a0ae0ec48b6f519cf79f322955627f67f770f916d13f09cdef36204979c"
 schema_version: 3
 source: "docs/prd/26_next_move.md"
 ---

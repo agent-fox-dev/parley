@@ -2,9 +2,12 @@
 spec_id: "76"
 spec_name: "reviewer_provenance"
 title: "Record which reviewer gave a verdict, and what became of it"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:44Z"
-intent_hash: null
+intent_hash: "cd1c959777cc38290bdf6ff21f9c0d2d5e21b6267079ec8b4e0226b73fb8aca7"
+contract_hash:
+  requirements.json: "3057041c404385323501c26d742844b995c8fb3bbc778be2bd54a89eef6fd72d"
+  tasks.json: "6bcb62fd82a51aabd2a9ed0caa25aec5371b7a9060c589799542d3e398c3f2b2"
 schema_version: 3
 source: "docs/prd/31_reviewer_provenance.md"
 ---
@@ -158,7 +161,7 @@ decided on the same version.
 
 ## Dependencies
 
-- Package 72 `review_escalation` (draft): the verdict `needs_person`, its
+- Package 72 `review_escalation` (active, not implemented): the verdict `needs_person`, its
   answers and `parley change escalate`.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts.
 - Package 62 `agent_users_and_tokens` (active, implemented): agents.

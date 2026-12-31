@@ -4,11 +4,11 @@
 
 - **Spec:** `71_next_move` (id `71`, name `next_move`)
 - **Title:** Say whose move it is on every change, and list what waits for the caller
-- **Status:** draft
+- **Status:** active
 - **Schema version:** 3
 - **Created:** 2026-12-31T19:50:43Z
 - **Source:** docs/prd/26_next_move.md
-- **Intent hash:** none (the spec has not been activated)
+- **Intent hash:** `f70b8828e32cb7763bc647a53afad18442d07c34ada27b5f76dba57097f690f3`
 
 
 # Say whose move it is on every change, and list what waits for the caller

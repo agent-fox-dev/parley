@@ -2,9 +2,12 @@
 spec_id: "73"
 spec_name: "branch_checks"
 title: "Report checks on landed commits and say what broke a branch"
-status: "draft"
+status: "active"
 created_at: "2026-12-31T19:50:44Z"
-intent_hash: null
+intent_hash: "baa134a090d6da9caf34d3a924a91910c30b81db4619398adbbe6e4186d6c1b8"
+contract_hash:
+  requirements.json: "8f95f343ed79c154a5003be84dca9ed4d1f1a964ba5b5680b82bdb81f26a8757"
+  tasks.json: "38ee422c83f32432cd2cb8c1a55323cee2789943908e1ca482834a78794ae7ca"
 schema_version: 3
 source: "docs/prd/28_branch_checks.md"
 ---

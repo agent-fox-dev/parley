@@ -161,7 +161,7 @@ override.
 
 ## Dependencies
 
-- Package 71 `next_move` (draft): the reasons and the inbox this adds to.
+- Package 71 `next_move` (active, not implemented): the reasons and the inbox this adds to.
 - Package 64 `required_agents_in_policy` (active, implemented): the entry of
   an agent in a requirement.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts, who

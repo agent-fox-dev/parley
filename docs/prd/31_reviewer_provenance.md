@@ -147,7 +147,7 @@ decided on the same version.
 
 ## Dependencies
 
-- Package 72 `review_escalation` (draft): the verdict `needs_person`, its
+- Package 72 `review_escalation` (active, not implemented): the verdict `needs_person`, its
   answers and `parley change escalate`.
 - Package 28 `approvals_and_checks` (active, implemented): the verdicts.
 - Package 62 `agent_users_and_tokens` (active, implemented): agents.
