@@ -1,0 +1,434 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "72",
+  "spec_name": "review_escalation",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Asking a person",
+      "rationale": "An agent that is unsure needs a verdict that is neither approval nor rejection.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "an agent posts the verdict needs_person with a question on a version of an open or draft change",
+          "action": "store it as the agent's verdict on the version, in place of the one it had, and answer the approval object with the question",
+          "contract": "HTTP 201 with the approval object of the other verdicts, \"verdict\": \"needs_person\", \"question\": the text, \"answers\": []; approve and reject have \"question\": null",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/policy/escalation_test.go, with the world of internal/policy/helpers_test.go: sec posts {verdict: needs_person, question: \"May a retry be free?\"}; the answer and GET …/approvals show it on version 1; after a second question only the second is listed; after sec's approve only the approve is"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "question is missing, empty, longer than 300 characters, has a line break or does not end with ?, or comes with the verdict approve or reject",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request and a message that names question; the stored verdicts are unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go, a table over the bodies, with 300 characters accepted and 301 refused"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "the caller of the verdict needs_person is not an agent",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 403 with error_type forbidden",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go, rows over the owner with an API key, the owner with a PAT and a member"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "event_driven",
+          "condition": "a needs_person verdict is stored",
+          "action": "write one event of its own type in the same transaction",
+          "contract": "type parley.change.needs_person with the metadata of parley.change.approve and \"agent\", \"question\"; when the event cannot be written the request is 500 and no verdict is stored",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in TestPostApproval_WritesOneEventInTheVerdictsTransaction of internal/policy/approval_routes_test.go and in TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack of internal/policy/facts_test.go"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "ubiquitous",
+          "action": "for any refusal of the verdicts approve and reject (closed change, archived workspace, unknown change or version, a caller who may not read the workspace), refuse needs_person in the same way",
+          "contract": "the status and error_type of the other verdicts",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "the rows of TestPostApproval_RefusesAndStoresNothing and TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace of internal/policy/approval_routes_test.go run for the verdict too"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "What an open question does to the landing",
+      "rationale": "The policy sets the least review; a named agent can raise it for one version.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "state_driven",
+          "condition": "an agent a requirement names has an unanswered question on the current version",
+          "action": "show its entry with the status needs_person and leave the requirement unsatisfied",
+          "contract": "agents entry {\"username\",\"status\":\"needs_person\",\"approval_id\",\"question\"}; landing status pending unless something blocks it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: a rule with agents [sec] and no approvals; after the question w.wantLanding(…, \"pending\", rule, \"sec\", \"needs_person\") and the entry has the id and the text"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "optional",
+          "condition": "no requirement of the change names the agent",
+          "action": "store the verdict and change no requirement",
+          "contract": "\"counts_for\": [] in the answer; the landing is as before",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: rev, assigned and named by no rule, asks on a ready change, which stays ready"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a question is stored for a version the agent was asked to review",
+          "action": "count the request as answered",
+          "contract": "no further parley.change.review_requested for the version and agent, and GET /user/review-requests of the agent no longer holds the change",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row in the tests of internal/policy/review_requests_test.go"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "event_driven",
+          "condition": "a land of a change held back only by an open question is requested with an override by one who may override",
+          "action": "land it",
+          "contract": "the attempt is landed with the override and its reason; without an override the land is 409 policy_blocked and blocked.requirements shows the question",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "extends TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne of internal/policy/agents_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Answering",
+      "rationale": "An answer must come from a person whose approval counts there and who saw the question.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "a person posts approve with answers naming an open question, and that approval counts toward the requirement",
+          "action": "take the question as answered with yes",
+          "contract": "the agent's entry has the status approved; the approval object has \"answers\": [ids]; the change is ready when nothing else is missing; the metadata of parley.change.approve has answers",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: after the owner's approve with answers [id] the landing is ready, for a rule with approvals 0 and one with approvals 1"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "ubiquitous",
+          "action": "for any approve that names no question, leave every question open",
+          "contract": "the agent's entry stays needs_person and the approval counts toward the approvals as before",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: the owner approves before the question and, in a second row, after it, both without answers: the landing is pending"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "a person whose approval does not count toward a requirement names its question in answers",
+          "action": "store the answer and leave that requirement waiting",
+          "contract": "the entry stays needs_person there",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: approvers [user:rob]; the owner answers: pending; rob answers: ready. The credential that created the version answers: pending"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "event_driven",
+          "condition": "a person posts reject with answers",
+          "action": "store the rejection with the answers and keep the question open",
+          "contract": "the requirement shows approvals.rejected true and the entry needs_person; the same person's later approve that names the question makes the entry approved",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: reject with answers, then approve with answers"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "event_driven",
+          "condition": "the same person approves a version again",
+          "action": "keep the answers of the approve it replaces and add its own",
+          "contract": "answers holds both ids, each once",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: sec and rev ask; the owner approves with answers [a], then with answers [b]: both entries are approved"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "event_driven",
+          "condition": "an approve is replaced by a reject or withdrawn, or the agent replaces or withdraws the verdict that asked",
+          "action": "drop the answers that went with it",
+          "contract": "after the withdrawal of the approve the entry is needs_person; after the agent asks anew the new question is open",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go, a table over the four"
+          }
+        },
+        {
+          "id": "REQ-3.7",
+          "pattern": "unwanted",
+          "condition": "answers is not a list of at most 20 ids of needs_person verdicts on the version the verdict is for, or the caller is an agent, or the verdict is needs_person",
+          "action": "refuse the request and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request and a message that names answers",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go, a table over {an unknown id, the id of an approve, the id of a question on another version, 20 ids (accepted) and 21 ids, a string, an agent that approves with answers}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Rebases and new versions",
+      "rationale": "A rebase must not ask a person twice, and new content must not inherit an answer.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "a version patch-equivalent to one with a question is recorded",
+          "action": "carry the question and its answers with the verdicts",
+          "contract": "an answered question is answered on the new version, an open one open; the carried approval lists in answers the ids of the carried questions",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go, with w.rebased, two rows: answered -> ready on version 2; open -> pending on version 2, and an approve on version 2 that names the listed id answers it"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "optional",
+          "condition": "the rule sets fresh_agents",
+          "action": "count a carried question for nothing and ask the agent again",
+          "contract": "the entry is pending and one parley.change.review_requested is written for the new version",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: the first row with fresh_agents true"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "a version with other content is recorded",
+          "action": "start it without questions and answers",
+          "contract": "the entry is pending; GET …/approvals of the new version is empty",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/policy/escalation_test.go: a second version with another file"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "event_driven",
+          "condition": "a verdict with answers is given on an earlier version that the current one is patch-equivalent to",
+          "action": "carry the answers forward with it",
+          "contract": "the entry on the current version is approved",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row beside the test of verdicts given on an earlier version in internal/policy/facts_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "The question in the next move and the inbox",
+      "rationale": "The person who has to answer must find the question where they look for work.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "a question that counts is open",
+          "action": "list the reason question after approval in the change's next move",
+          "contract": "{\"kind\":\"question\",\"who\":\"person\",\"agent\",\"approval_id\",\"question\",\"approvers\",\"rules\"}",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the table test of internal/policy/next_test.go: an open question alone -> who person; with a pending check -> who runner"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "a person who matches the approvers of a rule with an open question calls GET /user/inbox",
+          "action": "hold the change in their inbox as approver until the question is answered",
+          "contract": "the entry has the reason question, also when the person approved the version without naming it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "rows in the inbox test of internal/policy/inbox_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Asking and answering from the shell",
+      "rationale": "Agents act through the CLI and its MCP tools.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "event_driven",
+          "condition": "parley change escalate is run",
+          "action": "send one POST …/approvals with the verdict needs_person and the flags given",
+          "contract": "body {\"verdict\":\"needs_person\",\"question\", \"comment\"?, \"version\"?}; prints the hub's answer, exit code 0",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestChangeReviewCommands_SendTheOneRequestOfTheirRoute of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-6.2",
+          "pattern": "event_driven",
+          "condition": "parley change approve or reject is run with --answer one or more times",
+          "action": "send the ids as answers",
+          "contract": "\"answers\": [ids] in the order given; no member without the flag",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the same table of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-6.3",
+          "pattern": "unwanted",
+          "condition": "--question is missing, empty, has a line break or does not end with ?, or --answer is empty",
+          "action": "refuse the command line and send no request",
+          "contract": "exit code 2 and a message on stderr that names the flag",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest of internal/cli/change_review_test.go"
+          }
+        },
+        {
+          "id": "REQ-6.4",
+          "pattern": "event_driven",
+          "condition": "parley mcp lists the tools of the group change",
+          "action": "list change_escalate as a writing tool",
+          "contract": "present in the default selection, absent in change:read",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the listing tests of internal/cli/mcp_test.go"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An agent asks, a person answers, and the change lands",
+      "steps": [
+        {
+          "actor": "agent",
+          "action": "opens a change on demo that touches billing/, whose rule names sec-review and asks no approval"
+        },
+        {
+          "actor": "parleyd",
+          "action": "asks sec-review for its verdict"
+        },
+        {
+          "actor": "review agent",
+          "action": "runs parley change escalate with the question \"Should a failed charge be retried for free?\""
+        },
+        {
+          "actor": "parley CLI",
+          "action": "posts the verdict needs_person"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing pending with the question and writes parley.change.needs_person"
+        },
+        {
+          "actor": "developer",
+          "action": "the owner sees the question in parley inbox and approves with --answer"
+        },
+        {
+          "actor": "parleyd",
+          "action": "stores the landing ready and writes parley.change.ready"
+        },
+        {
+          "actor": "developer",
+          "action": "lands the change"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the identity, change, policy and land components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub, the agent sec-review and its token of test/e2e/review_requests_test.go; a rule for billing/** with agents [\"sec-review\"]"
+        ],
+        "end_state": [
+          "before the answer the owner's inbox holds the change with the reason question and the text",
+          "an approve without --answer left the landing pending",
+          "after the approve with --answer the change landed without an override",
+          "the event log holds one parley.change.needs_person"
+        ],
+        "pseudocode": "a new test/e2e/escalation_test.go, TestEscalation_AnAgentsQuestionHoldsAChangeUntilAPersonAnswersIt, with the helpers of review_requests_test.go"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An answered question survives a rebase",
+      "steps": [
+        {
+          "actor": "review agent",
+          "action": "asks a question on version 1 and the owner answers it with an approval"
+        },
+        {
+          "actor": "developer",
+          "action": "lands another change, which moves the target"
+        },
+        {
+          "actor": "parleyd",
+          "action": "restacks the first change to a patch-equivalent version 2 and carries the verdicts with question and answer"
+        },
+        {
+          "actor": "developer",
+          "action": "lands the change"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "the change, policy and land components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path, with a change that is behind its target"
+        ],
+        "end_state": [
+          "version 2 shows the question answered and the landing ready",
+          "no second question and no second review request exist",
+          "the change is landed"
+        ],
+        "pseudocode": "in test/e2e/escalation_test.go, TestEscalation_AnAnsweredQuestionSurvivesARebase, on the restack of test/e2e/stack_restack_test.go or parley change restack"
+      }
+    }
+  ]
+}
