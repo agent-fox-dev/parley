@@ -1,0 +1,432 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "73",
+  "spec_name": "branch_checks",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Reporting a check on a landed commit",
+      "rationale": "A runner that builds a branch has nowhere to put the result today.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a caller with the scope checks:write and write access puts a result for a commit that is the head of the branch or one of its ancestors",
+          "action": "store it for the branch, the commit and the name, in place of an earlier one, and answer it",
+          "contract": "HTTP 200 with {\"branch\",\"sha\",\"name\",\"status\",\"summary\",\"url\",\"details\",\"reported_by\",\"updated_at\"}; branch is the workspace's default branch when the body names none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/branchhealth/routes_test.go, a world over a hub with a repository of four commits: put on the head and on an ancestor; a second put replaces the first; with branch release/1 the result is that branch's alone"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "the branch does not exist, the repository has no such commit, or the commit is not on the branch",
+          "action": "refuse the report and store nothing",
+          "contract": "HTTP 404 with error_type ref_not_found and a message that says which of them",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go, a table over the three, the last with a commit of an unmerged branch"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "sha is not a full commit id, or name, status, summary, url or details breaks the limits of a check on a change",
+          "action": "refuse the report and store nothing",
+          "contract": "HTTP 400 with error_type invalid_request",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go, one row per member with the bounds of TestPutCheck_RefusesAndStoresNothing in internal/policy/check_routes_test.go, and an abbreviated sha"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "the workspace is archived, or is a task fork, or the caller lacks the scope or write access",
+          "action": "refuse the report and store nothing",
+          "contract": "409 workspace_archived; 400 not_supported_on_fork; 403 forbidden",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go, one row each"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "event_driven",
+          "condition": "a report is stored",
+          "action": "write one event in the same transaction",
+          "contract": "type parley.branch.check, resource_type \"branch\", resource_id the branch, metadata {\"branch\",\"sha\",\"name\",\"status\"}, the caller as actor; when it cannot be written the report is 500 and nothing is stored",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go, with an event writer that fails for the type in the second row"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "event_driven",
+          "condition": "GET /workspaces/:slug/commits/:sha/checks is called",
+          "action": "list the results on the commit by branch and name, those of one branch with the parameter branch",
+          "contract": "the list envelope; an empty list for a commit without results",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: two branches with two names each, limit 3, then branch=main"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "event_driven",
+          "condition": "a check has results on more than 200 commits of a branch",
+          "action": "remove the results of the commits reported longest ago beyond 200, but none that a branch state names as last_green or first_red",
+          "contract": "201 reports leave 200 results, and 201 when the oldest is the last_green of a red state",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: 200 stored results and a 201st report, the older ones inserted in the store; once with a green state and once with a red one whose last_green is the first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "The rules for after landing",
+      "rationale": "The owner decides which checks tell whether which branch is good.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "a policy document with after_landing is put",
+          "action": "validate it with the document and store it in its normal form",
+          "contract": "{\"name\",\"targets\",\"checks\"} per rule; targets kept only where given; a document without the member is stored and answered with \"after_landing\": []",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestValidate_AcceptsADocumentAndReturnsItsNormalForm of internal/policy/document_test.go"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "after_landing has more than 20 rules, a name that is missing, malformed or used twice in the list, a target that is no branch glob, no check, more than 20 checks, or a check name that is malformed or repeated, or a member it does not know",
+          "action": "refuse the document",
+          "contract": "HTTP 400 with error_type invalid_policy and rule, index and field of the first violation, after those of rules",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows, with 20 (accepted) and 21 rules and checks, in TestValidate_RefusesADocumentThatBreaksTheFormat and TestValidate_ReportsTheFirstViolation of internal/policy/document_test.go"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "ubiquitous",
+          "action": "for any change, evaluate its landing with and without after_landing in the policy to the same result",
+          "contract": "the same status, reason and requirements",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "a row in internal/policy/reevaluate_test.go, whose tests replace a policy: adding after_landing while main is red leaves every landing as it was"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Whether a branch is good and what broke it",
+      "rationale": "A red build should lead to the change to revert with one question.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "ubiquitous",
+          "action": "for any rule and any branch its targets match, take for each check the latest decisive result on the branch and answer red when one is failed, green when all are passed and unknown otherwise",
+          "contract": "state of GET /workspaces/:slug/branch-health; the latest result is the one on the commit no other reported commit of the check descends from, the last reported when several qualify; pending is not decisive",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in a new internal/branchhealth/health_test.go, a table of (reports in order) -> state over a branch c1..c4: none -> unknown; c2 passed -> green; c2 passed, c3 failed -> red; c3 failed, c4 pending -> red; c3 failed, c2 passed -> red; c3 failed, c4 passed -> green; c3 failed, then c3 passed -> green; two checks with one missing -> unknown; a rule without targets applies to the default branch only"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "state_driven",
+          "condition": "the latest result of a check is failed",
+          "action": "answer last_green, the nearest ancestor of that commit with a passed result, first_red, the earliest commit after it with a failed one, and the suspects between them",
+          "contract": "suspects {\"changes\": [{\"number\",\"ref\",\"title\",\"author\",\"session_id\",\"landed_sha\",\"reverted_by\"}], \"commits\": [sha], \"complete\": true, \"truncated\": false}; the changes newest first, each once; commits those of no landed change",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/health_test.go: four changes landed as c1..c4, c1 passed, c4 failed -> suspects c4, c3, c2; then c3 failed -> first_red c3, suspects c3, c2; then c2 passed -> last_green c2, suspect c3; a change landed as two commits appears once; a direct push in the range is in commits"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "state_driven",
+          "condition": "a failed check has no passed result on an ancestor",
+          "action": "answer the suspects of first_red alone",
+          "contract": "last_green null, complete false",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/health_test.go: only c3 failed"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "state_driven",
+          "condition": "the range between last_green and first_red has more than 100 commits",
+          "action": "answer the newest 100",
+          "contract": "truncated true",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/health_test.go: 100 commits in the range, then 101"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "event_driven",
+          "condition": "the branch was moved so that a reported commit is no longer on it",
+          "action": "leave the results on that commit out",
+          "contract": "the state follows from the results on the branch's present commits",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/health_test.go: c3 failed, main reset to c2 with a passed result -> green"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "event_driven",
+          "condition": "GET /workspaces/:slug/branch-health is called by a reader of the workspace",
+          "action": "answer one entry per rule and existing branch it matches, by branch, then the rule's place in the policy, in the list envelope; those of one branch with the parameter branch",
+          "contract": "{\"branch\",\"head_sha\",\"rule\",\"state\",\"since\",\"checks\"}; since null for unknown; a token bound to a task fork gets on the parent the refusal of every route outside the contributor table; a policy without after_landing gives an empty list",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: two rules, two branches, limit 1; the fork token's row also for GET …/commits/:sha/checks"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Telling that a branch broke or is good again",
+      "rationale": "Whoever has to react should not have to poll.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "a report makes a state red that was last announced green or never",
+          "action": "write one parley.branch.red in the report's transaction",
+          "contract": "actor_type \"system\", resource_type \"branch\", resource_id the branch, metadata {\"branch\",\"rule\",\"checks\",\"sha\",\"last_green\",\"first_red\",\"suspects\": numbers}; one per rule",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: two rules share the check: two events; a second failed report on a later commit writes none"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "a report makes a state green that was last announced red",
+          "action": "write one parley.branch.green in the report's transaction",
+          "contract": "metadata {\"branch\",\"rule\",\"checks\",\"sha\"}; a state that is green for the first time writes none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: red then passed -> one; passed at first -> none"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "the policy is replaced or the branch is moved so that a state changes",
+          "action": "write no event then, and write it with the next report that finds the state different from the one last announced",
+          "contract": "no event of the two types after the policy replacement; one after the next report",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: a rule is added while its check is failed: none; the next failed report: one parley.branch.red"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "ubiquitous",
+          "action": "for any two reports for one branch at the same time, announce each change of a state once",
+          "contract": "the events of a rule and branch alternate between red and green",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: eight concurrent reports of failed on two commits: one parley.branch.red"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Branch checks in the CLI",
+      "rationale": "Runners and people use the same commands as for a change.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "parley land check is run",
+          "action": "send one PUT …/commits/:sha/checks/:name",
+          "contract": "body {\"status\",\"branch\"?,\"summary\"?,\"url\"?}; the hub's answer on stdout, exit code 0",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in internal/cli/land_test.go, as those of parley change check"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "event_driven",
+          "condition": "parley land checks or parley land health is run",
+          "action": "send the one GET of its route and print the answer",
+          "contract": "--branch, --limit and --cursor as parameters",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestLandReads_SendTheOneGETOfTheCommand of internal/cli/land_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "optional",
+          "condition": "--fail-on-red is given to parley land health and a state in the answer is red",
+          "action": "print the list and exit with code 3",
+          "contract": "exit code 3, the list on stdout and one line on stderr that names the branches; 0 when none is red",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "as the tests of --fail-on-overlap in internal/cli/activity_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "unwanted",
+          "condition": "--status of parley land check is missing or not one of the three",
+          "action": "refuse the command line and send no request",
+          "contract": "exit code 2",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in TestLandCommands_RefuseAMalformedCommandLineBeforeAnyRequest of internal/cli/land_test.go"
+          }
+        },
+        {
+          "id": "REQ-5.5",
+          "pattern": "event_driven",
+          "condition": "parley mcp lists the tools of the group land",
+          "action": "list land_check as a writing tool and land_checks and land_health as reading tools",
+          "contract": "present in the default selection",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "rows in the listing tests of internal/cli/mcp_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Removal with the workspace",
+      "rationale": "A workspace created later under the same slug must start with nothing.",
+      "system": "parleyd",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "event_driven",
+          "condition": "a workspace is deleted",
+          "action": "remove its results and its announced states in the delete's transaction",
+          "contract": "a workspace created under the slug afterwards answers no result and every state unknown",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/branchhealth/routes_test.go: report, delete, create under the same slug, read"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A build after landing names the change that broke the branch",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "sets a policy whose after_landing names the check build for main"
+        },
+        {
+          "actor": "agent",
+          "action": "lands change 12 and change 13, whose own checks passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "writes parley.change.land for each with the landed commit"
+        },
+        {
+          "actor": "developer",
+          "action": "the runner of the developer builds both commits and runs parley land check, passed for the first and failed for the second"
+        },
+        {
+          "actor": "parley CLI",
+          "action": "puts each result"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers main red with change 13 as the only suspect and writes one parley.branch.red"
+        },
+        {
+          "actor": "developer",
+          "action": "runs parley change revert demo 13 and lands the revert; the runner reports the new head as passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers main green and writes parley.branch.green"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the parley CLI's command tree",
+          "HTTP router and pipeline",
+          "the change, policy, land and branch components with a real store and a real repository",
+          "the event log"
+        ],
+        "setup": [
+          "a hub with the workspace demo and a runner's token holding checks:write"
+        ],
+        "end_state": [
+          "parley land health demo --fail-on-red exited 3 and named change 13 alone",
+          "after the revert it exited 0 with the state green",
+          "the log holds one parley.branch.red and one parley.branch.green for the rule"
+        ],
+        "pseudocode": "a new test/e2e/branch_checks_test.go, TestBranchChecks_AFailedBuildNamesTheChangeThatBrokeTheBranch, on the hub of test/e2e/autoland_revert_test.go"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A runner narrows the suspects",
+      "steps": [
+        {
+          "actor": "developer",
+          "action": "the runner built only the last of three landed commits and reports it as failed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers the three landed changes as suspects"
+        },
+        {
+          "actor": "developer",
+          "action": "the runner reports the commit in the middle as passed"
+        },
+        {
+          "actor": "parleyd",
+          "action": "answers the last change as the only suspect"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "HTTP router and pipeline",
+          "the change, land and branch components with a real store and a real repository"
+        ],
+        "setup": [
+          "the hub of the first path, whose main has a passed result before the three landings"
+        ],
+        "end_state": [
+          "the suspects are three changes after the first report and one after the second",
+          "no second parley.branch.red was written"
+        ],
+        "pseudocode": "in test/e2e/branch_checks_test.go, TestBranchChecks_AResultInBetweenNarrowsTheSuspects"
+      }
+    }
+  ]
+}

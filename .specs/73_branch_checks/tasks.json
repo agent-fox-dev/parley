@@ -1,0 +1,175 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "73",
+  "spec_name": "branch_checks",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "golangci-lint run ./...",
+    "spec_tests": "go test ./internal/branchhealth/... ./internal/policy/... ./internal/hub/... ./internal/cli/... ./test/e2e/... -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "27",
+      "reason": "adds after_landing to the policy document and its validation"
+    },
+    {
+      "spec": "28",
+      "reason": "takes the form and the limits of a check report"
+    },
+    {
+      "spec": "25",
+      "reason": "maps a landed commit to its change"
+    },
+    {
+      "spec": "29",
+      "reason": "a suspect shows the change that reverts it"
+    },
+    {
+      "spec": "52",
+      "reason": "writes the three event types through the event component"
+    },
+    {
+      "spec": "14",
+      "reason": "registers the removal on the workspace teardown"
+    },
+    {
+      "spec": "09",
+      "reason": "declares the commands and the exit code of a condition"
+    },
+    {
+      "spec": "57",
+      "reason": "parley mcp serves the commands with the group land"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Take after_landing in the policy document",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the rows to internal/policy/document_test.go and internal/policy/reevaluate_test.go and confirm they fail",
+        "Add the rules to the document and its normal form, an absent member being an empty list, so that a stored revision without it reads as before",
+        "Validate them after rules in the fixed order of the validation, with the name, glob and check-name forms rules have, and report rule, index and field in the same way",
+        "Say in the evaluator's documentation that these rules select no change",
+        "Document the member with an example in docs/api.md beside the policy document"
+      ],
+      "touches": [
+        "internal/policy/document.go",
+        "internal/policy/document_test.go",
+        "internal/policy/reevaluate_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Store check results on the commits of a branch",
+      "criteria": [
+        "REQ-1",
+        "REQ-6"
+      ],
+      "steps": [
+        "Write a new internal/branchhealth/routes_test.go with its world in one helpers file, and confirm it fails",
+        "Make a new package internal/branchhealth with its schema step, its component and its routes, composed by a part of its own in internal/hub (ADR 01) and bound in a start hook to the store, the repositories, the event log, the policy and the change component",
+        "Serve the PUT and the GET of the checks of a commit; share the parsing of a report and its limits with internal/policy by exporting it there, not by a copy",
+        "Ask git whether the commit is on the branch before the store transaction is opened, since git must not hold the write lock",
+        "Prune in the report's transaction as the criterion says",
+        "Register the removal of a workspace's rows on the teardown (ADR 07)",
+        "Leave the routes out of the contributor table, so that a token bound to a fork does not reach them on the parent",
+        "Document the routes and the event in docs/api.md, and the package in docs/architecture.md"
+      ],
+      "touches": [
+        "internal/branchhealth/component.go",
+        "internal/branchhealth/store.go",
+        "internal/branchhealth/routes.go",
+        "internal/branchhealth/helpers_test.go",
+        "internal/branchhealth/routes_test.go",
+        "internal/policy/check_routes.go",
+        "internal/hub/branchhealth.go",
+        "internal/hub/hub.go",
+        "docs/api.md",
+        "docs/architecture.md"
+      ],
+      "done_when": [
+        "`go test ./internal/branchhealth/... ./internal/policy/... ./internal/hub/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Answer the state of a branch with its suspects",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Write a new internal/branchhealth/health_test.go on the same world and confirm it fails",
+        "Read the current policy's rules and the workspace's branches, and compute each state from the stored results and the ancestry git reports; compute it on every read, never from a stored state",
+        "Read the commits of a range with the limit, map them to landed changes through the landed-commit records, and keep the others as commits",
+        "Serve GET …/branch-health with the filter and the paging",
+        "Offer the computation to other packages as one function that answers the states of a branch, for package 74",
+        "Document the route, the three states and the suspects in docs/api.md with one example answer"
+      ],
+      "touches": [
+        "internal/branchhealth/health.go",
+        "internal/branchhealth/health_test.go",
+        "internal/branchhealth/routes.go",
+        "internal/branchhealth/routes_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/branchhealth/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Announce that a branch is red or green again",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the event tests to internal/branchhealth/routes_test.go and confirm they fail",
+        "Keep per workspace, branch and rule the state last announced and since when it holds, with its failed checks, last_green, first_red and the numbers of its suspects, which the pruning and package 74 read",
+        "After a report compute the states of the rules that name its check, compare them in the report's transaction with the ones announced, and write the events there; ask git for the order of the reported commits on the branch before the transaction, decide the state inside it from the results it sees, and start over when a commit was reported in between, so that two reports at once cannot both announce",
+        "Answer since from the announced state, and from the report that decided the state where none was announced",
+        "Add the two types to the table of events in docs/api.md"
+      ],
+      "touches": [
+        "internal/branchhealth/health.go",
+        "internal/branchhealth/store.go",
+        "internal/branchhealth/routes_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/branchhealth/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Add the commands to parley land",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the rows to internal/cli/land_test.go and internal/cli/mcp_test.go and confirm they fail",
+        "Declare check, checks and health in the group land through declare (ADR 02), --fail-on-red as a condition of the kind --fail-on-overlap is",
+        "Widen the group's description, which names the land attempts only",
+        "Correct the tests that list or count the tools of parley mcp",
+        "Document the commands in docs/cli.md with a runner that follows parley.change.land as the example"
+      ],
+      "touches": [
+        "internal/cli/land.go",
+        "internal/cli/land_test.go",
+        "internal/cli/mcp_test.go",
+        "test/e2e/branch_checks_test.go",
+        "docs/cli.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... ./test/e2e/... -count=1` passes"
+      ]
+    }
+  ]
+}
