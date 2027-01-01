@@ -1200,10 +1200,13 @@ was down for longer than the event log is kept.
 | Command | Flag | Effect |
 |---|---|---|
 | `approve`, `reject` | `--comment <text>` | a comment; required for `reject` |
+| `approve`, `reject` | `--answer <id>` | the id of an agent's question on the version, which the verdict answers; repeatable |
+| `escalate` | `--question <text>` | required: the question, one line that ends with `?` |
+| `escalate` | `--comment <text>` | what the person should know to answer |
 | `approvals` | `--withdraw <id>` | withdraw this verdict instead of listing |
 | `check` | `--status pending\|passed\|failed` | required: the check's result |
 | `check` | `--summary <text>`, `--url <url>` | a short result and a link to the details |
-| all five | `--version <n>` | the version it applies to |
+| all six | `--version <n>` | the version it applies to |
 
 ### Conflicts and restacking
 

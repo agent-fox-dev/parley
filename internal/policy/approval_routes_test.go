@@ -150,6 +150,8 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 	melNoScope := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:read", "changes:write"}})
 	boundToFork := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}, Workspace: "api--f1"})
 	_, sec := w.agent(t, w.dana, "sec")
+	rev, elsewhere := w.unassignedAgent(t, w.dana, "rev")
+	w.AssignAgent(t, "web", rev, w.dana)
 	approve := map[string]any{"verdict": "approve"}
 	path := func(slug, number string) string {
 		return "/api/v1/workspaces/" + slug + "/changes/" + number + "/approvals"
@@ -190,6 +192,8 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 
 		{"question with the admin token", at1, w.Token, asks("May it?"), http.StatusForbidden, "forbidden"},
 		{"question with a PAT without changes:approve", at1, melNoScope, asks("May it?"), http.StatusForbidden, "insufficient_scope"},
+		{"question of an agent assigned to another workspace alone", at1, elsewhere, asks("May it?"), http.StatusNotFound, "not_found"},
+		{"question with a token bound to a fork", at1, boundToFork, asks("May it?"), http.StatusForbidden, "token_bound"},
 		{"question of an outsider", at1, w.ozKey, asks("May it?"), http.StatusNotFound, "not_found"},
 		{"question on an unknown change", path("api", "99"), sec, asks("May it?"), http.StatusNotFound, "change_not_found"},
 		{"question on a version the change does not have", at1, sec,

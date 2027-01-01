@@ -183,6 +183,7 @@ func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T
 		{[]string{"escalate", "w1", "7"}, "question"},
 		{[]string{"escalate", "w1", "7", "--question", ""}, "--question"},
 		{[]string{"escalate", "w1", "7", "--question", "May\nit?"}, "--question"},
+		{[]string{"escalate", "w1", "7", "--question", "May\u2028it?"}, "--question"},
 		{[]string{"escalate", "w1", "7", "--question", "It may."}, "--question"},
 		{[]string{"escalate", "w1", "7", "--question", "May it?", "--version", "0"}, "--version"},
 		{[]string{"approve", "w1", "7", "--answer", ""}, "--answer"},

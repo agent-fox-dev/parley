@@ -1388,7 +1388,7 @@ A change is listed exactly while it waits for you: it is `open`, its
 `landing.status` is `pending`, its target workspace is one you are assigned
 to and is not archived, and your entry is `pending` in at least one
 requirement. So it leaves the list when you approve or reject the current
-version, when the change becomes a draft, is blocked, lands or is
+version or ask a person about it, when the change becomes a draft, is blocked, lands or is
 abandoned, and when your assignment is removed; and it is listed again when
 you withdraw your verdict, when a new version needs a new one, and when
 what took it off the list is undone. The list is read from the landings,
@@ -5662,7 +5662,8 @@ A rule can also need the verdict of a named **review agent**
 ([an agent](#agents-users-that-only-review) assigned to the workspace), in
 `agents`. That is a requirement of its own, apart from `approvals`: an
 agent's verdict counts only where a rule names that agent and never as a
-person's approval, and a person's approval never stands in for the agent's.
+person's approval, and a person's approval stands in for the agent's only
+where the agent [asked a person](#when-an-agent-asks-a-person).
 So a rule can say "one person and the security agent", and assigning a
 reviewer to a workspace satisfies no rule that was written for people.
 
@@ -5843,8 +5844,9 @@ or approved.
   agent assigned to the workspace at that moment (the agent was unassigned
   or deleted) asks nobody either; when the agent is assigned again, the
   request is written then.
-- **Only `pending` asks.** An agent that rejected a version has given its
-  verdict and is asked again by the next version.
+- **Only `pending` asks.** An agent that rejected a version, or asked a
+  person about it, has given its verdict and is asked again by the next
+  version.
 
 The request is written in the same transaction as the operation's own
 events and usually before them: its `seq` is as a rule lower than that of
@@ -6037,8 +6039,9 @@ approver form: it is never part of `approvals.counted`, whether the form is
 `owner`, `member` or a `user:` entry stored before its username became an
 agent's, and its `reject` is no outstanding rejection there. It gives the
 status of the agent's own entry in the `agents` of each requirement whose
-rule names the agent, and nothing else. A person's verdict changes no entry
-of `agents`. An agent gives, replaces and withdraws its verdict with these
+rule names the agent, and nothing else. A person's verdict changes an entry
+of `agents` only by [answering](#when-an-agent-asks-a-person) the agent's
+question. An agent gives, replaces and withdraws its verdict with these
 same routes; its token needs `changes:approve`, and `changes:read` to read
 the change it judges.
 
@@ -6109,7 +6112,9 @@ Where no rule names it, the question is stored and holds nothing back.
   agent that gives another verdict, or asks anew, drops its question with
   the answers to it.
 - A question and its answers are carried to a patch-equivalent version like
-  every verdict, with new ids: read them from the current version. Under
+  every verdict, with new ids: read them from the current version. As for
+  every approval, an answer stops counting there when the credential it was
+  given with had the new version made, by asking for the restack. Under
   `fresh_agents` the agent is asked again. A version with other content
   starts without questions.
 - An override lands the change past an open question, as past every

@@ -211,6 +211,24 @@ func TestInbox_KeepsAQuestionUntilAPersonWhoseApprovalCountsAnswersIt(t *testing
 	w.wantInbox(t, "once it is answered", w.danaKey, "", map[int64]string{})
 }
 
+func TestInbox_KeepsAQuestionForTheApproversOfTheRulesThatStillWait(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"rules": [
+  {"name": "mine", "paths": ["a/**"], "require": {"agents": ["sec"], "approvers": ["owner"]}},
+  {"name": "theirs", "paths": ["b/**"], "require": {"agents": ["sec"], "approvers": ["user:mel"]}}]}`)
+	n := w.openPushedFiles(t, "both", map[string]string{"a/x": "x", "b/x": "x"}).number
+	w.checked(t, "api", n)
+	id := w.ask(t, n, sec, "May it?")
+	waits := map[int64]string{n: "api approver now question"}
+	w.wantInbox(t, "for the owner before any answer", w.danaKey, "as=approver", waits)
+	w.wantInbox(t, "for mel before any answer", w.melKey, "as=approver", waits)
+	w.give(t, n, w.danaKey, answering(approves, id))
+	w.wantInbox(t, "for the owner, who answered for their rule", w.danaKey, "as=approver", map[int64]string{})
+	w.wantInbox(t, "for mel, whose rule still waits", w.melKey, "as=approver", waits)
+}
+
 func TestInbox_ShowsTheChangeWithItsReasons(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

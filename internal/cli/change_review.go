@@ -107,7 +107,7 @@ func newChangeEscalateCommand() *cobra.Command {
 		if err := checkVersion(cmd); err != nil {
 			return err
 		}
-		if q, _ := cmd.Flags().GetString("question"); strings.ContainsAny(q, "\r\n") || !strings.HasSuffix(q, "?") {
+		if q, _ := cmd.Flags().GetString("question"); strings.ContainsAny(q, "\n\v\f\r\u0085\u2028\u2029") || !strings.HasSuffix(q, "?") {
 			return usageError("%s takes a --question of one line that ends with ?, got %q", cmd.CommandPath(), q)
 		}
 		return nil
