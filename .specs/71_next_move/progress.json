@@ -3,7 +3,7 @@
   "spec_id": "71",
   "spec_name": "next_move",
   "schema_version": 3,
-  "updated_at": "2027-01-01T09:20:04Z",
+  "updated_at": "2027-01-01T09:22:42Z",
   "activation": {
     "profile": "full",
     "intent_hash": "f70b8828e32cb7763bc647a53afad18442d07c34ada27b5f76dba57097f690f3",
@@ -742,7 +742,125 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "started_from": "96c3d762893985daa07b83aee0fc6abffefcaaea",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestInbox_SendsAParameterForEachFlagGiven",
+              "failed": {
+                "at": "2027-01-01T09:20:16Z",
+                "tree": "73246c73c52f8a29b571c4676a26df9304b46c71",
+                "commit": "96c3d762893985daa07b83aee0fc6abffefcaaea",
+                "patch": "e52bdc1279aee7d2a2e8d8582a7f2a00fca983b6edab09f9f31dc4ed6dcd4fc2"
+              },
+              "passed": {
+                "at": "2027-01-01T09:22:40Z",
+                "tree": "c269c9be88614aa8d67cccffa3e1c3270d9565be"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/inbox_test.go",
+              "red": "43baa953f484d19b02136cedeb3a441f0a9727682af649e8da511d9785f19233"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestInbox_RefusesABadCommandLineBeforeAnyRequest",
+              "failed": {
+                "at": "2027-01-01T09:20:16Z",
+                "tree": "73246c73c52f8a29b571c4676a26df9304b46c71",
+                "commit": "96c3d762893985daa07b83aee0fc6abffefcaaea",
+                "patch": "e52bdc1279aee7d2a2e8d8582a7f2a00fca983b6edab09f9f31dc4ed6dcd4fc2"
+              },
+              "passed": {
+                "at": "2027-01-01T09:22:40Z",
+                "tree": "c269c9be88614aa8d67cccffa3e1c3270d9565be"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/inbox_test.go",
+              "red": "43baa953f484d19b02136cedeb3a441f0a9727682af649e8da511d9785f19233"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestMCPList_PrintsTheDefaultSelectionAsTools",
+              "failed": {
+                "at": "2027-01-01T09:20:16Z",
+                "tree": "73246c73c52f8a29b571c4676a26df9304b46c71",
+                "commit": "96c3d762893985daa07b83aee0fc6abffefcaaea",
+                "patch": "e52bdc1279aee7d2a2e8d8582a7f2a00fca983b6edab09f9f31dc4ed6dcd4fc2"
+              },
+              "passed": {
+                "at": "2027-01-01T09:22:40Z",
+                "tree": "c269c9be88614aa8d67cccffa3e1c3270d9565be"
+              }
+            },
+            {
+              "test": "./internal/cli:TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly",
+              "failed": {
+                "at": "2027-01-01T09:20:16Z",
+                "tree": "73246c73c52f8a29b571c4676a26df9304b46c71",
+                "commit": "96c3d762893985daa07b83aee0fc6abffefcaaea",
+                "patch": "e52bdc1279aee7d2a2e8d8582a7f2a00fca983b6edab09f9f31dc4ed6dcd4fc2"
+              },
+              "passed": {
+                "at": "2027-01-01T09:22:40Z",
+                "tree": "c269c9be88614aa8d67cccffa3e1c3270d9565be"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/mcp_test.go",
+              "red": "ccfbcd3409ec87cb1c1e80d610f8615ba3221fc7a39f3697d4232ae5aa0b976b"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/cli.md",
+          "sha256": "b284d54e8b76f72df374f2c44801c1331f95bf9e9aaccfbbf7400059eb9c56c9"
+        },
+        {
+          "path": "internal/cli/inbox.go",
+          "absent": true
+        },
+        {
+          "path": "internal/cli/inbox_test.go",
+          "sha256": "43baa953f484d19b02136cedeb3a441f0a9727682af649e8da511d9785f19233"
+        },
+        {
+          "path": "internal/cli/mcp.go",
+          "sha256": "1539c9d9020ebb9421ea5b6f8c0fa7a5f528a6176dbd1cc58c53c1500cfa8ba5"
+        },
+        {
+          "path": "internal/cli/mcp_test.go",
+          "sha256": "ccfbcd3409ec87cb1c1e80d610f8615ba3221fc7a39f3697d4232ae5aa0b976b"
+        },
+        {
+          "path": "internal/cli/root.go",
+          "sha256": "d77dc231f19e8bec064c87a8a629a8db0deec1f1938214520a0fa4a5590a212f"
+        },
+        {
+          "path": "test/e2e/inbox_test.go",
+          "absent": true
+        }
+      ]
     },
     {
       "id": 5,

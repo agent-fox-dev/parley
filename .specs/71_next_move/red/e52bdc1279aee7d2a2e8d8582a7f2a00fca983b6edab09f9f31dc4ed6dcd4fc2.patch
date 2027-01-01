@@ -1,0 +1,93 @@
+diff --git a/internal/cli/inbox_test.go b/internal/cli/inbox_test.go
+new file mode 100644
+index 00000000..c322bd93
+--- /dev/null
++++ b/internal/cli/inbox_test.go
+@@ -0,0 +1,56 @@
++package cli
++
++import (
++	"net/http"
++	"net/url"
++	"slices"
++	"strings"
++	"testing"
++)
++
++// inboxPath is the route of what has a reason addressed to the caller.
++const inboxPath = "/api/v1/user/inbox"
++
++func TestInbox_SendsAParameterForEachFlagGiven(t *testing.T) {
++	t.Parallel()
++	hub := newStubHub(t).answer(http.MethodGet, inboxPath, http.StatusOK, hubAnswer)
++	for _, tt := range []struct {
++		args []string
++		want url.Values
++	}{
++		{nil, nil},
++		{
++			[]string{"--as", "author", "--as", "owner", "--workspace", "demo", "--session", "s1", "--now", "--limit", "10", "--cursor", "abc"},
++			url.Values{"as": {"author", "owner"}, "workspace": {"demo"}, "session_id": {"s1"}, "now": {"true"}, "limit": {"10"}, "cursor": {"abc"}},
++		},
++	} {
++		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
++			code, stdout, stderr, sent := runOnHub(t, hub, slices.Concat([]string{"inbox"}, tt.args)...)
++
++			wantResult(t, code, stdout, stderr, hubAnswer)
++			wantQuery(t, wantOnlyRequest(t, sent, http.MethodGet, inboxPath).query, tt.want)
++		})
++	}
++}
++
++func TestInbox_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
++	t.Parallel()
++	hub := newStubHub(t).answer(http.MethodGet, inboxPath, http.StatusOK, hubAnswer)
++	for _, tt := range []struct {
++		args []string
++		// says is what the message names.
++		says string
++	}{
++		{[]string{"--as", "author", "--as", "boss"}, "author or reviewer or approver or owner"},
++		{[]string{"demo"}, "inbox"},
++	} {
++		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
++			code, stdout, stderr, sent := runOnHub(t, hub, slices.Concat([]string{"inbox"}, tt.args)...)
++
++			wantClientFailure(t, code, stdout, stderr, "usage_error")
++			if !strings.Contains(stderr, tt.says) || len(sent) != 0 {
++				t.Errorf("stderr = %s with %d requests sent, want it to name %q and none sent", stderr, len(sent), tt.says)
++			}
++		})
++	}
++}
+diff --git a/internal/cli/mcp_test.go b/internal/cli/mcp_test.go
+index d65dd2e1..7447f508 100644
+--- a/internal/cli/mcp_test.go
++++ b/internal/cli/mcp_test.go
+@@ -201,7 +201,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	opts.stdin = untouchable{t}
+ 	tools := mcpList(t, opts, onHub(hub.URL, "--no-code-mode")...)
+ 
+-	defaults := []string{"activity", "change", "claim", "fork", "land", "sandbox", "scm"}
++	defaults := []string{"activity", "change", "claim", "fork", "inbox", "land", "sandbox", "scm"}
+ 	want := commandsOf(cmds, func(group string, c commandHelp) bool {
+ 		if c.Name == "sandbox shell" || c.Name == "fork clone" {
+ 			return false
+@@ -211,7 +211,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	if got := toolNames(tools); !slices.Equal(got, want) {
+ 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
+ 	}
+-	for _, name := range []string{"change_land", "change_review_requests", "scm_commit", "fork_create", "activity", "sandbox_exec", "workspace_get"} {
++	for _, name := range []string{"change_land", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+ 		toolNamed(t, tools, name)
+ 	}
+ 	if slices.Contains(toolNames(tools), "workspace_delete") {
+@@ -435,7 +435,7 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
+ 
+ func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
+ 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
+-	for _, name := range []string{"change_show", "change_review_requests", "scm_log", "activity", "workspace_get", "workspace_agent_list"} {
++	for _, name := range []string{"change_show", "change_review_requests", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
+ 		if !slices.Contains(names, name) {
+ 			t.Errorf("--read-only does not serve %s", name)
+ 		}
