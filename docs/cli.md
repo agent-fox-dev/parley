@@ -23,7 +23,7 @@ each section links to the part it drives.
 | [`parley fork`](#parley-fork) | A task fork, its token and optionally its sandbox |
 | [`parley scm`](#parley-scm) | Reading and writing a repository without a clone |
 | [`parley change`](#parley-change) | Opening, reading, reviewing, restacking and landing changes |
-| [`parley land` and `parley policy`](#parley-land-and-parley-policy) | Land attempts of a workspace and its landing policy |
+| [`parley land` and `parley policy`](#parley-land-and-parley-policy) | Land attempts of a workspace, whether its branches are good after them, and its landing policy |
 | [`parley inbox`](#parley-inbox) | Finding the changes in which you have to act |
 | [`parley activity` and `parley claim`](#parley-activity-and-parley-claim) | Seeing who else touches a set of paths, and announcing your own work |
 | [`parley patch` and `parley rebuild`](#parley-patch-and-parley-rebuild) | Carry-patch workspaces: patches, rebuilds, remembered resolutions |
@@ -1277,7 +1277,9 @@ reviewers and the checks have let it through.
 ## `parley land` and `parley policy`
 
 `parley land` reads the record of what was landed in a workspace: every
-land attempt, whichever change it belonged to. `parley policy` manages the
+land attempt, whichever change it belonged to. It also reports checks on
+the landed commits and shows whether a branch is
+[still good](api.md#is-the-branch-still-good) after them. `parley policy` manages the
 rules a change must meet before it lands: how many approvals and which
 checks, by default and for particular paths. Landing a change is
 [`parley change land`](#landing). These commands drive
@@ -1291,12 +1293,26 @@ parley land list demo --target main --since 2026-11-20T00:00:00Z
 # try a policy against a change before storing it
 parley policy evaluate demo --change 12 --policy-file policy.toml
 parley policy set demo --file policy.toml
+
+# a runner builds each commit that lands and reports the result
+parley events tail --workspace demo --types parley.change.land |
+  jq --unbuffered -r .metadata.landed_sha |
+  while read -r sha; do
+    if ./build "$sha"; then status=passed; else status=failed; fi
+    parley land check demo "$sha" build --status "$status"
+  done
+
+# is every branch good? exit 3 and name the red ones if not
+parley land health demo --fail-on-red
 ```
 
 | Command | What it does |
 |---|---|
 | `parley land list <slug>` | list the land attempts of a workspace, newest first |
 | `parley land show <slug> <land-id>` | show one land attempt |
+| `parley land check <slug> <sha> <name>` | report the result of a check on a commit of a branch |
+| `parley land checks <slug> <sha>` | list the results reported on a commit, by branch and name |
+| `parley land health <slug>` | show the state of each branch under the policy's `after_landing` rules, and which landed changes can have broken a red one |
 | `parley policy get <slug>` | show the landing policy, or an earlier revision |
 | `parley policy set <slug> --file <path>\|-` | replace the landing policy |
 | `parley policy evaluate <slug>` | show what a set of paths, or a change, would need to land; writes nothing |
@@ -1305,6 +1321,11 @@ parley policy set demo --file policy.toml
 |---|---|---|
 | `land list` | `--status <s>` | only attempts with this status; repeatable |
 | `land list` | `--target <branch>`, `--since <time>` | narrow by target branch or time (RFC 3339) |
+| `land check` | `--status pending\|passed\|failed` | required: the check's result |
+| `land check` | `--branch <branch>` | the branch the commit is on; default the workspace's default branch |
+| `land check` | `--summary <text>`, `--url <url>` | a short result and a link to the details |
+| `land checks`, `land health` | `--branch <branch>` | only this branch |
+| `land health` | `--fail-on-red` | exit `3` when a state in the answer is red; stderr names the branches. With `--limit` it sees only the page printed |
 | `policy get` | `--revision <n>` | one of the revisions the hub keeps |
 | `policy set` | `--file <path>\|-` | required: the policy document, from a file or stdin |
 | `policy set` | `--if-revision <n>` | replace only if the stored policy is still revision `<n>` |
@@ -2005,8 +2026,8 @@ not hold or cannot use:
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
 starts. A session may serve at most 150 tools. Every group that can be
-named, taken together, is 152 tools, so a session cannot have all of them;
-the default selection is 77.
+named, taken together, is 155 tools, so a session cannot have all of them;
+the default selection is 80.
 
 `change_review_requests` is served with the group `change`, by default and
 with `--read-only`. It takes no workspace, also in a session started with

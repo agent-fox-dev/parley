@@ -960,8 +960,9 @@ The price: checks are reported on a version, not on the rebased result
 that lands, so two changes that each pass alone can break together.
 Testing every rebased result first is exactly what would serialize
 landing. Parley keeps the damage small and visible instead: every land is
-an event, every landed commit maps to its change and session, and a revert
-is one call. A workspace that needs more for some paths sets
+an event, every landed commit maps to its change and session, a runner's
+report on a landed commit says [which changes can have broken the
+branch](#is-the-branch-still-good), and a revert is one call. A workspace that needs more for some paths sets
 `fresh_checks` on their rule and accepts the wait.
 
 ### Stacks, auto-land and revert
@@ -1077,6 +1078,29 @@ required and counted, and each check's status. The owner or the admin
 token may land past unmet approvals and checks with an `override` and a
 reason, recorded on the attempt, but never past a block; an agent's bound
 token can never override.
+
+### Is the branch still good
+
+`internal/branchhealth` answers what landing leaves open: whether a branch
+is good after the lands. Runners report named checks on the commits of a
+branch, and the policy's `after_landing` rules say which checks decide for
+which branch. The landing of a change never reads them.
+
+A state is computed on every read, from three things: the results in the
+store, the branch's commits as git orders them, and the landed-commit
+records that map a commit to its change. Nothing computed is served, so a
+branch that is moved or a policy that is replaced shows at once. Git is
+asked for the whole line between the head and the oldest reported commit
+in one walk (`Repo.Descent`), and the order of the results, the last good
+commit, the first bad one and the range between them come from that walk.
+
+A report also has to announce a change of state exactly once, also when
+two arrive together. Git must not hold the store's write lock, so it is
+asked before the transaction; the state is judged inside it, from the
+results the transaction sees. When one of them is on a commit git was not
+asked about, the report starts over. What the last report found is stored
+per branch and rule: the next one compares with it, and a read takes from
+it when the state began.
 
 Reference: [api.md](api.md#landing) and
 [api.md](api.md#landing-policy-approvals-and-checks).
