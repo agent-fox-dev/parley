@@ -1,6 +1,7 @@
 package obligation_test
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/identity"
+	"github.com/agent-fox-dev/parley/internal/obligation"
 )
 
 func TestReport_StoresAnOpenObligation(t *testing.T) {
@@ -271,4 +274,211 @@ func keysOf(items []map[string]any) string {
 		keys = append(keys, o["key"].(string))
 	}
 	return strings.Join(keys, " ")
+}
+
+func TestAnswer_RecordsWhatWasDone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.report(t, 1, "due", w.rev, map[string]any{})
+	w.report(t, 1, "not-due", w.rev, map[string]any{"from": 2})
+	author := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:write"}})
+	for _, tc := range []struct {
+		key, comment string
+		version      int64
+	}{{"due", "renamed", 1}, {"not-due", "will do", 1}, {"due", "renamed it all", 2}} {
+		if tc.version > w.version(t) {
+			w.pushed(t, "one", change.Credential{Type: change.CredentialPAT, ID: "another"})
+		}
+		status, got := w.send(t, http.MethodPost, 1, "/"+tc.key+"/answer", author, map[string]any{"comment": tc.comment})
+		if status != http.StatusOK || got["state"] != "answered" || got["decision"] != nil {
+			t.Fatalf("answer %s = %d %v, want 200 and answered", tc.key, status, got)
+		}
+		a := got["answer"].(map[string]any)
+		if a["comment"] != tc.comment || a["version"] != float64(tc.version) || a["by"].(map[string]any)["username"] != "dana" || a["at"] != got["updated_at"] {
+			t.Errorf("the answer of %s is %v, want %q on version %d by dana", tc.key, a, tc.comment, tc.version)
+		}
+	}
+}
+
+func TestDecide_IsForTheReporterAndTheOwner(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	wrote, wroteID := w.IssuePATID(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:read", "changes:approve"}})
+	w.pushed(t, "two", change.Credential{Type: change.CredentialPAT, ID: wroteID})
+	w.pushed(t, "two", change.Credential{Type: change.CredentialPAT, ID: "another"})
+	w.report(t, 2, "k", w.rev, map[string]any{})
+	w.answered(t, 2, "k")
+	before := w.obligation(t, 2, "k")
+	for _, action := range []string{"confirm", "dismiss"} {
+		for name, credential := range map[string]string{
+			"another assigned agent": w.sec, "a member": w.melKey, "the admin token": w.Token,
+			"the owner's token that pushed an earlier version": wrote,
+		} {
+			status, answer := w.send(t, http.MethodPost, 2, "/k/"+action, credential, map[string]any{"reason": "no"})
+			if action == "confirm" {
+				status, answer = w.send(t, http.MethodPost, 2, "/k/confirm", credential, nil)
+			}
+			wantRefusal(t, action+" by "+name, status, answer, "403 forbidden")
+		}
+	}
+	if got := w.obligation(t, 2, "k"); !reflect.DeepEqual(got, before) {
+		t.Errorf("the refused decisions left %v, want %v", got, before)
+	}
+
+	for i, tc := range []struct{ action, credential, by string }{
+		{"confirm", w.rev, "rev"}, {"confirm", w.danaKey, "dana"}, {"dismiss", w.rev, "rev"}, {"dismiss", w.danaKey, "dana"},
+	} {
+		key := fmt.Sprint("decided", i)
+		w.report(t, 2, key, w.rev, map[string]any{})
+		w.answered(t, 2, key)
+		var body, reason any
+		state := "confirmed"
+		if tc.action == "dismiss" {
+			body, reason, state = map[string]any{"reason": "it does not apply"}, "it does not apply", "dismissed"
+		}
+		status, got := w.send(t, http.MethodPost, 2, "/"+key+"/"+tc.action, tc.credential, body)
+		d, _ := got["decision"].(map[string]any)
+		if status != http.StatusOK || got["state"] != state || got["answer"] == nil || d["reason"] != reason || d["at"] != got["updated_at"] {
+			t.Fatalf("%s by %s = %d %v, want it %s with the reason %v", tc.action, tc.by, status, got, state, reason)
+		}
+		if by := d["by"].(map[string]any)["username"]; by != tc.by {
+			t.Errorf("the decision is by %v, want %s", by, tc.by)
+		}
+	}
+}
+
+func TestMove_RefusesAStateItDoesNotStartFrom(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	body := map[string]any{"answer": map[string]any{"comment": "x"}, "dismiss": map[string]any{"reason": "x"}}
+	for _, tc := range []struct{ state, action, want string }{
+		{"open", "confirm", "obligation_not_answered"},
+		{"confirmed", "confirm", "obligation_not_answered"},
+		{"dismissed", "confirm", "obligation_not_answered"},
+		{"confirmed", "answer", "obligation_decided"},
+		{"dismissed", "answer", "obligation_decided"},
+		{"confirmed", "dismiss", "obligation_decided"},
+		{"dismissed", "dismiss", "obligation_decided"},
+	} {
+		key := tc.state + "-" + tc.action
+		w.report(t, 1, key, w.danaKey, map[string]any{})
+		w.inState(t, key, tc.state)
+		before := w.obligation(t, 1, key)
+		status, answer := w.send(t, http.MethodPost, 1, "/"+key+"/"+tc.action, w.danaKey, body[tc.action])
+		wantRefusal(t, tc.action+" of one that is "+tc.state, status, answer, "409 "+tc.want)
+		if got := w.obligation(t, 1, key); !reflect.DeepEqual(got, before) {
+			t.Errorf("the refused %s left %v, want %v", tc.action, got, before)
+		}
+	}
+}
+
+func TestMove_RefusesWhatIsNotValid(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for number := range int64(2) {
+		w.report(t, number+1, "k", w.danaKey, map[string]any{})
+	}
+	w.landed(t, 2)
+	long := strings.Repeat("x", 2001)
+	for _, tc := range []struct {
+		number int64
+		path   string
+		body   any
+		want   string
+	}{
+		{1, "/none/answer", map[string]any{"comment": "x"}, "404 obligation_not_found"},
+		{1, "/none/confirm", nil, "404 obligation_not_found"},
+		{1, "/none/dismiss", map[string]any{"reason": "x"}, "404 obligation_not_found"},
+		{1, "/k/answer", map[string]any{}, "400 invalid_request"},
+		{1, "/k/answer", map[string]any{"comment": ""}, "400 invalid_request"},
+		{1, "/k/answer", map[string]any{"comment": long}, "400 invalid_request"},
+		{1, "/k/dismiss", map[string]any{}, "400 invalid_request"},
+		{1, "/k/dismiss", map[string]any{"reason": long}, "400 invalid_request"},
+		{1, "/k/dismiss", map[string]any{"comment": "x"}, "400 invalid_request"},
+		{2, "/k/answer", map[string]any{"comment": "x"}, "409 change_closed"},
+		{2, "/k/confirm", nil, "409 change_closed"},
+		{2, "/k/dismiss", map[string]any{"reason": "x"}, "409 change_closed"},
+		{99, "/k/confirm", nil, "404 change_not_found"},
+	} {
+		status, answer := w.send(t, http.MethodPost, tc.number, tc.path, w.danaKey, tc.body)
+		wantRefusal(t, fmt.Sprintf("POST %s on %d with %.40v", tc.path, tc.number, tc.body), status, answer, tc.want)
+	}
+	if status, answer := w.send(t, http.MethodPost, 1, "/k/answer", w.melKey, map[string]any{"comment": "x"}); status != http.StatusForbidden {
+		t.Errorf("an answer of a member who may not edit the change = %d %v, want 403", status, answer)
+	}
+	if got := w.obligation(t, 1, "k"); got["state"] != "open" {
+		t.Errorf("the refused requests left %v, want it open", got)
+	}
+}
+
+func TestObligation_WritesOneEventPerMove(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const secret = "the text stays in the hub"
+	said := map[string]any{"comment": secret}
+	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret, "from": 2})
+	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret, "from": 2})
+	w.moved(t, 1, "k/answer", w.danaKey, said)
+	w.moved(t, 1, "k/confirm", w.rev, nil)
+	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret})
+	w.moved(t, 1, "k/dismiss", w.rev, map[string]any{"reason": secret})
+	want := []string{
+		"1 k open false 2 by pat", "1 k answered false 2 by api_key", "1 k confirmed false 2 by pat",
+		"1 k open true <nil> by pat", "1 k dismissed true <nil> by pat",
+	}
+	if got := w.written(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+	recs, _, err := w.events.ReadAfter(context.Background(), 0, 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.Type == obligation.EventObligation && strings.Contains(string(r.Metadata), secret) {
+			t.Errorf("the event %s has the text", r.Metadata)
+		}
+	}
+
+	w.gate.fail.Store(true)
+	before := w.obligation(t, 1, "k")
+	if status, answer := w.send(t, http.MethodPut, 1, "/k", w.rev, map[string]any{"instruction": "other"}); status != http.StatusInternalServerError {
+		t.Errorf("a report whose event is not written = %d %v, want 500", status, answer)
+	}
+	if got := w.obligation(t, 1, "k"); !reflect.DeepEqual(got, before) {
+		t.Errorf("the report whose event was not written left %v, want %v", got, before)
+	}
+}
+
+func TestObligation_AForkTokenListsAndAnswersItsOwnChange(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.report(t, 1, "k", w.danaKey, map[string]any{})
+	w.report(t, 3, "k", w.danaKey, map[string]any{})
+	token := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Workspace: "api--f1",
+		Permissions: []string{"changes:read", "changes:write", "changes:approve"}})
+	for _, tc := range []struct {
+		method string
+		number int64
+		path   string
+		body   any
+		want   string
+	}{
+		{http.MethodGet, 3, "", nil, "200"},
+		{http.MethodPost, 3, "/k/answer", map[string]any{"comment": "x"}, "200"},
+		{http.MethodGet, 1, "", nil, "404 change_not_found"},
+		{http.MethodPost, 1, "/k/answer", map[string]any{"comment": "x"}, "404 change_not_found"},
+		{http.MethodPut, 3, "/other", map[string]any{"instruction": "x"}, "403 token_bound"},
+		{http.MethodPost, 3, "/k/confirm", nil, "403 token_bound"},
+		{http.MethodPost, 3, "/k/dismiss", map[string]any{"reason": "x"}, "403 token_bound"},
+	} {
+		status, answer := w.send(t, tc.method, tc.number, tc.path, token, tc.body)
+		if tc.want != "200" {
+			wantRefusal(t, fmt.Sprint(tc.method, " ", tc.number, tc.path), status, answer, tc.want)
+		} else if status != http.StatusOK {
+			t.Errorf("%s %d%s = %d %v, want 200", tc.method, tc.number, tc.path, status, answer)
+		}
+	}
+	if got := w.obligation(t, 3, "k"); got["state"] != "answered" {
+		t.Errorf("the obligation of the fork's change is %v, want it answered", got)
+	}
 }

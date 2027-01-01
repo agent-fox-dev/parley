@@ -1,0 +1,680 @@
+diff --git a/internal/access/guard_test.go b/internal/access/guard_test.go
+index 1b11ed70..3f2252d0 100644
+--- a/internal/access/guard_test.go
++++ b/internal/access/guard_test.go
+@@ -44,6 +44,8 @@ var contributorRoutes = []route{
+ 	{http.MethodGet, "/changes/:number/conflict/file", "/changes/7/conflict/file"},
+ 	{http.MethodGet, "/changes/:number/approvals", "/changes/7/approvals"},
+ 	{http.MethodGet, "/changes/:number/checks", "/changes/7/checks"},
++	{http.MethodGet, "/changes/:number/obligations", "/changes/7/obligations"},
++	{http.MethodPost, "/changes/:number/obligations/:key/answer", "/changes/7/obligations/k/answer"},
+ 	{http.MethodGet, "/policy", "/policy"},
+ 	{http.MethodPost, "/policy/evaluate", "/policy/evaluate"},
+ 	{http.MethodGet, "/activity", "/activity"},
+@@ -60,6 +62,9 @@ var parentOnlyRoutes = []route{
+ 	{http.MethodPost, "/changes/:number/approvals", "/changes/7/approvals"},
+ 	{http.MethodDelete, "/changes/:number/approvals/:id", "/changes/7/approvals/a1"},
+ 	{http.MethodPut, "/changes/:number/checks/:name", "/changes/7/checks/ci"},
++	{http.MethodPut, "/changes/:number/obligations/:key", "/changes/7/obligations/k"},
++	{http.MethodPost, "/changes/:number/obligations/:key/confirm", "/changes/7/obligations/k/confirm"},
++	{http.MethodPost, "/changes/:number/obligations/:key/dismiss", "/changes/7/obligations/k/dismiss"},
+ 	{http.MethodPost, "/changes/:number/revert", "/changes/7/revert"},
+ 	{http.MethodPost, "/claims", "/claims"},
+ 	{http.MethodPatch, "/claims/:id", "/claims/c1"},
+diff --git a/internal/hub/obligation.go b/internal/hub/obligation.go
+index 92d97fbc..eac5b90a 100644
+--- a/internal/hub/obligation.go
++++ b/internal/hub/obligation.go
+@@ -13,7 +13,7 @@ const obligationsHook = "obligations"
+ // composeObligations adds what a change must account for before it lands:
+ // the schema, the routes, whose scope, binding and access the shared checks
+ // decide, and the component, bound in a start hook to the store, to the
+-// change component and to the hub's clock. The teardown of a workspace
++// change component, to the event log and to the hub's clock. The teardown of a workspace
+ // deletes its obligations in the delete's transaction
+ // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
+ //
+@@ -27,7 +27,7 @@ func composeObligations(c *Composition) {
+ 	}
+ 	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
+ 	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
+-		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Now: rt.Now}
++		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now}
+ 		for _, adjust := range c.obligationAdjusters {
+ 			adjust(&d)
+ 		}
+diff --git a/internal/obligation/component.go b/internal/obligation/component.go
+index e64df92d..782a17b0 100644
+--- a/internal/obligation/component.go
++++ b/internal/obligation/component.go
+@@ -13,23 +13,33 @@ import (
+ 	"time"
+ 
+ 	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/event"
+ 	"github.com/agent-fox-dev/parley/internal/store"
+ )
+ 
+ // Changes reads the changes the obligations are on and come from.
+ type Changes interface {
+ 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
++	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
+ 	// RequestedChange is the change a request names, confined to what its
+ 	// token may see.
+ 	RequestedChange(r *http.Request) (change.Change, error)
+ }
+ 
++// Events takes the component's events in the caller's transaction, which an
++// error from it rolls back.
++type Events interface {
++	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
++}
++
+ // Deps are what the component works with.
+ type Deps struct {
+ 	// Store is the hub's store, which holds the obligations.
+ 	Store *store.Store
+ 	// Changes reads the changes.
+ 	Changes Changes
++	// Events takes the events.
++	Events Events
+ 	// Now is the hub's clock; nil is time.Now.
+ 	Now func() time.Time
+ }
+diff --git a/internal/obligation/decide.go b/internal/obligation/decide.go
+new file mode 100644
+index 00000000..dfc01f04
+--- /dev/null
++++ b/internal/obligation/decide.go
+@@ -0,0 +1,167 @@
++package obligation
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"net/http"
++	"strconv"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/server"
++)
++
++// EventObligation is the event of every obligation that is reported, moves
++// to another state or becomes due.
++const EventObligation = "parley.change.obligation"
++
++// step is what one of the routes that move an obligation does with it.
++type step struct {
++	// member is the text the body must have, "" for a route without one.
++	member string
++	// author says that the caller must be one who may edit the change; else
++	// it must be one who may decide on the obligation.
++	author bool
++	// from are the states it moves an obligation out of, and refusal the
++	// error_type for the others.
++	from    []string
++	refusal string
++	// apply moves o, which is on a change whose current version is version.
++	apply func(o *stored, text string, version int64, by policy.Writer, at time.Time)
++}
++
++// answerObligation records what the author's side did.
++func (c *Component) answerObligation(w http.ResponseWriter, r *http.Request) error {
++	return c.move(w, r, step{member: "comment", author: true, from: []string{stateOpen, stateAnswered}, refusal: "obligation_decided",
++		apply: func(o *stored, text string, version int64, by policy.Writer, at time.Time) {
++			o.State, o.Answer = stateAnswered, &answer{Comment: text, Version: version, By: by, At: at}
++		}})
++}
++
++// confirmObligation records that the answer is enough.
++func (c *Component) confirmObligation(w http.ResponseWriter, r *http.Request) error {
++	return c.move(w, r, step{from: []string{stateAnswered}, refusal: "obligation_not_answered",
++		apply: func(o *stored, _ string, _ int64, by policy.Writer, at time.Time) {
++			o.State, o.Decision = stateConfirmed, &decision{By: &by, At: at}
++		}})
++}
++
++// dismissObligation records that the obligation does not apply.
++func (c *Component) dismissObligation(w http.ResponseWriter, r *http.Request) error {
++	return c.move(w, r, step{member: "reason", from: []string{stateOpen, stateAnswered}, refusal: "obligation_decided",
++		apply: func(o *stored, text string, _ int64, by policy.Writer, at time.Time) {
++			o.State, o.Decision = stateDismissed, &decision{By: &by, Reason: &text, At: at}
++		}})
++}
++
++// move applies s to the obligation the request names and answers it. The
++// refusals come in this order: a change the workspace does not have, for an
++// answer a caller who may not edit it, a body that is not valid, an
++// archived workspace, a closed change, a key that names no obligation, for
++// a decision a caller who may not decide, and a state s does not move. What
++// is stored and its event are written in one store transaction.
++func (c *Component) move(w http.ResponseWriter, r *http.Request, s step) error {
++	ctx, key := r.Context(), server.Param(r, "key")
++	p, _ := identity.PrincipalOf(ctx)
++	found, err := c.deps.Changes.RequestedChange(r)
++	if err != nil {
++		return err
++	}
++	if s.author {
++		if err := change.AuthorizeModify(r, found); err != nil {
++			return err
++		}
++	}
++	var said string
++	if s.member != "" {
++		body, err := readBody(r, s.member)
++		if err != nil {
++			return err
++		}
++		if said, err = text(body, s.member); err != nil {
++			return err
++		}
++	}
++	var answered object
++	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++		ch, err := c.writable(ctx, tx, found.WorkspaceSlug, found.Number)
++		if err != nil {
++			return err
++		}
++		o, exists, err := readKey(ctx, tx, ch.WorkspaceSlug, ch.Number, key)
++		if err != nil {
++			return err
++		}
++		if !exists {
++			return server.NewError("obligation_not_found", http.StatusNotFound, fmt.Sprintf("%s has no obligation %q", ch.Ref, key))
++		}
++		if !s.author {
++			if err := c.mayDecide(ctx, tx, r, p, ch, o); err != nil {
++				return err
++			}
++		}
++		if !o.in(s.from...) {
++			return server.NewError(s.refusal, http.StatusConflict, fmt.Sprintf("the obligation %q of %s is %s", key, ch.Ref, o.State))
++		}
++		due, err := c.sourcesOf(tx, ch.WorkspaceSlug).due(ctx, o)
++		if err != nil {
++			return err
++		}
++		o.UpdatedAt = c.deps.Now().UTC()
++		s.apply(&o, said, ch.Version, policy.WriterOf(p), o.UpdatedAt)
++		if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
++			return err
++		}
++		answered = objectOf(o, due)
++		return nil
++	})
++	if err != nil {
++		return err
++	}
++	server.WriteJSON(w, http.StatusOK, answered)
++	return nil
++}
++
++// mayDecide refuses the caller p of r the decision on o unless they
++// reported it or own the workspace, and did not write the code it is about:
++// a credential that created a version of the change does not say that the
++// change is good enough.
++func (c *Component) mayDecide(ctx context.Context, tx *sql.Tx, r *http.Request, p identity.Principal, ch change.Change, o stored) error {
++	d, _ := access.DecisionOf(r)
++	if p.User == nil || d.Level != access.LevelOwner && *o.ReportedBy.ActorID != p.User.ID {
++		return server.Forbidden("only the obligation's reporter and the workspace's owner decide on it")
++	}
++	versions, err := c.deps.Changes.ReadVersions(ctx, tx, ch.WorkspaceSlug, ch.Number)
++	if err != nil {
++		return err
++	}
++	if policy.CreatedVersion(versions, ch.Version, p.User.ID, change.CallerOf(p).Credential) {
++		return server.Forbidden(fmt.Sprintf("the credential created a version of %s, and who wrote the change does not decide on its obligations", ch.Ref))
++	}
++	return nil
++}
++
++// store writes o, an obligation on ch, and its event in tx. The event does
++// not have the text of the instruction, the answer or the reason. by is who
++// wrote it, nil for the hub.
++func (c *Component) store(ctx context.Context, tx *sql.Tx, ch change.Change, o stored, due bool, by *identity.Principal) error {
++	if err := write(ctx, tx, o); err != nil {
++		return err
++	}
++	in := event.Input{
++		Type: EventObligation, Workspace: &ch.WorkspaceSlug, ActorType: event.ActorSystem,
++		ResourceType: "change", ResourceID: strconv.FormatInt(ch.Number, 10),
++		Metadata: map[string]any{"number": ch.Number, "ref": ch.Ref, "version": ch.Version, "key": o.Key, "state": o.State, "due": due, "from": o.From},
++	}
++	if by != nil {
++		w := policy.WriterOf(*by)
++		in.ActorType, in.ActorID = w.ActorType, w.ActorID
++	}
++	_, err := c.deps.Events.Emit(ctx, tx, in)
++	return err
++}
+diff --git a/internal/obligation/helpers_test.go b/internal/obligation/helpers_test.go
+index c837e479..87f38daf 100644
+--- a/internal/obligation/helpers_test.go
++++ b/internal/obligation/helpers_test.go
+@@ -4,9 +4,11 @@ import (
+ 	"context"
+ 	"database/sql"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
+ 	"net/http"
+ 	"os"
++	"sync/atomic"
+ 	"testing"
+ 	"time"
+ 
+@@ -18,6 +20,7 @@ import (
+ 	"github.com/agent-fox-dev/parley/internal/hub"
+ 	"github.com/agent-fox-dev/parley/internal/hubtest"
+ 	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/obligation"
+ 	"github.com/agent-fox-dev/parley/internal/workspace"
+ )
+ 
+@@ -35,9 +38,11 @@ func TestMain(m *testing.M) {
+ // by dana from api, and change 3 from the fork.
+ type world struct {
+ 	*hubtest.Hub
+-	events             *event.Component
+-	workspaces         *workspace.Service
+-	changes            *change.Component
++	events     *event.Component
++	workspaces *workspace.Service
++	changes    *change.Component
++	// gate is the component's event writer.
++	gate               *gate
+ 	org, dana          string
+ 	danaKey, melKey    string
+ 	revID              string
+@@ -48,9 +53,10 @@ type world struct {
+ // newWorld starts the world.
+ func newWorld(t *testing.T) *world {
+ 	t.Helper()
+-	w := &world{}
++	w := &world{gate: &gate{}}
+ 	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
+ 		w.events, w.workspaces, w.changes = c.Events(), c.Workspaces(), c.Changes()
++		c.AdjustObligations(func(d *obligation.Deps) { w.gate.Events, d.Events = d.Events, w.gate })
+ 	}})
+ 	w.org = w.CreateOrg(t, "o1")
+ 	w.dana = w.CreateUser(t, "dana")
+@@ -228,3 +234,79 @@ func wantRefusal(t *testing.T, what string, status int, answer map[string]any, w
+ 		t.Errorf("%s = %s (%v), want %s", what, got, e["message"], want)
+ 	}
+ }
++
++// gate passes the component's events on, and refuses them while fail is
++// set, as a log that cannot be written.
++type gate struct {
++	obligation.Events
++	fail atomic.Bool
++}
++
++func (g *gate) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error) {
++	if g.fail.Load() {
++		return event.Record{}, errors.New("the event log is full")
++	}
++	return g.Events.Emit(ctx, tx, in)
++}
++
++// written are the events of obligations, oldest first, each as
++// "<number> <key> <state> <due> <from> by <actor type>".
++func (w *world) written(t *testing.T) []string {
++	t.Helper()
++	recs, _, err := w.events.ReadAfter(context.Background(), 0, 100000)
++	if err != nil {
++		t.Fatal(err)
++	}
++	out := []string{}
++	for _, r := range recs {
++		if r.Type != obligation.EventObligation {
++			continue
++		}
++		var m map[string]any
++		if err := json.Unmarshal(r.Metadata, &m); err != nil {
++			t.Fatal(err)
++		}
++		if m["ref"] != change.Ref("api", int64(m["number"].(float64))) || m["version"] == nil || len(m) != 7 || r.ResourceID != fmt.Sprint(m["number"]) {
++			t.Errorf("an obligation's event has %v of the change %s, want seven members and that change", m, r.ResourceID)
++		}
++		out = append(out, fmt.Sprint(m["number"], " ", m["key"], " ", m["state"], " ", m["due"], " ", m["from"], " by ", r.ActorType))
++	}
++	return out
++}
++
++// moved posts to path of the change number and fails the test unless it is
++// done.
++func (w *world) moved(t *testing.T, number int64, path, credential string, body any) {
++	t.Helper()
++	if status, answer := w.send(t, http.MethodPost, number, "/"+path, credential, body); status != http.StatusOK {
++		t.Fatalf("POST %s of %d = %d %v, want 200", path, number, status, answer)
++	}
++}
++
++// answered answers the obligation key of the change number, as dana.
++func (w *world) answered(t *testing.T, number int64, key string) {
++	t.Helper()
++	w.moved(t, number, key+"/answer", w.danaKey, map[string]any{"comment": "done"})
++}
++
++// version is the current version of change 1.
++func (w *world) version(t *testing.T) int64 {
++	t.Helper()
++	ch, err := w.changes.ReadChange(context.Background(), nil, "api", 1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return ch.Version
++}
++
++// pushed records a new commit on branch of api as the next version of its
++// change, pushed by dana with the credential.
++func (w *world) pushed(t *testing.T, branch string, cred change.Credential) {
++	t.Helper()
++	tip := gitrepotest.Refs(t, w.api, "refs/heads/")[branch]
++	head := gitrepotest.CommitOn(t, w.api, branch, tip, "more", map[string]string{branch: tip})
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: branch, Head: head, Kind: change.KindPush, Caller: w.caller(cred)})
++		return err
++	})
++}
+diff --git a/internal/obligation/routes.go b/internal/obligation/routes.go
+index de774108..4c5cbae3 100644
+--- a/internal/obligation/routes.go
++++ b/internal/obligation/routes.go
+@@ -31,9 +31,11 @@ const (
+ // hubPrefix starts the keys that are kept for the hub.
+ const hubPrefix = "parley."
+ 
+-// Routes are the component's routes. Reporting is a judgement about the
+-// change, so it needs the scope of a verdict, and read access: a review
+-// agent cannot write the workspace.
++// Routes are the component's routes. Reporting and deciding are judgements
++// about the change, so they need the scope of a verdict, and read access: a
++// review agent cannot write the workspace. The list and the answer are in
++// the contributor table of internal/access: an agent in a task fork works
++// off what its own change owes and decides nothing.
+ func (c *Component) Routes() []server.Route {
+ 	const pattern = "/workspaces/:slug/changes/:number/obligations"
+ 	read := map[string]string{access.MarkNeed: string(access.NeedRead)}
+@@ -150,7 +152,7 @@ func (c *Component) putObligation(w http.ResponseWriter, r *http.Request) error
+ 			o.Instruction, o.From, o.Paths = report.Instruction, report.From, report.Paths
+ 			o.State, o.Answer, o.Decision, o.DueTold, o.UpdatedAt = stateOpen, nil, nil, due, now
+ 			o.ReportedBy, o.ByAgent = policy.WriterOf(p), p.User.Kind == identity.KindAgent
+-			if err := write(ctx, tx, o); err != nil {
++			if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
+ 				return err
+ 			}
+ 		}
+diff --git a/internal/obligation/routes_test.go b/internal/obligation/routes_test.go
+index 7b13e833..2ba57017 100644
+--- a/internal/obligation/routes_test.go
++++ b/internal/obligation/routes_test.go
+@@ -1,6 +1,7 @@
+ package obligation_test
+ 
+ import (
++	"context"
+ 	"fmt"
+ 	"maps"
+ 	"net/http"
+@@ -9,7 +10,9 @@ import (
+ 	"sync"
+ 	"testing"
+ 
++	"github.com/agent-fox-dev/parley/internal/change"
+ 	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/obligation"
+ )
+ 
+ func TestReport_StoresAnOpenObligation(t *testing.T) {
+@@ -272,3 +275,210 @@ func keysOf(items []map[string]any) string {
+ 	}
+ 	return strings.Join(keys, " ")
+ }
++
++func TestAnswer_RecordsWhatWasDone(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, 1, "due", w.rev, map[string]any{})
++	w.report(t, 1, "not-due", w.rev, map[string]any{"from": 2})
++	author := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:write"}})
++	for _, tc := range []struct {
++		key, comment string
++		version      int64
++	}{{"due", "renamed", 1}, {"not-due", "will do", 1}, {"due", "renamed it all", 2}} {
++		if tc.version > w.version(t) {
++			w.pushed(t, "one", change.Credential{Type: change.CredentialPAT, ID: "another"})
++		}
++		status, got := w.send(t, http.MethodPost, 1, "/"+tc.key+"/answer", author, map[string]any{"comment": tc.comment})
++		if status != http.StatusOK || got["state"] != "answered" || got["decision"] != nil {
++			t.Fatalf("answer %s = %d %v, want 200 and answered", tc.key, status, got)
++		}
++		a := got["answer"].(map[string]any)
++		if a["comment"] != tc.comment || a["version"] != float64(tc.version) || a["by"].(map[string]any)["username"] != "dana" || a["at"] != got["updated_at"] {
++			t.Errorf("the answer of %s is %v, want %q on version %d by dana", tc.key, a, tc.comment, tc.version)
++		}
++	}
++}
++
++func TestDecide_IsForTheReporterAndTheOwner(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	wrote, wroteID := w.IssuePATID(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:read", "changes:approve"}})
++	w.pushed(t, "two", change.Credential{Type: change.CredentialPAT, ID: wroteID})
++	w.pushed(t, "two", change.Credential{Type: change.CredentialPAT, ID: "another"})
++	w.report(t, 2, "k", w.rev, map[string]any{})
++	w.answered(t, 2, "k")
++	before := w.obligation(t, 2, "k")
++	for _, action := range []string{"confirm", "dismiss"} {
++		for name, credential := range map[string]string{
++			"another assigned agent": w.sec, "a member": w.melKey, "the admin token": w.Token,
++			"the owner's token that pushed an earlier version": wrote,
++		} {
++			status, answer := w.send(t, http.MethodPost, 2, "/k/"+action, credential, map[string]any{"reason": "no"})
++			if action == "confirm" {
++				status, answer = w.send(t, http.MethodPost, 2, "/k/confirm", credential, nil)
++			}
++			wantRefusal(t, action+" by "+name, status, answer, "403 forbidden")
++		}
++	}
++	if got := w.obligation(t, 2, "k"); !reflect.DeepEqual(got, before) {
++		t.Errorf("the refused decisions left %v, want %v", got, before)
++	}
++
++	for i, tc := range []struct{ action, credential, by string }{
++		{"confirm", w.rev, "rev"}, {"confirm", w.danaKey, "dana"}, {"dismiss", w.rev, "rev"}, {"dismiss", w.danaKey, "dana"},
++	} {
++		key := fmt.Sprint("decided", i)
++		w.report(t, 2, key, w.rev, map[string]any{})
++		w.answered(t, 2, key)
++		var body, reason any
++		state := "confirmed"
++		if tc.action == "dismiss" {
++			body, reason, state = map[string]any{"reason": "it does not apply"}, "it does not apply", "dismissed"
++		}
++		status, got := w.send(t, http.MethodPost, 2, "/"+key+"/"+tc.action, tc.credential, body)
++		d, _ := got["decision"].(map[string]any)
++		if status != http.StatusOK || got["state"] != state || got["answer"] == nil || d["reason"] != reason || d["at"] != got["updated_at"] {
++			t.Fatalf("%s by %s = %d %v, want it %s with the reason %v", tc.action, tc.by, status, got, state, reason)
++		}
++		if by := d["by"].(map[string]any)["username"]; by != tc.by {
++			t.Errorf("the decision is by %v, want %s", by, tc.by)
++		}
++	}
++}
++
++func TestMove_RefusesAStateItDoesNotStartFrom(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	body := map[string]any{"answer": map[string]any{"comment": "x"}, "dismiss": map[string]any{"reason": "x"}}
++	for _, tc := range []struct{ state, action, want string }{
++		{"open", "confirm", "obligation_not_answered"},
++		{"confirmed", "confirm", "obligation_not_answered"},
++		{"dismissed", "confirm", "obligation_not_answered"},
++		{"confirmed", "answer", "obligation_decided"},
++		{"dismissed", "answer", "obligation_decided"},
++		{"confirmed", "dismiss", "obligation_decided"},
++		{"dismissed", "dismiss", "obligation_decided"},
++	} {
++		key := tc.state + "-" + tc.action
++		w.report(t, 1, key, w.danaKey, map[string]any{})
++		w.inState(t, key, tc.state)
++		before := w.obligation(t, 1, key)
++		status, answer := w.send(t, http.MethodPost, 1, "/"+key+"/"+tc.action, w.danaKey, body[tc.action])
++		wantRefusal(t, tc.action+" of one that is "+tc.state, status, answer, "409 "+tc.want)
++		if got := w.obligation(t, 1, key); !reflect.DeepEqual(got, before) {
++			t.Errorf("the refused %s left %v, want %v", tc.action, got, before)
++		}
++	}
++}
++
++func TestMove_RefusesWhatIsNotValid(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for number := range int64(2) {
++		w.report(t, number+1, "k", w.danaKey, map[string]any{})
++	}
++	w.landed(t, 2)
++	long := strings.Repeat("x", 2001)
++	for _, tc := range []struct {
++		number int64
++		path   string
++		body   any
++		want   string
++	}{
++		{1, "/none/answer", map[string]any{"comment": "x"}, "404 obligation_not_found"},
++		{1, "/none/confirm", nil, "404 obligation_not_found"},
++		{1, "/none/dismiss", map[string]any{"reason": "x"}, "404 obligation_not_found"},
++		{1, "/k/answer", map[string]any{}, "400 invalid_request"},
++		{1, "/k/answer", map[string]any{"comment": ""}, "400 invalid_request"},
++		{1, "/k/answer", map[string]any{"comment": long}, "400 invalid_request"},
++		{1, "/k/dismiss", map[string]any{}, "400 invalid_request"},
++		{1, "/k/dismiss", map[string]any{"reason": long}, "400 invalid_request"},
++		{1, "/k/dismiss", map[string]any{"comment": "x"}, "400 invalid_request"},
++		{2, "/k/answer", map[string]any{"comment": "x"}, "409 change_closed"},
++		{2, "/k/confirm", nil, "409 change_closed"},
++		{2, "/k/dismiss", map[string]any{"reason": "x"}, "409 change_closed"},
++		{99, "/k/confirm", nil, "404 change_not_found"},
++	} {
++		status, answer := w.send(t, http.MethodPost, tc.number, tc.path, w.danaKey, tc.body)
++		wantRefusal(t, fmt.Sprintf("POST %s on %d with %.40v", tc.path, tc.number, tc.body), status, answer, tc.want)
++	}
++	if status, answer := w.send(t, http.MethodPost, 1, "/k/answer", w.melKey, map[string]any{"comment": "x"}); status != http.StatusForbidden {
++		t.Errorf("an answer of a member who may not edit the change = %d %v, want 403", status, answer)
++	}
++	if got := w.obligation(t, 1, "k"); got["state"] != "open" {
++		t.Errorf("the refused requests left %v, want it open", got)
++	}
++}
++
++func TestObligation_WritesOneEventPerMove(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	const secret = "the text stays in the hub"
++	said := map[string]any{"comment": secret}
++	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret, "from": 2})
++	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret, "from": 2})
++	w.moved(t, 1, "k/answer", w.danaKey, said)
++	w.moved(t, 1, "k/confirm", w.rev, nil)
++	w.report(t, 1, "k", w.rev, map[string]any{"instruction": secret})
++	w.moved(t, 1, "k/dismiss", w.rev, map[string]any{"reason": secret})
++	want := []string{
++		"1 k open false 2 by pat", "1 k answered false 2 by api_key", "1 k confirmed false 2 by pat",
++		"1 k open true <nil> by pat", "1 k dismissed true <nil> by pat",
++	}
++	if got := w.written(t); !reflect.DeepEqual(got, want) {
++		t.Errorf("the events are %q, want %q", got, want)
++	}
++	recs, _, err := w.events.ReadAfter(context.Background(), 0, 100000)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, r := range recs {
++		if r.Type == obligation.EventObligation && strings.Contains(string(r.Metadata), secret) {
++			t.Errorf("the event %s has the text", r.Metadata)
++		}
++	}
++
++	w.gate.fail.Store(true)
++	before := w.obligation(t, 1, "k")
++	if status, answer := w.send(t, http.MethodPut, 1, "/k", w.rev, map[string]any{"instruction": "other"}); status != http.StatusInternalServerError {
++		t.Errorf("a report whose event is not written = %d %v, want 500", status, answer)
++	}
++	if got := w.obligation(t, 1, "k"); !reflect.DeepEqual(got, before) {
++		t.Errorf("the report whose event was not written left %v, want %v", got, before)
++	}
++}
++
++func TestObligation_AForkTokenListsAndAnswersItsOwnChange(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, 1, "k", w.danaKey, map[string]any{})
++	w.report(t, 3, "k", w.danaKey, map[string]any{})
++	token := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Workspace: "api--f1",
++		Permissions: []string{"changes:read", "changes:write", "changes:approve"}})
++	for _, tc := range []struct {
++		method string
++		number int64
++		path   string
++		body   any
++		want   string
++	}{
++		{http.MethodGet, 3, "", nil, "200"},
++		{http.MethodPost, 3, "/k/answer", map[string]any{"comment": "x"}, "200"},
++		{http.MethodGet, 1, "", nil, "404 change_not_found"},
++		{http.MethodPost, 1, "/k/answer", map[string]any{"comment": "x"}, "404 change_not_found"},
++		{http.MethodPut, 3, "/other", map[string]any{"instruction": "x"}, "403 token_bound"},
++		{http.MethodPost, 3, "/k/confirm", nil, "403 token_bound"},
++		{http.MethodPost, 3, "/k/dismiss", map[string]any{"reason": "x"}, "403 token_bound"},
++	} {
++		status, answer := w.send(t, tc.method, tc.number, tc.path, token, tc.body)
++		if tc.want != "200" {
++			wantRefusal(t, fmt.Sprint(tc.method, " ", tc.number, tc.path), status, answer, tc.want)
++		} else if status != http.StatusOK {
++			t.Errorf("%s %d%s = %d %v, want 200", tc.method, tc.number, tc.path, status, answer)
++		}
++	}
++	if got := w.obligation(t, 3, "k"); got["state"] != "answered" {
++		t.Errorf("the obligation of the fork's change is %v, want it answered", got)
++	}
++}
+diff --git a/internal/obligation/store.go b/internal/obligation/store.go
+index c002c482..f71303ba 100644
+--- a/internal/obligation/store.go
++++ b/internal/obligation/store.go
+@@ -87,6 +87,9 @@ type stored struct {
+ 	CreatedAt, UpdatedAt time.Time
+ }
+ 
++// in reports whether o is in one of the states.
++func (o stored) in(states ...string) bool { return slices.Contains(states, o.State) }
++
+ // answer is what the author's side said was done, and the version that was
+ // current then.
+ type answer struct {
+diff --git a/internal/policy/counting.go b/internal/policy/counting.go
+index aa475544..530cf5f6 100644
+--- a/internal/policy/counting.go
++++ b/internal/policy/counting.go
+@@ -67,6 +67,13 @@ func isApprover(v verdict, approvers []string, pool approverPool) bool {
+ 	return false
+ }
+ 
++// CreatedVersion reports whether the credential of the user created a
++// version of versions numbered at or below version, by the rule that keeps
++// a verdict from counting: who wrote the code does not certify it.
++func CreatedVersion(versions []change.Version, version int64, user string, credential change.Credential) bool {
++	return createdUpTo(verdict{UserID: user, Credential: credential, Version: version}, creatorsOf(versions))
++}
++
+ // createdUpTo reports whether the credential of v created a version
+ // numbered at or below v's: a version created with a recorded credential
+ // excludes that credential, equal only in type and id; one with none

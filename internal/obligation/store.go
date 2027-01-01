@@ -87,6 +87,9 @@ type stored struct {
 	CreatedAt, UpdatedAt time.Time
 }
 
+// in reports whether o is in one of the states.
+func (o stored) in(states ...string) bool { return slices.Contains(states, o.State) }
+
 // answer is what the author's side said was done, and the version that was
 // current then.
 type answer struct {

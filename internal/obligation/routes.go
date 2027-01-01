@@ -31,9 +31,11 @@ const (
 // hubPrefix starts the keys that are kept for the hub.
 const hubPrefix = "parley."
 
-// Routes are the component's routes. Reporting is a judgement about the
-// change, so it needs the scope of a verdict, and read access: a review
-// agent cannot write the workspace.
+// Routes are the component's routes. Reporting and deciding are judgements
+// about the change, so they need the scope of a verdict, and read access: a
+// review agent cannot write the workspace. The list and the answer are in
+// the contributor table of internal/access: an agent in a task fork works
+// off what its own change owes and decides nothing.
 func (c *Component) Routes() []server.Route {
 	const pattern = "/workspaces/:slug/changes/:number/obligations"
 	read := map[string]string{access.MarkNeed: string(access.NeedRead)}
@@ -41,6 +43,12 @@ func (c *Component) Routes() []server.Route {
 		Method: http.MethodPut, Pattern: pattern + "/:key", Scope: "changes:approve", Marks: read, Handler: c.putObligation,
 	}, {
 		Method: http.MethodGet, Pattern: pattern, Scope: "changes:read", Marks: read, Handler: c.listObligations,
+	}, {
+		Method: http.MethodPost, Pattern: pattern + "/:key/answer", Scope: "changes:write", Marks: read, Handler: c.answerObligation,
+	}, {
+		Method: http.MethodPost, Pattern: pattern + "/:key/confirm", Scope: "changes:approve", Marks: read, Handler: c.confirmObligation,
+	}, {
+		Method: http.MethodPost, Pattern: pattern + "/:key/dismiss", Scope: "changes:approve", Marks: read, Handler: c.dismissObligation,
 	}}
 }
 
@@ -150,7 +158,7 @@ func (c *Component) putObligation(w http.ResponseWriter, r *http.Request) error 
 			o.Instruction, o.From, o.Paths = report.Instruction, report.From, report.Paths
 			o.State, o.Answer, o.Decision, o.DueTold, o.UpdatedAt = stateOpen, nil, nil, due, now
 			o.ReportedBy, o.ByAgent = policy.WriterOf(p), p.User.Kind == identity.KindAgent
-			if err := write(ctx, tx, o); err != nil {
+			if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
 				return err
 			}
 		}

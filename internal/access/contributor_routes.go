@@ -38,6 +38,8 @@ var contributorRoutes = []contributorRoute{
 	{http.MethodGet, "/changes/:number/conflict/file"},
 	{http.MethodGet, "/changes/:number/approvals"},
 	{http.MethodGet, "/changes/:number/checks"},
+	{http.MethodGet, "/changes/:number/obligations"},
+	{http.MethodPost, "/changes/:number/obligations/:key/answer"},
 	{http.MethodGet, "/policy"},
 	{http.MethodPost, "/policy/evaluate"},
 	{http.MethodGet, "/activity"},

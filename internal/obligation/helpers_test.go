@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
+	"github.com/agent-fox-dev/parley/internal/obligation"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -35,9 +38,11 @@ func TestMain(m *testing.M) {
 // by dana from api, and change 3 from the fork.
 type world struct {
 	*hubtest.Hub
-	events             *event.Component
-	workspaces         *workspace.Service
-	changes            *change.Component
+	events     *event.Component
+	workspaces *workspace.Service
+	changes    *change.Component
+	// gate is the component's event writer.
+	gate               *gate
 	org, dana          string
 	danaKey, melKey    string
 	revID              string
@@ -48,9 +53,10 @@ type world struct {
 // newWorld starts the world.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{}
+	w := &world{gate: &gate{}}
 	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
 		w.events, w.workspaces, w.changes = c.Events(), c.Workspaces(), c.Changes()
+		c.AdjustObligations(func(d *obligation.Deps) { w.gate.Events, d.Events = d.Events, w.gate })
 	}})
 	w.org = w.CreateOrg(t, "o1")
 	w.dana = w.CreateUser(t, "dana")
@@ -227,4 +233,80 @@ func wantRefusal(t *testing.T, what string, status int, answer map[string]any, w
 	if got := fmt.Sprint(status, " ", e["error_type"]); got != want {
 		t.Errorf("%s = %s (%v), want %s", what, got, e["message"], want)
 	}
+}
+
+// gate passes the component's events on, and refuses them while fail is
+// set, as a log that cannot be written.
+type gate struct {
+	obligation.Events
+	fail atomic.Bool
+}
+
+func (g *gate) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error) {
+	if g.fail.Load() {
+		return event.Record{}, errors.New("the event log is full")
+	}
+	return g.Events.Emit(ctx, tx, in)
+}
+
+// written are the events of obligations, oldest first, each as
+// "<number> <key> <state> <due> <from> by <actor type>".
+func (w *world) written(t *testing.T) []string {
+	t.Helper()
+	recs, _, err := w.events.ReadAfter(context.Background(), 0, 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, r := range recs {
+		if r.Type != obligation.EventObligation {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(r.Metadata, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m["ref"] != change.Ref("api", int64(m["number"].(float64))) || m["version"] == nil || len(m) != 7 || r.ResourceID != fmt.Sprint(m["number"]) {
+			t.Errorf("an obligation's event has %v of the change %s, want seven members and that change", m, r.ResourceID)
+		}
+		out = append(out, fmt.Sprint(m["number"], " ", m["key"], " ", m["state"], " ", m["due"], " ", m["from"], " by ", r.ActorType))
+	}
+	return out
+}
+
+// moved posts to path of the change number and fails the test unless it is
+// done.
+func (w *world) moved(t *testing.T, number int64, path, credential string, body any) {
+	t.Helper()
+	if status, answer := w.send(t, http.MethodPost, number, "/"+path, credential, body); status != http.StatusOK {
+		t.Fatalf("POST %s of %d = %d %v, want 200", path, number, status, answer)
+	}
+}
+
+// answered answers the obligation key of the change number, as dana.
+func (w *world) answered(t *testing.T, number int64, key string) {
+	t.Helper()
+	w.moved(t, number, key+"/answer", w.danaKey, map[string]any{"comment": "done"})
+}
+
+// version is the current version of change 1.
+func (w *world) version(t *testing.T) int64 {
+	t.Helper()
+	ch, err := w.changes.ReadChange(context.Background(), nil, "api", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch.Version
+}
+
+// pushed records a new commit on branch of api as the next version of its
+// change, pushed by dana with the credential.
+func (w *world) pushed(t *testing.T, branch string, cred change.Credential) {
+	t.Helper()
+	tip := gitrepotest.Refs(t, w.api, "refs/heads/")[branch]
+	head := gitrepotest.CommitOn(t, w.api, branch, tip, "more", map[string]string{branch: tip})
+	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := w.changes.RecordVersion(ctx, tx, change.VersionInput{Workspace: "api", Branch: branch, Head: head, Kind: change.KindPush, Caller: w.caller(cred)})
+		return err
+	})
 }

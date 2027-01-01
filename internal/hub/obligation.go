@@ -13,7 +13,7 @@ const obligationsHook = "obligations"
 // composeObligations adds what a change must account for before it lands:
 // the schema, the routes, whose scope, binding and access the shared checks
 // decide, and the component, bound in a start hook to the store, to the
-// change component and to the hub's clock. The teardown of a workspace
+// change component, to the event log and to the hub's clock. The teardown of a workspace
 // deletes its obligations in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
 //
@@ -27,7 +27,7 @@ func composeObligations(c *Composition) {
 	}
 	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
 	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
-		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Now: rt.Now}
+		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now}
 		for _, adjust := range c.obligationAdjusters {
 			adjust(&d)
 		}

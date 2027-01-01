@@ -13,15 +13,23 @@ import (
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // Changes reads the changes the obligations are on and come from.
 type Changes interface {
 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
+	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
 	// RequestedChange is the change a request names, confined to what its
 	// token may see.
 	RequestedChange(r *http.Request) (change.Change, error)
+}
+
+// Events takes the component's events in the caller's transaction, which an
+// error from it rolls back.
+type Events interface {
+	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
 }
 
 // Deps are what the component works with.
@@ -30,6 +38,8 @@ type Deps struct {
 	Store *store.Store
 	// Changes reads the changes.
 	Changes Changes
+	// Events takes the events.
+	Events Events
 	// Now is the hub's clock; nil is time.Now.
 	Now func() time.Time
 }
