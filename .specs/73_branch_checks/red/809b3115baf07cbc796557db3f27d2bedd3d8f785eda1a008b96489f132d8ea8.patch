@@ -1,0 +1,319 @@
+diff --git a/internal/cli/activity_test.go b/internal/cli/activity_test.go
+index 9675d395..2b3524ab 100644
+--- a/internal/cli/activity_test.go
++++ b/internal/cli/activity_test.go
+@@ -20,11 +20,11 @@ func runOnHub(t *testing.T, hub *stubHub, args ...string) (code int, stdout, std
+ 	return code, stdout, stderr, hub.recorded()[before:]
+ }
+ 
+-// wantFailOnOverlap checks the run of a command given --fail-on-overlap,
++// wantCondition checks the run of a command given a --fail-on flag,
+ // or not, against a hub that answered body: the body on stdout in every
+ // case, then exit status 3 and condition_not_met on stderr when want is 3,
+ // and exit status 0 and nothing on stderr when it is 0.
+-func wantFailOnOverlap(t *testing.T, code int, stdout, stderr, body string, want int) {
++func wantCondition(t *testing.T, code int, stdout, stderr, body string, want int) {
+ 	t.Helper()
+ 	if want == 0 {
+ 		wantResult(t, code, stdout, stderr, body)
+@@ -120,7 +120,7 @@ func TestActivity_FailsOnOverlapWhenAChangeOrAClaimTouchesThePaths(t *testing.T)
+ 			code, stdout, stderr, sent := runOnHub(t, hub, args...)
+ 
+ 			wantOnlyRequest(t, sent, http.MethodGet, activityPath)
+-			wantFailOnOverlap(t, code, stdout, stderr, tt.body, tt.want)
++			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
+ 		})
+ 	}
+ }
+diff --git a/internal/cli/change_overlaps_test.go b/internal/cli/change_overlaps_test.go
+index f315daf7..89786de4 100644
+--- a/internal/cli/change_overlaps_test.go
++++ b/internal/cli/change_overlaps_test.go
+@@ -68,7 +68,7 @@ func TestChangeOverlaps_FailsOnOverlapWhenTheListHoldsAnEntry(t *testing.T) {
+ 			code, stdout, stderr, sent := runOnHub(t, hub, args...)
+ 
+ 			wantOnlyRequest(t, sent, http.MethodGet, overlapsPath)
+-			wantFailOnOverlap(t, code, stdout, stderr, tt.body, tt.want)
++			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
+ 		})
+ 	}
+ }
+diff --git a/internal/cli/change_review.go b/internal/cli/change_review.go
+index 9fb52263..5c69244a 100644
+--- a/internal/cli/change_review.go
++++ b/internal/cli/change_review.go
+@@ -189,24 +189,13 @@ func newChangeCheckCommand() *cobra.Command {
+ 		Args:        []argSpec{slugArg, numberArg, {Name: "name", Required: true}},
+ 		Auth:        authUser,
+ 		Flags: func(fs *pflag.FlagSet) {
+-			fs.String("status", "", "the check's status: pending, passed or failed")
+-			// It fails only for a flag the set does not hold, and the line
+-			// above adds it.
+-			_ = cobra.MarkFlagRequired(fs, "status")
++			statusFlag(fs)
+ 			fs.String("version", "", versionUsage)
+-			fs.String("summary", "", "a short summary of the result")
+-			fs.String("url", "", "an http or https URL of the check run")
++			resultFlags(fs)
+ 		},
+ 		Run: func(c *call) error {
+-			fs := c.cmd.Flags()
+-			body := map[string]any{}
+-			body["status"], _ = fs.GetString("status")
+-			addVersion(fs, body)
+-			for _, flag := range []string{"summary", "url"} {
+-				if fs.Changed(flag) {
+-					body[flag], _ = fs.GetString(flag)
+-				}
+-			}
++			body := checkBody(c.cmd.Flags())
++			addVersion(c.cmd.Flags(), body)
+ 			return sendWith(c, nil, body)
+ 		},
+ 	})
+@@ -214,13 +203,45 @@ func newChangeCheckCommand() *cobra.Command {
+ 		if err := checkVersion(cmd); err != nil {
+ 			return err
+ 		}
+-		if status, _ := cmd.Flags().GetString("status"); !slices.Contains(checkStatuses, status) {
+-			return usageError("%s takes --status pending, passed or failed, got %q", cmd.CommandPath(), status)
+-		}
+-		return nil
++		return checkStatus(cmd)
+ 	})
+ }
+ 
++// statusFlag adds the required flag --status of a command that reports a
++// check, resultFlags those that say more about the result.
++func statusFlag(fs *pflag.FlagSet) {
++	fs.String("status", "", "the check's status: pending, passed or failed")
++	// It fails only for a flag the set does not hold, and the line above
++	// adds it.
++	_ = cobra.MarkFlagRequired(fs, "status")
++}
++
++func resultFlags(fs *pflag.FlagSet) {
++	fs.String("summary", "", "a short summary of the result")
++	fs.String("url", "", "an http or https URL of the check run")
++}
++
++// checkStatus refuses a --status the hub does not know.
++func checkStatus(cmd *cobra.Command) error {
++	if status, _ := cmd.Flags().GetString("status"); !slices.Contains(checkStatuses, status) {
++		return usageError("%s takes --status pending, passed or failed, got %q", cmd.CommandPath(), status)
++	}
++	return nil
++}
++
++// checkBody is the body of a check report: the status, and a member for
++// each flag given of --summary, --url and more.
++func checkBody(fs *pflag.FlagSet, more ...string) map[string]any {
++	body := map[string]any{}
++	body["status"], _ = fs.GetString("status")
++	for _, flag := range append(more, "summary", "url") {
++		if fs.Changed(flag) {
++			body[flag], _ = fs.GetString(flag)
++		}
++	}
++	return body
++}
++
+ // newChangeChecksCommand builds parley change checks: the check results
+ // that apply to a version of a change.
+ func newChangeChecksCommand() *cobra.Command {
+diff --git a/internal/cli/land.go b/internal/cli/land.go
+index cb3f8952..41ed863f 100644
+--- a/internal/cli/land.go
++++ b/internal/cli/land.go
+@@ -3,6 +3,7 @@ package cli
+ import (
+ 	"encoding/json"
+ 	"net/http"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -100,9 +101,51 @@ func newChangeLandsCommand() *cobra.Command {
+ 	}.build(), true)
+ }
+ 
+-// newLandCommand builds parley land: the land attempts of a workspace.
++// newLandCheckCommand builds parley land check: the result of a check on a
++// commit of a branch, after changes landed on it.
++func newLandCheckCommand() *cobra.Command {
++	cmd := declare(command{
++		Name:        "check",
++		Description: "Report the result of a named check on a commit of a branch, such as one a land made",
++		Method:      http.MethodPut,
++		Path:        "/workspaces/:slug/commits/:sha/checks/:name",
++		Args:        []argSpec{slugArg, {Name: "sha", Required: true}, {Name: "name", Required: true}},
++		Auth:        authUser,
++		Flags: func(fs *pflag.FlagSet) {
++			statusFlag(fs)
++			fs.String("branch", "", "the branch the commit is on (default: the workspace's default branch)")
++			resultFlags(fs)
++		},
++		Run: func(c *call) error { return sendWith(c, nil, checkBody(c.cmd.Flags(), "branch")) },
++	})
++	return checkFlags(cmd, checkStatus)
++}
++
++// redBranches is the condition of parley land health --fail-on-red: a
++// state in the answer is red. The message names the branches, each once.
++func redBranches(result []byte) (bool, string) {
++	var answer struct {
++		Items []struct {
++			Branch string `json:"branch"`
++			State  string `json:"state"`
++		} `json:"items"`
++	}
++	if json.Unmarshal(result, &answer) != nil {
++		return false, ""
++	}
++	var red []string
++	for _, s := range answer.Items {
++		if s.State == "red" && !slices.Contains(red, s.Branch) {
++			red = append(red, s.Branch)
++		}
++	}
++	return len(red) > 0, "red: " + strings.Join(red, ", ")
++}
++
++// newLandCommand builds parley land: the land attempts of a workspace, and
++// whether its branches are good after them.
+ func newLandCommand() *cobra.Command {
+-	return group("land", "List and show the land attempts of a workspace",
++	return group("land", "Show the land attempts of a workspace, and report and show whether its branches are good after them",
+ 		scmRead{
+ 			command: command{Name: "list", Description: "List the land attempts of a workspace, newest first", Path: "/workspaces/:slug/lands", Args: []argSpec{slugArg}},
+ 			query: []queryFlag{
+@@ -117,3 +160,5 @@ func newLandCommand() *cobra.Command {
+ 		}.build(),
+ 	)
+ }
++
++var _, _ = newLandCheckCommand, redBranches
+diff --git a/internal/cli/land_test.go b/internal/cli/land_test.go
+index a064ddef..07a65efd 100644
+--- a/internal/cli/land_test.go
++++ b/internal/cli/land_test.go
+@@ -233,7 +233,11 @@ func TestLandReads_SendTheOneGETOfTheCommand(t *testing.T) {
+ 		answer(http.MethodGet, landWorkspace+"/changes/12/lands", http.StatusOK, hubAnswer).
+ 		answer(http.MethodGet, landWorkspace+"/lands", http.StatusOK, hubAnswer).
+ 		answer(http.MethodGet, landPollPath, http.StatusOK, hubAnswer).
+-		answer(http.MethodGet, landWorkspace+"/lands/gone", http.StatusNotFound, notFound)
++		answer(http.MethodGet, landWorkspace+"/lands/gone", http.StatusNotFound, notFound).
++		answer(http.MethodGet, landWorkspace+"/commits/"+landedSHA+"/checks", http.StatusOK, hubAnswer).
++		answer(http.MethodGet, landWorkspace+"/branch-health", http.StatusOK, hubAnswer)
++	page := []string{"--branch", "release/1", "--limit", "10", "--cursor", "c1"}
++	paged := url.Values{"branch": {"release/1"}, "limit": {"10"}, "cursor": {"c1"}}
+ 	since := "2026-01-02T03:04:05Z"
+ 	tests := []struct {
+ 		args    []string
+@@ -253,6 +257,10 @@ func TestLandReads_SendTheOneGETOfTheCommand(t *testing.T) {
+ 		},
+ 		{[]string{"land", "show", "api", landID}, landPollPath, nil, ""},
+ 		{[]string{"land", "show", "api", "gone"}, landWorkspace + "/lands/gone", nil, notFound},
++		{[]string{"land", "checks", "api", landedSHA}, landWorkspace + "/commits/" + landedSHA + "/checks", nil, ""},
++		{append([]string{"land", "checks", "api", landedSHA}, page...), landWorkspace + "/commits/" + landedSHA + "/checks", paged, ""},
++		{[]string{"land", "health", "api"}, landWorkspace + "/branch-health", nil, ""},
++		{append([]string{"land", "health", "api"}, page...), landWorkspace + "/branch-health", paged, ""},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+@@ -307,6 +315,12 @@ func TestLandCommands_RefuseAMalformedCommandLineBeforeAnyRequest(t *testing.T)
+ 		{[]string{"land", "list"}, "parley land list needs the argument <slug>"},
+ 		{[]string{"land", "list", "api", "--limit", "x"}, `"x" for "--limit" flag`},
+ 		{[]string{"land", "show", "api"}, "parley land show needs the argument <land-id>"},
++		{[]string{"land", "check", "api", landedSHA, "build"}, "parley land check needs the flag --status"},
++		{[]string{"land", "check", "api", landedSHA, "build", "--status", "ok"}, `--status pending, passed or failed, got "ok"`},
++		{[]string{"land", "check", "api", landedSHA, "build", "--status", ""}, `--status pending, passed or failed, got ""`},
++		{[]string{"land", "check", "api", landedSHA, "--status", "passed"}, "parley land check needs the argument <name>"},
++		{[]string{"land", "checks", "api"}, "parley land checks needs the argument <sha>"},
++		{[]string{"land", "health"}, "parley land health needs the argument <slug>"},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+@@ -321,3 +335,54 @@ func TestLandCommands_RefuseAMalformedCommandLineBeforeAnyRequest(t *testing.T)
+ 		t.Errorf("the hub got %v, want no request", sent)
+ 	}
+ }
++
++// landedSHA is a commit a land made.
++const landedSHA = "6d2ec0406c25abdbdf0518833eff0667aecbff02"
++
++func TestLandCheck_SendsTheResultWithAMemberForEachFlagGiven(t *testing.T) {
++	t.Parallel()
++	path := landWorkspace + "/commits/" + landedSHA + "/checks/build"
++	hub := newStubHub(t).answer(http.MethodPut, path, http.StatusOK, hubAnswer)
++	for _, tt := range []struct {
++		flags []string
++		body  string
++	}{
++		{[]string{"--status", "pending"}, `{"status":"pending"}`},
++		{[]string{"--status", "failed", "--branch", "release/1", "--summary", "3 errors", "--url", "https://ci.example/9"},
++			`{"status":"failed","branch":"release/1","summary":"3 errors","url":"https://ci.example/9"}`},
++	} {
++		code, stdout, stderr, sent := runOnHub(t, hub, append([]string{"land", "check", "api", landedSHA, "build"}, tt.flags...)...)
++		got := wantOnlyRequest(t, sent, http.MethodPut, path)
++		wantJSONBody(t, got.body, tt.body)
++		wantResult(t, code, stdout, stderr, hubAnswer)
++	}
++}
++
++func TestLandHealth_FailsOnARedBranchWhenAsked(t *testing.T) {
++	t.Parallel()
++	const (
++		green = `{"items":[{"branch":"main","rule":"a","state":"green"},{"branch":"next","rule":"a","state":"unknown"}],"next_cursor":null}`
++		red   = `{"items":[{"branch":"main","rule":"a","state":"red"},{"branch":"main","rule":"b","state":"red"},{"branch":"next","rule":"a","state":"green"},{"branch":"release/1","rule":"a","state":"red"}],"next_cursor":null}`
++	)
++	for _, tt := range []struct {
++		name, body string
++		flags      []string
++		want       int
++	}{
++		{"green with the flag", green, []string{"--fail-on-red"}, 0},
++		{"red without it", red, nil, 0},
++		{"red with the flag", red, []string{"--fail-on-red"}, 3},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			hub := newStubHub(t).answer(http.MethodGet, landWorkspace+"/branch-health", http.StatusOK, tt.body)
++			code, stdout, stderr, _ := runOnHub(t, hub, append([]string{"land", "health", "api"}, tt.flags...)...)
++			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
++			if tt.want != 0 {
++				if _, message, _ := clientEnvelope(t, stderr); !strings.Contains(message, "red: main, release/1") {
++					t.Errorf("the message %q does not name the red branches, each once", message)
++				}
++			}
++		})
++	}
++}
+diff --git a/internal/cli/mcp_test.go b/internal/cli/mcp_test.go
+index 2dc8ba62..9051e95e 100644
+--- a/internal/cli/mcp_test.go
++++ b/internal/cli/mcp_test.go
+@@ -211,7 +211,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	if got := toolNames(tools); !slices.Equal(got, want) {
+ 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
+ 	}
+-	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
++	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+ 		toolNamed(t, tools, name)
+ 	}
+ 	if slices.Contains(toolNames(tools), "workspace_delete") {
+@@ -435,12 +435,12 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
+ 
+ func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
+ 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
+-	for _, name := range []string{"change_show", "change_review_requests", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
++	for _, name := range []string{"change_show", "change_review_requests", "land_checks", "land_health", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
+ 		if !slices.Contains(names, name) {
+ 			t.Errorf("--read-only does not serve %s", name)
+ 		}
+ 	}
+-	for _, name := range []string{"change_land", "change_escalate", "scm_commit", "fork_create", "sandbox_exec", "claim_create", "workspace_agent_add", "workspace_agent_remove"} {
++	for _, name := range []string{"change_land", "change_escalate", "land_check", "scm_commit", "fork_create", "sandbox_exec", "claim_create", "workspace_agent_add", "workspace_agent_remove"} {
+ 		if slices.Contains(names, name) {
+ 			t.Errorf("--read-only serves %s", name)
+ 		}
