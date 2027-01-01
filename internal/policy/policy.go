@@ -22,6 +22,9 @@ type Deps struct {
 	// LandByAuthor answers whether the authors of a workspace's changes may
 	// land them.
 	LandByAuthor LandByAuthor
+	// LandOf answers which version of a landed change landed, and how,
+	// which decides what became of the verdicts on it.
+	LandOf LandOf
 	// Repos opens the repositories the files of a change are read in.
 	Repos Repos
 	// Readable answers the workspaces a caller can read, cut down to its

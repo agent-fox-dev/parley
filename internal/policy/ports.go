@@ -78,6 +78,19 @@ type Changes interface {
 // the workspace slug: whether the author of a change may land it.
 type LandByAuthor func(ctx context.Context, q Querier, slug string) (bool, error)
 
+// LandedVersion is what a land did with one change: the version it landed,
+// who asked for it, and the reason of the override it applied, nil for a
+// land that needed none.
+type LandedVersion struct {
+	Version  int64
+	By       Writer
+	Override *string
+}
+
+// LandOf answers, through q, what the land id of the workspace slug did with
+// the change number, which its record of the land names.
+type LandOf func(ctx context.Context, q Querier, slug, id string, number int64) (LandedVersion, error)
+
 // Repos opens the repository of the workspace slug.
 type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 

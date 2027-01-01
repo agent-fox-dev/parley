@@ -104,9 +104,8 @@ func (c *Component) carryForward(ctx context.Context, tx *sql.Tx, v storedVerdic
 }
 
 // carriedAnswers is answers, ids of questions among the verdicts from of
-// one version, as the ids of their copies among the verdicts to of another:
-// the question its agent gave at the same instant on the same version. One
-// without a copy is left out.
+// one version, as the ids of their copies among the verdicts to of another.
+// One without a copy is left out.
 func carriedAnswers(answers []string, from, to []storedVerdict) []string {
 	var out []string
 	for _, id := range answers {
@@ -115,13 +114,17 @@ func carriedAnswers(answers []string, from, to []storedVerdict) []string {
 			continue
 		}
 		q := from[i]
-		if j := slices.IndexFunc(to, func(v storedVerdict) bool {
-			return v.Question != nil && v.UserID == q.UserID && v.origin() == q.origin() && v.CreatedAt.Equal(q.CreatedAt)
-		}); j >= 0 {
+		if j := slices.IndexFunc(to, func(v storedVerdict) bool { return v.asksTheSameAs(q) }); j >= 0 {
 			out = append(out, to[j].ID)
 		}
 	}
 	return out
+}
+
+// asksTheSameAs reports whether v is the question q or a copy of it: its
+// agent asked it at the same instant on the same version.
+func (v storedVerdict) asksTheSameAs(q storedVerdict) bool {
+	return v.Question != nil && v.UserID == q.UserID && v.origin() == q.origin() && v.CreatedAt.Equal(q.CreatedAt)
 }
 
 // origin is the version v was first given on: the one it was carried

@@ -49,6 +49,7 @@ func composePolicy(c *Composition) {
 	c.AddSchemaStep(policy.ReviewRequestsStep)
 	c.AddSchemaStep(policy.EscalationStep)
 	c.AddSchemaStep(policy.ReviewerStep)
+	c.AddSchemaStep(policy.VerdictKindStep)
 	comp.RegisterEvidence(comp.Facts())
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)
@@ -65,6 +66,17 @@ func composePolicy(c *Composition) {
 			LandByAuthor: func(ctx context.Context, q policy.Querier, slug string) (bool, error) {
 				w, _, err := landWorkspaces{c.workspaces.Settings()}.Workspace(ctx, q, slug)
 				return w.ByAuthor, err
+			},
+			LandOf: func(ctx context.Context, q policy.Querier, slug, id string, number int64) (policy.LandedVersion, error) {
+				a, covered, err := land.Covering(ctx, q, slug, id, number)
+				if err != nil {
+					return policy.LandedVersion{}, err
+				}
+				out := policy.LandedVersion{Version: covered.Version, By: policy.Writer(a.RequestedBy)}
+				if a.Override != nil {
+					out.Override = &a.Override.Reason
+				}
+				return out, nil
 			},
 			Readable: c.access.Readable, Now: rt.Now, Logger: rt.Logger,
 		}

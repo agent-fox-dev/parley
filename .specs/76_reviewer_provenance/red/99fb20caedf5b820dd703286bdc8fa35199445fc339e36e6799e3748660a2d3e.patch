@@ -1,0 +1,1045 @@
+diff --git a/internal/change/lookup.go b/internal/change/lookup.go
+index e99adc7b..a8399b9e 100644
+--- a/internal/change/lookup.go
++++ b/internal/change/lookup.go
+@@ -6,6 +6,8 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++
++	"github.com/agent-fox-dev/parley/internal/store"
+ )
+ 
+ // Key names a change: the workspace it belongs to, its target, and its
+@@ -98,6 +100,25 @@ WHERE workspace_slug = ? AND state IN ('draft', 'open') ORDER BY number`, worksp
+ 	return numbers, nil
+ }
+ 
++// RelationsStep indexes the changes by the change they depend on and by the
++// one they revert: every read of a change asks who depends on it and who
++// reverts it, so a list of a large workspace would otherwise scan the
++// workspace twice per entry. The number is in the indexes because both
++// questions order by it, and the store would rather scan the workspace in
++// that order than sort. It applies after SchemaStep.
++var RelationsStep = store.Step{
++	Name:   "change_relations_index",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		for _, column := range []string{"depends_on", "reverts"} {
++			if _, err := tx.ExecContext(ctx, `CREATE INDEX changes_`+column+` ON changes (workspace_slug, `+column+`, number) WHERE `+column+` IS NOT NULL`); err != nil {
++				return err
++			}
++		}
++		return nil
++	},
++}
++
+ // RevertLanded reports whether a landed change of the workspace reverts the
+ // change number, read through q (the caller's transaction, or nil for the
+ // store). A change's reverted_by names an open revert too.
+diff --git a/internal/hub/change.go b/internal/hub/change.go
+index 66cfe6db..beae9d59 100644
+--- a/internal/hub/change.go
++++ b/internal/hub/change.go
+@@ -167,6 +167,7 @@ func composeChanges(c *Composition) {
+ 	c.AddSchemaStep(change.AnnouncedStep)
+ 	c.AddSchemaStep(change.StackStep)
+ 	c.AddSchemaStep(change.RestackStep)
++	c.AddSchemaStep(change.RelationsStep)
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+ 	}
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index 636662cf..681110ae 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -49,6 +49,7 @@ func composePolicy(c *Composition) {
+ 	c.AddSchemaStep(policy.ReviewRequestsStep)
+ 	c.AddSchemaStep(policy.EscalationStep)
+ 	c.AddSchemaStep(policy.ReviewerStep)
++	c.AddSchemaStep(policy.VerdictKindStep)
+ 	comp.RegisterEvidence(comp.Facts())
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+@@ -66,6 +67,17 @@ func composePolicy(c *Composition) {
+ 				w, _, err := landWorkspaces{c.workspaces.Settings()}.Workspace(ctx, q, slug)
+ 				return w.ByAuthor, err
+ 			},
++			LandOf: func(ctx context.Context, q policy.Querier, slug, id string, number int64) (policy.LandedVersion, error) {
++				a, covered, err := land.Covering(ctx, q, slug, id, number)
++				if err != nil {
++					return policy.LandedVersion{}, err
++				}
++				out := policy.LandedVersion{Version: covered.Version, By: policy.Writer(a.RequestedBy)}
++				if a.Override != nil {
++					out.Override = &a.Override.Reason
++				}
++				return out, nil
++			},
+ 			Readable: c.access.Readable, Now: rt.Now, Logger: rt.Logger,
+ 		}
+ 		for _, adjust := range c.policyAdjusters {
+diff --git a/internal/land/attempt.go b/internal/land/attempt.go
+index 968657d5..6772d01e 100644
+--- a/internal/land/attempt.go
++++ b/internal/land/attempt.go
+@@ -372,6 +372,22 @@ func readAttempt(ctx context.Context, q Querier, workspace, id string) (Attempt,
+ 	return as[0], true, nil
+ }
+ 
++// Covering is the attempt id of the workspace, read through q, and what it
++// covers of the change number. An attempt that is not there or does not
++// cover the change is an error: a landed change names the one it landed by.
++func Covering(ctx context.Context, q Querier, workspace, id string, number int64) (Attempt, CoveredChange, error) {
++	a, found, err := readAttempt(ctx, q, workspace, id)
++	if err != nil {
++		return Attempt{}, CoveredChange{}, err
++	}
++	for _, covered := range a.Covered {
++		if found && covered.Number == number {
++			return a, covered, nil
++		}
++	}
++	return Attempt{}, CoveredChange{}, fmt.Errorf("no land %s of %s covers it", id, change.Ref(workspace, number))
++}
++
+ // readAttempts runs query, which selects attemptColumns, and returns the
+ // attempts it selects in its order, each with the changes it covers.
+ func readAttempts(ctx context.Context, q Querier, query string, args ...any) ([]Attempt, error) {
+diff --git a/internal/policy/approval.go b/internal/policy/approval.go
+index 1b518f8e..7cf07906 100644
+--- a/internal/policy/approval.go
++++ b/internal/policy/approval.go
+@@ -34,12 +34,15 @@ const (
+ // which none is there twice: a question or an answer that is taken back is
+ // gone.
+ type storedVerdict struct {
+-	ID          string
+-	Workspace   string
+-	Number      int64
+-	Version     int64
+-	UserID      string
+-	Username    string
++	ID        string
++	Workspace string
++	Number    int64
++	Version   int64
++	UserID    string
++	Username  string
++	// Kind is the user's, identity.KindPerson or identity.KindAgent, and ""
++	// for a verdict stored before the hub kept it whose user is gone.
++	Kind        string
+ 	Credential  change.Credential
+ 	Verdict     string
+ 	Comment     string
+@@ -68,7 +71,7 @@ func (r reviewer) said() *reviewer {
+ }
+ 
+ // counting is what the counting rule knows of the verdict, but for the
+-// kind of its user, which the verdict does not store.
++// kind of its user, which it is told as the user's record has it now.
+ func (v storedVerdict) counting() verdict {
+ 	return verdict{UserID: v.UserID, Username: v.Username, Credential: v.Credential, Version: v.Version}
+ }
+@@ -154,23 +157,32 @@ func insertAnswers(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
+ func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
+ 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
+ (id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question,
+-reviewer_config, reviewer_model, reviewer_url)
+-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
++reviewer_config, reviewer_model, reviewer_url, user_kind)
++VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
+ 		v.ID, v.Workspace, v.Number, v.Version, v.UserID, v.Username, v.Credential.Type, v.Credential.ID,
+ 		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question,
+-		v.Reviewer.Config, v.Reviewer.Model, v.Reviewer.URL)
++		v.Reviewer.Config, v.Reviewer.Model, v.Reviewer.URL, v.Kind)
+ 	return err
+ }
+ 
+ // verdictColumns are the columns scanVerdict reads, in its order.
+ const verdictColumns = `id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
+-verdict, comment, carried_from, created_at, question, reviewer_config, reviewer_model, reviewer_url`
++verdict, comment, carried_from, created_at, question, reviewer_config, reviewer_model, reviewer_url,
++COALESCE(user_kind, '')`
+ 
+ // verdictSeconds is created_at, stored in nanoseconds, at the resolution
+ // the approval object shows it, so that the list's order is the order of
+ // the values the caller sees, and ties among them go by id.
+ const verdictSeconds = `(created_at / 1000000000)`
+ 
++// newestFirst is the order the lists of verdicts have, and afterPosition the
++// condition that a verdict comes after a position in it: its seconds, twice,
++// and its id.
++const (
++	newestFirst   = ` ORDER BY ` + verdictSeconds + ` DESC, id DESC`
++	afterPosition = `(` + verdictSeconds + ` < ? OR (` + verdictSeconds + ` = ? AND id < ?))`
++)
++
+ // verdictPosition is a verdict's place in the list's order.
+ type verdictPosition struct {
+ 	Seconds int64  `json:"t"`
+@@ -200,14 +212,32 @@ func readVerdicts(ctx context.Context, q Querier, workspace string, number int64
+ 		where, args = append(where, `version = ?`), append(args, f.Version)
+ 	}
+ 	if f.After != nil {
+-		where = append(where, `(`+verdictSeconds+` < ? OR (`+verdictSeconds+` = ? AND id < ?))`)
++		where = append(where, afterPosition)
+ 		args = append(args, f.After.Seconds, f.After.Seconds, f.After.ID)
+ 	}
+-	query := `SELECT ` + verdictColumns + ` FROM change_approvals WHERE ` + strings.Join(where, ` AND `) +
+-		` ORDER BY ` + verdictSeconds + ` DESC, id DESC`
++	query := `SELECT ` + verdictColumns + ` FROM change_approvals WHERE ` + strings.Join(where, ` AND `) + newestFirst
+ 	if f.Limit > 0 {
+ 		query, args = query+` LIMIT ?`, append(args, f.Limit)
+ 	}
++	out, err := queryVerdicts(ctx, q, query, args...)
++	if err != nil || len(out) == 0 {
++		return nil, err
++	}
++	answers, err := readAnswers(ctx, q, workspace, number)
++	if err != nil {
++		return nil, err
++	}
++	for i := range out {
++		out[i].Answers = answers[out[i].ID]
++	}
++	return out, nil
++}
++
++// queryVerdicts are the rows of verdictColumns that query selects through
++// q, without what they answer. They are read before it returns, since a
++// second query beside them would need a second connection outside a
++// transaction.
++func queryVerdicts(ctx context.Context, q Querier, query string, args ...any) ([]storedVerdict, error) {
+ 	rows, err := q.QueryContext(ctx, query, args...)
+ 	if err != nil {
+ 		return nil, err
+@@ -221,21 +251,7 @@ func readVerdicts(ctx context.Context, q Querier, workspace string, number int64
+ 		}
+ 		out = append(out, v)
+ 	}
+-	if err := rows.Err(); err != nil || len(out) == 0 {
+-		return nil, err
+-	}
+-	// Two queries at once would need two connections outside a transaction.
+-	if err := rows.Close(); err != nil {
+-		return nil, err
+-	}
+-	answers, err := readAnswers(ctx, q, workspace, number)
+-	if err != nil {
+-		return nil, err
+-	}
+-	for i := range out {
+-		out[i].Answers = answers[out[i].ID]
+-	}
+-	return out, nil
++	return out, rows.Err()
+ }
+ 
+ // readAnswers is what the verdicts of the change number of the workspace
+@@ -279,7 +295,7 @@ func scanVerdict(row interface{ Scan(...any) error }) (storedVerdict, error) {
+ 	)
+ 	if err := row.Scan(&v.ID, &v.Workspace, &v.Number, &v.Version, &v.UserID, &v.Username, &v.Credential.Type,
+ 		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question,
+-		&v.Reviewer.Config, &v.Reviewer.Model, &v.Reviewer.URL); err != nil {
++		&v.Reviewer.Config, &v.Reviewer.Model, &v.Reviewer.URL, &v.Kind); err != nil {
+ 		return storedVerdict{}, err
+ 	}
+ 	v.CreatedAt = time.Unix(0, created).UTC()
+@@ -406,7 +422,7 @@ func (k *counter) countsFor(ctx context.Context, v storedVerdict) ([]string, err
+ // approvers. Only a verdict on the counter's version can: the requirement
+ // is that version's. A verdict of an agent never does, by the counting
+ // rule, which is told the kind here: it is read from the user's record,
+-// since the verdict stores none; a user who no longer exists is counted as
++// since a verdict stored before the hub kept it may have none; a user who no longer exists is counted as
+ // the verdict's stored username says.
+ func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []string) (bool, error) {
+ 	if v.Version != k.current || len(approvers) == 0 {
+diff --git a/internal/policy/approval_routes.go b/internal/policy/approval_routes.go
+index 9fd307e1..c44eb817 100644
+--- a/internal/policy/approval_routes.go
++++ b/internal/policy/approval_routes.go
+@@ -128,7 +128,7 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
+ 		}
+ 		v := storedVerdict{
+ 			ID: uuid.NewV4().String(), Workspace: slug, Number: number, Version: req.version,
+-			UserID: caller.UserID, Username: caller.Username, Credential: caller.Credential,
++			UserID: caller.UserID, Username: caller.Username, Kind: p.User.Kind, Credential: caller.Credential,
+ 			Verdict: req.verdict, Comment: req.comment, Question: req.question, CreatedAt: c.deps.Now(),
+ 		}
+ 		if v.Version == 0 {
+diff --git a/internal/policy/carry.go b/internal/policy/carry.go
+index e87c3e0a..0a0a7077 100644
+--- a/internal/policy/carry.go
++++ b/internal/policy/carry.go
+@@ -104,9 +104,8 @@ func (c *Component) carryForward(ctx context.Context, tx *sql.Tx, v storedVerdic
+ }
+ 
+ // carriedAnswers is answers, ids of questions among the verdicts from of
+-// one version, as the ids of their copies among the verdicts to of another:
+-// the question its agent gave at the same instant on the same version. One
+-// without a copy is left out.
++// one version, as the ids of their copies among the verdicts to of another.
++// One without a copy is left out.
+ func carriedAnswers(answers []string, from, to []storedVerdict) []string {
+ 	var out []string
+ 	for _, id := range answers {
+@@ -115,15 +114,19 @@ func carriedAnswers(answers []string, from, to []storedVerdict) []string {
+ 			continue
+ 		}
+ 		q := from[i]
+-		if j := slices.IndexFunc(to, func(v storedVerdict) bool {
+-			return v.Question != nil && v.UserID == q.UserID && v.origin() == q.origin() && v.CreatedAt.Equal(q.CreatedAt)
+-		}); j >= 0 {
++		if j := slices.IndexFunc(to, func(v storedVerdict) bool { return v.asksTheSameAs(q) }); j >= 0 {
+ 			out = append(out, to[j].ID)
+ 		}
+ 	}
+ 	return out
+ }
+ 
++// asksTheSameAs reports whether v is the question q or a copy of it: its
++// agent asked it at the same instant on the same version.
++func (v storedVerdict) asksTheSameAs(q storedVerdict) bool {
++	return v.Question != nil && v.UserID == q.UserID && v.origin() == q.origin() && v.CreatedAt.Equal(q.CreatedAt)
++}
++
+ // origin is the version v was first given on: the one it was carried
+ // from, else its own.
+ func (v storedVerdict) origin() int64 {
+diff --git a/internal/policy/handlers.go b/internal/policy/handlers.go
+index 0b6e5611..02c712c4 100644
+--- a/internal/policy/handlers.go
++++ b/internal/policy/handlers.go
+@@ -58,7 +58,7 @@ func (c *Component) Routes() []server.Route {
+ 		// As the route above, for everybody a change can wait for.
+ 		Method: http.MethodGet, Pattern: "/user/inbox", Scope: "changes:read",
+ 		Marks: map[string]string{identity.MarkNeedsUser: "true"}, Handler: c.listInbox,
+-	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes())...)
++	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes(), c.verdictRoutes())...)
+ }
+ 
+ // getPolicy answers the current revision of the workspace's policy, or the
+diff --git a/internal/policy/outcome.go b/internal/policy/outcome.go
+new file mode 100644
+index 00000000..c0ee2046
+--- /dev/null
++++ b/internal/policy/outcome.go
+@@ -0,0 +1,137 @@
++package policy
++
++import (
++	"slices"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/identity"
++)
++
++// What became of the verdict of an agent.
++const (
++	outcomeUpheld     = "upheld"
++	outcomeOverruled  = "overruled"
++	outcomeReverted   = "reverted"
++	outcomeAnswered   = "answered"
++	outcomeSuperseded = "superseded"
++	outcomeOpen       = "open"
++)
++
++// outcomes are the outcomes, in the order they are documented.
++var outcomes = []string{outcomeUpheld, outcomeOverruled, outcomeReverted, outcomeAnswered, outcomeSuperseded, outcomeOpen}
++
++// The ways a verdict is overruled.
++const (
++	overruledByOverride  = "override"
++	overruledByPolicy    = "policy"
++	overruledByRejection = "rejection"
++)
++
++// overruling is who or what overruled a verdict, and why: the land with an
++// override, the policy, which let the version land without asking for the
++// agent and so has neither, or a person's rejection.
++type overruling struct {
++	Kind   string  `json:"kind"`
++	By     *Writer `json:"by"`
++	Reason *string `json:"reason"`
++}
++
++// aftermath is what the hub stores about a change that tells what became of
++// the verdicts on it.
++type aftermath struct {
++	change   change.Change
++	versions []change.Version
++	// verdicts are all the verdicts on the change, people's and agents',
++	// newest first.
++	verdicts []storedVerdict
++	// landed is how the change landed, nil while it did not, and reverted
++	// whether a change that reverts it landed.
++	landed   *LandedVersion
++	reverted bool
++}
++
++// outcomeOf is what became of v, an agent's verdict on the version it was
++// given on, and who overruled it. The verdict covers its version and every
++// version patch-equivalent to it. The first of its cases that holds
++// decides, so their order is part of the contract.
++func (a aftermath) outcomeOf(v storedVerdict) (string, *overruling) {
++	covered := equivalents(a.versions, v.Version)
++	landed := a.landed != nil && slices.Contains(covered, a.landed.Version)
++	rejected := a.rejection(covered)
++	// Other content came after the verdict, or nothing more will.
++	over := a.change.State == change.StateAbandoned ||
++		slices.ContainsFunc(a.versions, func(n change.Version) bool { return n.Number > v.Version && !slices.Contains(covered, n.Number) })
++	switch {
++	case v.Verdict == verdictApprove && landed && a.reverted:
++		return outcomeReverted, nil
++	case v.Verdict == verdictApprove && rejected != nil:
++		by := approvalOf(*rejected, nil).By
++		return outcomeOverruled, &overruling{Kind: overruledByRejection, By: &by, Reason: &rejected.Comment}
++	case v.Verdict == verdictApprove && landed,
++		v.Verdict == verdictReject && !landed && over:
++		return outcomeUpheld, nil
++	case v.Verdict == verdictNeedsPerson && a.answered(v, covered):
++		return outcomeAnswered, nil
++	case v.Verdict == verdictNeedsPerson && rejected != nil:
++		return outcomeUpheld, nil
++	case landed:
++		if a.landed.Override == nil {
++			return outcomeOverruled, &overruling{Kind: overruledByPolicy}
++		}
++		return outcomeOverruled, &overruling{Kind: overruledByOverride, By: &a.landed.By, Reason: a.landed.Override}
++	case over:
++		return outcomeSuperseded, nil
++	}
++	return outcomeOpen, nil
++}
++
++// rejection is the newest verdict of a person on the covered versions that
++// rejects them, nil for none. Only the last word of each person stands: one
++// who rejected a version and approves the same content after a rebase has
++// taken the rejection back.
++func (a aftermath) rejection(covered []int64) *storedVerdict {
++	var heard []string
++	for i, p := range a.verdicts {
++		if p.Kind != identity.KindPerson || !slices.Contains(covered, p.Version) || slices.Contains(heard, p.UserID) {
++			continue
++		}
++		if p.Verdict == verdictReject {
++			return &a.verdicts[i]
++		}
++		heard = append(heard, p.UserID)
++	}
++	return nil
++}
++
++// answered reports whether a person's approval answers the question v asks,
++// on its own version or on one of the covered versions its copies are on.
++func (a aftermath) answered(v storedVerdict, covered []int64) bool {
++	var copies []string
++	for _, q := range a.verdicts {
++		if q.asksTheSameAs(v) {
++			copies = append(copies, q.ID)
++		}
++	}
++	return slices.ContainsFunc(a.verdicts, func(p storedVerdict) bool {
++		return p.Kind == identity.KindPerson && p.Verdict == verdictApprove && slices.Contains(covered, p.Version) &&
++			slices.ContainsFunc(p.Answers, func(id string) bool { return slices.Contains(copies, id) })
++	})
++}
++
++// equivalents are the version of versions and every version that is
++// patch-equivalent to it, earlier and later: each version names one earlier
++// version it is equivalent to, and versions that reach the same one have
++// the same content.
++func equivalents(versions []change.Version, version int64) []int64 {
++	first := func(n int64) int64 {
++		chain := equivalenceChain(versions, n)
++		return chain[len(chain)-1]
++	}
++	out := []int64{version}
++	for _, v := range versions {
++		if v.Number != version && first(v.Number) == first(version) {
++			out = append(out, v.Number)
++		}
++	}
++	return out
++}
+diff --git a/internal/policy/policy.go b/internal/policy/policy.go
+index d0c07b34..f87812ed 100644
+--- a/internal/policy/policy.go
++++ b/internal/policy/policy.go
+@@ -22,6 +22,9 @@ type Deps struct {
+ 	// LandByAuthor answers whether the authors of a workspace's changes may
+ 	// land them.
+ 	LandByAuthor LandByAuthor
++	// LandOf answers which version of a landed change landed, and how,
++	// which decides what became of the verdicts on it.
++	LandOf LandOf
+ 	// Repos opens the repositories the files of a change are read in.
+ 	Repos Repos
+ 	// Readable answers the workspaces a caller can read, cut down to its
+diff --git a/internal/policy/ports.go b/internal/policy/ports.go
+index 0d1ae994..5d0ec8ab 100644
+--- a/internal/policy/ports.go
++++ b/internal/policy/ports.go
+@@ -78,6 +78,19 @@ type Changes interface {
+ // the workspace slug: whether the author of a change may land it.
+ type LandByAuthor func(ctx context.Context, q Querier, slug string) (bool, error)
+ 
++// LandedVersion is what a land did with one change: the version it landed,
++// who asked for it, and the reason of the override it applied, nil for a
++// land that needed none.
++type LandedVersion struct {
++	Version  int64
++	By       Writer
++	Override *string
++}
++
++// LandOf answers, through q, what the land id of the workspace slug did with
++// the change number, which its record of the land names.
++type LandOf func(ctx context.Context, q Querier, slug, id string, number int64) (LandedVersion, error)
++
+ // Repos opens the repository of the workspace slug.
+ type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
+ 
+diff --git a/internal/policy/review_schema.go b/internal/policy/review_schema.go
+index 63e34cea..da294e66 100644
+--- a/internal/policy/review_schema.go
++++ b/internal/policy/review_schema.go
+@@ -139,7 +139,8 @@ FROM change_approvals`,
+ 
+ // ReviewerStep adds what an agent says about itself with a verdict: its
+ // configuration, its model and where its run is shown, each null where it
+-// said nothing, as for every verdict stored before.
++// said nothing, as for every verdict stored before. It applies after
++// EscalationStep, which makes the table anew with the columns it knows.
+ var ReviewerStep = store.Step{
+ 	Name:   "change_approvals_reviewer",
+ 	Target: store.Main,
+@@ -150,3 +151,20 @@ ALTER TABLE change_approvals ADD COLUMN reviewer_url TEXT;`)
+ 		return err
+ 	},
+ }
++
++// VerdictKindStep stores with each verdict whether a person or an agent gave
++// it, which the user's record no longer tells once the user is deleted. A
++// verdict stored before takes the kind from the user that exists, and a
++// question is an agent's; the kind of any other whose user is gone is not
++// known, and null. It applies after EscalationStep and after the step that
++// gives the users their kind.
++var VerdictKindStep = store.Step{
++	Name:   "change_approvals_user_kind",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `ALTER TABLE change_approvals ADD COLUMN user_kind TEXT;
++UPDATE change_approvals SET user_kind = CASE WHEN verdict = 'needs_person' THEN 'agent'
++	ELSE (SELECT kind FROM users WHERE users.id = user_id) END;`)
++		return err
++	},
++}
+diff --git a/internal/policy/store_test.go b/internal/policy/store_test.go
+index 7eeb3435..a1706e9b 100644
+--- a/internal/policy/store_test.go
++++ b/internal/policy/store_test.go
+@@ -8,9 +8,11 @@ import (
+ 	"net/http"
+ 	"path/filepath"
+ 	"reflect"
++	"slices"
+ 	"testing"
+ 	"time"
+ 
++	"github.com/agent-fox-dev/parley/internal/identity"
+ 	"github.com/agent-fox-dev/parley/internal/policy"
+ 	"github.com/agent-fox-dev/parley/internal/store"
+ )
+@@ -19,7 +21,8 @@ import (
+ // component.
+ func openStore(t *testing.T) *store.Store {
+ 	t.Helper()
+-	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep)
++	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep,
++		identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep, policy.VerdictKindStep)
+ }
+ 
+ // openStoreIn opens the store of the directory dir with steps.
+@@ -81,6 +84,49 @@ func TestEscalationStep_KeepsTheVerdictsGivenBefore(t *testing.T) {
+ 	}
+ }
+ 
++func TestVerdictKindStep_TakesTheKindFromTheUsersThatExist(t *testing.T) {
++	t.Parallel()
++	dir := t.TempDir()
++	steps := []store.Step{identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep,
++		policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep}
++	before := openStoreIn(t, dir, steps...)
++	exec := func(query string, args ...any) {
++		t.Helper()
++		if _, err := before.Main().Exec(query, args...); err != nil {
++			t.Fatal(err)
++		}
++	}
++	const user = `INSERT INTO users (id, username, email, role, status, provider, provider_id, created_at, updated_at, kind, managed_by)
++VALUES (?, ?, ?, 'user', 'active', 'local', ?, 0, 0, ?, ?)`
++	exec(user, "u1", "dana", "dana@example", "u1", "person", nil)
++	exec(user, "a1", "sec", "sec@example", "a1", "agent", "u1")
++	for i, v := range [][]any{{"u1", "approve", nil}, {"a1", "reject", nil}, {"gone", "approve", nil}, {"gone", "needs_person", "May it?"}} {
++		exec(`INSERT INTO change_approvals (id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
++	verdict, comment, created_at, question) VALUES (?, 'api', 1, ?, ?, 'name', 'pat', 't1', ?, '', 7, ?)`, fmt.Sprint("v", i), i+1, v[0], v[1], v[2])
++	}
++	if err := before.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	rows, err := openStoreIn(t, dir, append(steps, policy.VerdictKindStep)...).Main().Query(
++		`SELECT COALESCE(user_kind, 'unknown') FROM change_approvals ORDER BY id`)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer rows.Close()
++	var got []string
++	for rows.Next() {
++		var kind string
++		if err := rows.Scan(&kind); err != nil {
++			t.Fatal(err)
++		}
++		got = append(got, kind)
++	}
++	if want := []string{"person", "agent", "unknown", "agent"}; !slices.Equal(got, want) {
++		t.Errorf("the kinds of a person's, an agent's and two deleted users' verdicts are %v, want %v", got, want)
++	}
++}
++
+ func TestWorkspaceDeleted_DropsThePolicyAndEvidenceOfTheWorkspaceOnly(t *testing.T) {
+ 	s, ctx, at := openStore(t), context.Background(), time.Now()
+ 	by := policy.Writer{ActorType: "admin_token"}
+diff --git a/internal/policy/verdicts.go b/internal/policy/verdicts.go
+new file mode 100644
+index 00000000..c59f5e61
+--- /dev/null
++++ b/internal/policy/verdicts.go
+@@ -0,0 +1,5 @@
++package policy
++
++import "github.com/agent-fox-dev/parley/internal/server"
++
++func (c *Component) verdictRoutes() []server.Route { return nil }
+diff --git a/internal/policy/verdicts_test.go b/internal/policy/verdicts_test.go
+new file mode 100644
+index 00000000..44fe73e3
+--- /dev/null
++++ b/internal/policy/verdicts_test.go
+@@ -0,0 +1,414 @@
++package policy_test
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"net/http"
++	"net/url"
++	"reflect"
++	"slices"
++	"strconv"
++	"testing"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/hubtest"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/policy"
++)
++
++// verdictsPath is the route of what the agents said in api.
++const verdictsPath = "/api/v1/workspaces/api/verdicts"
++
++// pagesOf are the items of every page of the list path with query, read
++// with credential, and the size of each page.
++func (w *world) pagesOf(t *testing.T, path, credential, query string) (items []map[string]any, sizes []int) {
++	t.Helper()
++	for cursor := ""; len(sizes) < 20; {
++		r := w.get(t, path+"?"+query+cursor, credential)
++		list, ok := r.json["items"].([]any)
++		if r.status != http.StatusOK || !ok {
++			t.Fatalf("GET %s?%s = %d %s, want a list", path, query, r.status, r.body)
++		}
++		for _, item := range list {
++			items = append(items, item.(map[string]any))
++		}
++		sizes = append(sizes, len(list))
++		next, more := r.json["next_cursor"].(string)
++		if !more {
++			break
++		}
++		cursor = "&cursor=" + url.QueryEscape(next)
++	}
++	return items, sizes
++}
++
++// verdictOn is the one entry of the list of verdicts on the change number.
++func (w *world) verdictOn(t *testing.T, when string, number int64) map[string]any {
++	t.Helper()
++	items, _ := w.pagesOf(t, verdictsPath, w.danaKey, "")
++	items = slices.DeleteFunc(items, func(v map[string]any) bool { return v["change"] != float64(number) })
++	if len(items) != 1 {
++		t.Fatalf("%s, the list has the verdicts %v on change %d, want one", when, items, number)
++	}
++	return items[0]
++}
++
++// mustLand lands the change number of api as dana, who owns it, with body.
++func (w *world) mustLand(t *testing.T, number int64, body any) {
++	t.Helper()
++	w.checked(t, "api", number)
++	if status, a := w.land(t, "api", number, w.danaKey, body); status != http.StatusOK || a["status"] != "landed" {
++		t.Fatalf("land %s = %d %v, want it landed", change.Ref("api", number), status, a)
++	}
++}
++
++// reverts opens the revert of the change number of api and returns its
++// number.
++func (w *world) reverts(t *testing.T, number int64) int64 {
++	t.Helper()
++	r := w.send(t, http.MethodPost, changePath("api", number)+"/revert", w.danaKey, map[string]any{}, nil)
++	n, ok := r.json["number"].(float64)
++	if r.status != http.StatusCreated || !ok {
++		t.Fatalf("revert %s = %d %s, want the new change", change.Ref("api", number), r.status, r.body)
++	}
++	return int64(n)
++}
++
++func TestVerdicts_TellWhatBecameOfThem(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	w.putPolicy(t, deployNeedsSec)
++	_, other := w.agent(t, w.dana, "other")
++	dana := map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"}
++	override := map[string]any{"override": map[string]any{"reason": "the key is a test key"}}
++	byPolicy := map[string]any{"kind": "policy", "by": nil, "reason": nil}
++	byDana := map[string]any{"kind": "rejection", "by": dana, "reason": "no tests"}
++	rejectsIt := map[string]any{"verdict": "reject", "comment": "no tests"}
++
++	// on is the change of a row: its number, its branch and the file that
++	// its branch adds.
++	type on struct {
++		number       int64
++		branch, path string
++	}
++	moved := func(o on) { // a version with the same content
++		w.record(t, o.branch, w.rebased(t, o.branch, map[string]string{o.path: o.branch + "\n"}), change.KindRebase, w.danaCaller())
++	}
++	edited := func(o on) { w.edited(t, o.branch, o.path) }
++	lands := func(o on) { w.mustLand(t, o.number, nil) }
++	forced := func(o on) { w.mustLand(t, o.number, override) } // past what holds it back
++	abandoned := func(o on) {
++		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++			return w.changes.Abandon(ctx, tx, "api", o.number, "", w.danaCaller())
++		})
++	}
++	gives := func(credential string, body map[string]any) func(on) {
++		return func(o on) { w.give(t, o.number, credential, body) }
++	}
++	yes := func(o on) { // dana's approval answers the question on the current version
++		version := w.readChange(t, "api", o.number).Version
++		for _, v := range w.verdicts(t, o.number, version) {
++			if v["question"] != nil {
++				w.give(t, o.number, w.danaKey, answering(approves, v["id"].(string)))
++				return
++			}
++		}
++		t.Errorf("%s has no question to answer", change.Ref("api", o.number))
++	}
++	reverted := func(land bool) func(on) {
++		return func(o on) {
++			if n := w.reverts(t, o.number); land {
++				w.mustLand(t, n, nil)
++			}
++		}
++	}
++
++	rows := []struct {
++		name string
++		body map[string]any
++		then []func(on)
++		want string
++		by   any
++		// path is the file the change adds, one no rule selects for "".
++		path string
++	}{
++		{"approved, landed and its revert landed", approves, []func(on){lands, reverted(true)}, "reverted", nil, ""},
++		{"approved, landed and its revert open", approves, []func(on){lands, reverted(false)}, "upheld", nil, ""},
++		{"approved and rejected by a person", approves, []func(on){gives(w.danaKey, rejectsIt)}, "overruled", byDana, ""},
++		{"approved, moved and rejected by a person then", approves, []func(on){moved, gives(w.danaKey, rejectsIt)}, "overruled", byDana, ""},
++		{"approved and rejected by another agent", approves, []func(on){gives(other, rejectsIt)}, "open", nil, ""},
++		{"approved, rejected by a person and landed", approves, []func(on){gives(w.danaKey, rejectsIt), forced}, "overruled", byDana, ""},
++		{"approved, rejected by a person, landed and its revert landed", approves, []func(on){gives(w.danaKey, rejectsIt), forced, reverted(true)}, "reverted", nil, ""},
++		{"approved, rejected by a person who approves it after a move", approves, []func(on){gives(w.danaKey, rejectsIt), moved, gives(w.danaKey, approves), lands},
++			"upheld", nil, ""},
++		{"approved and landed after a move", approves, []func(on){moved, lands}, "upheld", nil, ""},
++		{"approved, edited and landed", approves, []func(on){edited, lands}, "superseded", nil, ""},
++		{"approved and abandoned", approves, []func(on){abandoned}, "superseded", nil, ""},
++		{"approved and moved", approves, []func(on){moved}, "open", nil, ""},
++		{"rejected and landed with an override", rejectsIt, []func(on){forced}, "overruled",
++			map[string]any{"kind": "override", "by": dana, "reason": "the key is a test key"}, "deploy/key"},
++		{"rejected by an agent no rule names and landed", rejectsIt, []func(on){lands}, "overruled", byPolicy, ""},
++		{"rejected and edited", rejectsIt, []func(on){edited}, "upheld", nil, ""},
++		{"rejected and abandoned", rejectsIt, []func(on){abandoned}, "upheld", nil, ""},
++		{"rejected", rejectsIt, nil, "open", nil, ""},
++		{"asked and answered by an approval", asks("May it?"), []func(on){yes}, "answered", nil, ""},
++		{"asked, moved and answered then", asks("May it?"), []func(on){moved, yes}, "answered", nil, ""},
++		{"asked and approved without an answer", asks("May it?"), []func(on){gives(w.danaKey, approves)}, "open", nil, ""},
++		{"asked and rejected by a person", asks("May it?"), []func(on){gives(w.danaKey, rejectsIt)}, "upheld", nil, ""},
++		{"asked, answered and landed", asks("May it?"), []func(on){yes, lands}, "answered", nil, ""},
++		{"asked, rejected by a person and landed", asks("May it?"), []func(on){gives(w.danaKey, rejectsIt), forced}, "upheld", nil, ""},
++		{"asked and landed without an answer", asks("May it?"), []func(on){lands}, "overruled", byPolicy, ""},
++		{"asked and edited without an answer", asks("May it?"), []func(on){edited}, "superseded", nil, ""},
++		{"asked", asks("May it?"), nil, "open", nil, ""},
++	}
++	numbers := make([]int64, len(rows))
++	for i, tc := range rows {
++		o := on{branch: fmt.Sprint("row-", i), path: tc.path}
++		if o.path == "" {
++			o.path = o.branch + ".txt"
++		}
++		o.number = w.openTouching(t, o.branch, o.path)
++		numbers[i] = o.number
++		w.give(t, o.number, sec, tc.body)
++		for _, step := range tc.then {
++			step(o)
++		}
++	}
++	items, _ := w.pagesOf(t, verdictsPath, w.danaKey, "agent=sec")
++	for i, tc := range rows {
++		t.Run(tc.name, func(t *testing.T) {
++			at := slices.IndexFunc(items, func(v map[string]any) bool { return v["change"] == float64(numbers[i]) })
++			if at < 0 {
++				t.Fatalf("the list has no verdict on change %d", numbers[i])
++			}
++			if v := items[at]; v["outcome"] != tc.want || !reflect.DeepEqual(v["overruled_by"], tc.by) {
++				t.Errorf("the verdict is %v, overruled by %v, want %s by %v", v["outcome"], v["overruled_by"], tc.want, tc.by)
++			}
++		})
++	}
++	if len(items) != len(rows) {
++		t.Errorf("the list has %d verdicts of sec, want the %d it gave and no copy", len(items), len(rows))
++	}
++}
++
++func TestVerdicts_AreToldByTheVersionOfTheirOwnChangeThatAStackLanded(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	one := w.openTouching(t, "one", "a")
++	w.edited(t, "one", "a")
++	commit(t, w.api, "two", w.readChange(t, "api", one).HeadSHA, map[string]string{"b": "two\n"})
++	two := w.open(t, "api", "two", func(in *change.OpenInput) { in.DependsOn = &one }).Number
++	w.give(t, one, sec, approves)
++	w.give(t, two, sec, map[string]any{"verdict": "reject", "comment": "no tests"})
++	w.checked(t, "api", one)
++	w.mustLand(t, two, map[string]any{"stack": true})
++	if v := w.verdictOn(t, "once the stack landed", one); v["version"] != 2.0 || v["outcome"] != "upheld" {
++		t.Errorf("the approval below is %v, want the one of version 2 upheld", v)
++	}
++	if v := w.verdictOn(t, "once the stack landed", two); v["version"] != 1.0 || v["outcome"] != "overruled" {
++		t.Errorf("the rejection on top is %v, want the one of version 1 overruled", v)
++	}
++}
++
++func TestVerdicts_FollowTheChangeWithoutAWrite(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	n := w.openTouching(t, "work", "a.txt")
++	w.give(t, n, sec, approves)
++	want := func(when, outcome string) {
++		t.Helper()
++		if v := w.verdictOn(t, when, n); v["outcome"] != outcome {
++			t.Errorf("%s, the outcome is %v, want %s", when, v["outcome"], outcome)
++		}
++	}
++	want("while the change is open", "open")
++	w.mustLand(t, n, nil)
++	want("once it landed", "upheld")
++	revert := w.reverts(t, n)
++	want("while its revert is open", "upheld")
++	w.mustLand(t, revert, nil)
++	want("once its revert landed", "reverted")
++}
++
++// reviewedWorld is a world in which, a minute apart, sec approves change 1
++// under one configuration, and again under another once it moved, as dana
++// does; other rejects it; and sec asks about change 2 without saying what it
++// is.
++func reviewedWorld(t *testing.T) *world {
++	t.Helper()
++	clock := hubtest.NewClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
++	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
++	_, sec := w.agent(t, w.dana, "sec")
++	_, other := w.agent(t, w.dana, "other")
++	one, two := w.openTouching(t, "one", "one.txt"), w.openTouching(t, "two", "two.txt")
++	w.give(t, one, sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}))
++	clock.Advance(time.Minute)
++	w.record(t, "one", w.rebased(t, "one", map[string]string{"one.txt": "one\n"}), change.KindRebase, w.danaCaller())
++	w.give(t, one, w.danaKey, approves)
++	w.give(t, one, sec, saying(map[string]any{"config": "9ab2", "url": "https://ci.example/9"}))
++	clock.Advance(time.Minute)
++	w.give(t, one, other, map[string]any{"verdict": "reject", "comment": "no tests", "reviewer": map[string]any{"config": "4f1c", "model": "m-2"}})
++	clock.Advance(time.Minute)
++	w.give(t, two, sec, map[string]any{"verdict": "needs_person", "question": "May it?", "comment": "see two.txt"})
++	return w
++}
++
++// short is a verdict of the list as "change.version agent verdict outcome".
++func short(v map[string]any) string {
++	return fmt.Sprintf("%v.%v %v %v %v", v["change"], v["version"], v["agent"], v["verdict"], v["outcome"])
++}
++
++func shorts(items []map[string]any) []string {
++	out := []string{}
++	for _, v := range items {
++		out = append(out, short(v))
++	}
++	return out
++}
++
++func TestListVerdicts_ListsWhatTheAgentsSaidNewestFirst(t *testing.T) {
++	t.Parallel()
++	w := reviewedWorld(t)
++	items, sizes := w.pagesOf(t, verdictsPath, w.melKey, "limit=2")
++	if got, want := shorts(items), []string{
++		"2.1 sec needs_person open", "1.2 other reject open", "1.2 sec approve open", "1.1 sec approve open",
++	}; !slices.Equal(got, want) || !slices.Equal(sizes, []int{2, 2}) {
++		t.Fatalf("the pages hold %q in sizes %v, want %q in 2 and 2", got, sizes, want)
++	}
++	for i, want := range []map[string]any{
++		{"id": w.verdicts(t, 2, 1)[0]["id"], "change": 2.0, "ref": "api#2", "version": 1.0, "agent": "sec", "verdict": "needs_person",
++			"question": "May it?", "comment": "see two.txt", "reviewer": nil, "outcome": "open", "overruled_by": nil, "created_at": "2026-12-01T12:03:00Z"},
++		{"id": items[1]["id"], "change": 1.0, "ref": "api#1", "version": 2.0, "agent": "other", "verdict": "reject",
++			"question": nil, "comment": "no tests", "reviewer": map[string]any{"config": "4f1c", "model": "m-2", "url": nil},
++			"outcome": "open", "overruled_by": nil, "created_at": "2026-12-01T12:02:00Z"},
++	} {
++		if !reflect.DeepEqual(items[i], want) {
++			t.Errorf("entry %d is %v, want %v", i, items[i], want)
++		}
++	}
++	for _, slug := range []string{"web", "api--f1"} {
++		if items, _ := w.pagesOf(t, "/api/v1/workspaces/"+slug+"/verdicts", w.danaKey, ""); len(items) != 0 {
++			t.Errorf("the verdicts of %s are %v, want none", slug, items)
++		}
++	}
++}
++
++func TestListVerdicts_KeepsWhatMatchesEveryFilter(t *testing.T) {
++	t.Parallel()
++	w := reviewedWorld(t)
++	w.edited(t, "two", "two.txt")
++	asked, rejected, again, first := "2.1 sec needs_person superseded", "1.2 other reject open", "1.2 sec approve open", "1.1 sec approve open"
++	for query, want := range map[string][]string{
++		"agent=sec":                         {asked, again, first},
++		"agent=nobody":                      {},
++		"verdict=reject":                    {rejected},
++		"verdict=reject&verdict=approve":    {rejected, again, first},
++		"outcome=superseded":                {asked},
++		"outcome=open&outcome=upheld":       {rejected, again, first},
++		"config=4f1c":                       {rejected, first},
++		"config=4f1":                        {},
++		"model=m-1":                         {first},
++		"since=2026-12-01T12:02:00Z":        {asked, rejected},
++		"since=2026-12-01T13:03:00%2B01:00": {asked},
++		"agent=sec&config=4f1c":             {first},
++		"agent=sec&outcome=open&since=2026-12-01T12:01:00Z": {again},
++	} {
++		t.Run(query, func(t *testing.T) {
++			items, _ := w.pagesOf(t, verdictsPath, w.danaKey, "limit=1&"+query)
++			if got := shorts(items); !slices.Equal(got, want) {
++				t.Errorf("= %q, want %q", got, want)
++			}
++		})
++	}
++	for _, query := range []string{"verdict=approved", "verdict=approve&verdict=", "outcome=landed", "outcome=", "since=yesterday", "since=2026-12-01"} {
++		t.Run("refuses "+query, func(t *testing.T) {
++			if r := w.get(t, verdictsPath+"?"+query, w.danaKey); r.status != http.StatusBadRequest || r.errorType() != "invalid_request" {
++				t.Errorf("= %d %s, want 400 invalid_request", r.status, r.body)
++			}
++		})
++	}
++}
++
++func TestListVerdicts_FillsAPageWithAnOutcomeThatIsRare(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	landed, open := w.openTouching(t, "landed", "a.txt"), w.openTouching(t, "open", "b.txt")
++	w.give(t, landed, sec, approves)
++	w.mustLand(t, landed, nil)
++	// More verdicts than one read takes, all of them newer.
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		for i := range 450 {
++			if _, err := tx.ExecContext(ctx, `INSERT INTO change_approvals (id, workspace_slug, number, version, user_id, username,
++credential_type, credential_id, verdict, comment, created_at, user_kind) VALUES (?, 'api', ?, 1, ?, 'many', 'pat', 't', 'approve', '', ?, 'agent')`,
++				fmt.Sprintf("many-%03d", i), open, fmt.Sprint("u-", i), time.Now().Add(time.Hour).UnixNano()); err != nil {
++				return err
++			}
++		}
++		return nil
++	})
++	items, sizes := w.pagesOf(t, verdictsPath, w.danaKey, "outcome=upheld&limit=1")
++	if len(items) != 1 || items[0]["change"] != float64(landed) || len(sizes) != 1 {
++		t.Errorf("the upheld verdicts are %v in pages of %v, want the one on change %d in one page", items, sizes, landed)
++	}
++	if items, _ := w.pagesOf(t, verdictsPath, w.danaKey, "outcome=open&limit=200"); len(items) != 450 {
++		t.Errorf("%d open verdicts are listed, want 450", len(items))
++	}
++}
++
++func TestVerdictReads_AnswerWhoReadsTheWorkspace(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	noScope := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}})
++	_, unassigned := w.unassignedAgent(t, w.dana, "rev")
++	missing := "/api/v1/workspaces/nosuch"
++	for _, route := range []string{"/verdicts"} {
++		for _, tc := range []struct {
++			name, path, credential string
++			status                 int
++			errorType              string
++		}{
++			{"a member", "/api/v1/workspaces/api", w.melKey, http.StatusOK, ""},
++			{"the admin token", "/api/v1/workspaces/api", w.Token, http.StatusOK, ""},
++			{"a fork's token on the fork", "/api/v1/workspaces/api--f1", w.danaF1, http.StatusOK, ""},
++			{"a fork's token on the parent", "/api/v1/workspaces/api", w.danaF1, http.StatusForbidden, "token_bound"},
++			{"a token without changes:read", "/api/v1/workspaces/api", noScope, http.StatusForbidden, "insufficient_scope"},
++			{"who cannot read it", "/api/v1/workspaces/api", w.ozKey, http.StatusNotFound, "not_found"},
++			{"an agent that is not assigned", "/api/v1/workspaces/api", unassigned, http.StatusNotFound, "not_found"},
++			{"a workspace that is not there", missing, w.danaKey, http.StatusNotFound, "not_found"},
++		} {
++			t.Run(route+" for "+tc.name, func(t *testing.T) {
++				r := w.get(t, tc.path+route, tc.credential)
++				if r.status != tc.status || tc.errorType != "" && r.errorType() != tc.errorType {
++					t.Errorf("= %d %s, want %d %s", r.status, r.body, tc.status, tc.errorType)
++				}
++			})
++		}
++	}
++}
++
++func TestVerdictReads_KeepTheVerdictsOfAnAgentThatIsGone(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	n := w.openTouching(t, "work", "a.txt")
++	w.give(t, n, sec, approves)
++	for _, gone := range []struct{ when, path string }{
++		{"unassigned", agentsPath("api", "sec")},
++		{"deleted", "/api/v1/user/agents/sec"},
++	} {
++		w.remove(t, gone.path, w.danaKey)
++		if v := w.verdictOn(t, "with the agent "+gone.when, n); short(v) != strconv.FormatInt(n, 10)+".1 sec approve open" {
++			t.Errorf("with the agent %s, the verdict is %v, want it as sec gave it", gone.when, v)
++		}
++	}
++	w.give(t, n, w.danaKey, rejects)
++	if v := w.verdictOn(t, "rejected by dana", n); v["outcome"] != "overruled" {
++		t.Errorf("with the agent gone and dana's rejection, the outcome is %v, want overruled", v["outcome"])
++	}
++}

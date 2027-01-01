@@ -58,7 +58,7 @@ func (c *Component) Routes() []server.Route {
 		// As the route above, for everybody a change can wait for.
 		Method: http.MethodGet, Pattern: "/user/inbox", Scope: "changes:read",
 		Marks: map[string]string{identity.MarkNeedsUser: "true"}, Handler: c.listInbox,
-	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes())...)
+	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes(), c.verdictRoutes())...)
 }
 
 // getPolicy answers the current revision of the workspace's policy, or the

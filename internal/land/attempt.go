@@ -372,6 +372,22 @@ func readAttempt(ctx context.Context, q Querier, workspace, id string) (Attempt,
 	return as[0], true, nil
 }
 
+// Covering is the attempt id of the workspace, read through q, and what it
+// covers of the change number. An attempt that is not there or does not
+// cover the change is an error: a landed change names the one it landed by.
+func Covering(ctx context.Context, q Querier, workspace, id string, number int64) (Attempt, CoveredChange, error) {
+	a, found, err := readAttempt(ctx, q, workspace, id)
+	if err != nil {
+		return Attempt{}, CoveredChange{}, err
+	}
+	for _, covered := range a.Covered {
+		if found && covered.Number == number {
+			return a, covered, nil
+		}
+	}
+	return Attempt{}, CoveredChange{}, fmt.Errorf("no land %s of %s covers it", id, change.Ref(workspace, number))
+}
+
 // readAttempts runs query, which selects attemptColumns, and returns the
 // attempts it selects in its order, each with the changes it covers.
 func readAttempts(ctx context.Context, q Querier, query string, args ...any) ([]Attempt, error) {

@@ -128,7 +128,7 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
 		}
 		v := storedVerdict{
 			ID: uuid.NewV4().String(), Workspace: slug, Number: number, Version: req.version,
-			UserID: caller.UserID, Username: caller.Username, Credential: caller.Credential,
+			UserID: caller.UserID, Username: caller.Username, Kind: p.User.Kind, Credential: caller.Credential,
 			Verdict: req.verdict, Comment: req.comment, Question: req.question, CreatedAt: c.deps.Now(),
 		}
 		if v.Version == 0 {
