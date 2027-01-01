@@ -82,7 +82,8 @@ func composePolicy(c *Composition) {
 // and as the land component's policy gate. Tests register their own on
 // the instances after it.
 //
-// It also adds, after the mergeability observer, the version observer that
+// It also adds, after the mergeability observer, the version observer of the
+// obligations, whose confirmations end with the code they saw, and the one that
 // carries a version's verdicts to a new version patch-equivalent to it; the
 // change component tells it after the version's landing is stored, and it
 // evaluates the landing again when it carried any. And it registers the
@@ -105,6 +106,7 @@ func composePolicy(c *Composition) {
 // mover, which derives the member next of every change object answered.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
+	c.changes.AddVersionObserver(c.obligations.VersionObserver())
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
 	c.changes.RegisterExpander("approvals", c.policy.ExpandApprovals)
 	c.changes.RegisterExpander("checks", c.policy.ExpandChecks)

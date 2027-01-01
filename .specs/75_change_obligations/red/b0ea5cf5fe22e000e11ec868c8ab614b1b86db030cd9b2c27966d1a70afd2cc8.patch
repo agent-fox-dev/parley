@@ -1,0 +1,719 @@
+diff --git a/internal/hub/hub.go b/internal/hub/hub.go
+index e4108aae..ebe465dc 100644
+--- a/internal/hub/hub.go
++++ b/internal/hub/hub.go
+@@ -296,7 +296,7 @@ type Composition struct {
+ 	branchHealthAdjusters []func(*branchhealth.Deps)
+ 
+ 	// obligations is the component of what a change must account for,
+-	// composed empty and bound by its start hook, after obligationAdjusters
++	// composed empty and bound by its start hook (Obligations), after obligationAdjusters
+ 	// have changed its dependencies (AdjustObligations).
+ 	obligations         *obligation.Component
+ 	obligationAdjusters []func(*obligation.Deps)
+diff --git a/internal/hub/obligation.go b/internal/hub/obligation.go
+index 3f17d7d2..3b142a37 100644
+--- a/internal/hub/obligation.go
++++ b/internal/hub/obligation.go
+@@ -3,13 +3,20 @@ package hub
+ import (
+ 	"context"
+ 	"database/sql"
++	"time"
+ 
+ 	"github.com/agent-fox-dev/parley/internal/obligation"
+ )
+ 
+ // obligationsHook is the name of the start hook that binds the component of
+-// the obligations.
+-const obligationsHook = "obligations"
++// the obligations, obligationsWork that of the background work that follows
++// the changes they come from, and obligationsGrace how long the stop waits
++// for it, which lets a transaction it is in commit.
++const (
++	obligationsHook  = "obligations"
++	obligationsWork  = "obligations"
++	obligationsGrace = 5 * time.Second
++)
+ 
+ // composeObligations adds what a change must account for before it lands:
+ // the schema, the routes, whose scope, binding and access the shared checks
+@@ -21,18 +28,26 @@ const obligationsHook = "obligations"
+ // (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md), and
+ // every write of an obligation evaluates the landing of its change again.
+ //
++// The component follows the lands, abandons and restores in the event log as
++// background work, since a change that lands knows nothing of the
++// obligations that come from it. It is composed before the change component,
++// so that it is bound when that one records, as the hub starts, the versions
++// pushed while it was down; composePolicyEvaluation adds its version
++// observer.
++//
+ // Tests change the component's dependencies with AdjustObligations.
+ func composeObligations(c *Composition) {
+ 	comp := &obligation.Component{}
+ 	c.obligations = comp
+ 	c.policy.RegisterObligations(comp)
+ 	c.AddSchemaStep(obligation.SchemaStep)
++	c.AddSchemaStep(obligation.FollowStep)
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+ 	}
+ 	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
+-	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
+-		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now,
++	c.AddStartHook(obligationsHook, func(ctx context.Context, rt *Runtime) error {
++		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now, Logger: rt.Logger,
+ 			Reevaluate: func(ctx context.Context, tx *sql.Tx, slug string, number int64) error {
+ 				_, _, err := c.policy.ReevaluateIn(ctx, tx, slug, number)
+ 				return err
+@@ -41,10 +56,15 @@ func composeObligations(c *Composition) {
+ 			adjust(&d)
+ 		}
+ 		comp.Bind(d)
+-		return nil
++		return comp.Start(ctx)
+ 	})
++	c.AddBackgroundWork(obligationsWork, obligationsGrace, func(ctx context.Context, _ *Runtime) { comp.Run(ctx) })
+ }
+ 
++// Obligations returns the hub's component of the obligations, which works
++// once its start hook has run.
++func (c *Composition) Obligations() *obligation.Component { return c.obligations }
++
+ // AdjustObligations adds fn to the functions that change the component's
+ // dependencies after the start hook has built them and before it binds
+ // them, in the order they were added.
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index ae4565d1..c772af40 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -82,7 +82,8 @@ func composePolicy(c *Composition) {
+ // and as the land component's policy gate. Tests register their own on
+ // the instances after it.
+ //
+-// It also adds, after the mergeability observer, the version observer that
++// It also adds, after the mergeability observer, the version observer of the
++// obligations, whose confirmations end with the code they saw, and the one that
+ // carries a version's verdicts to a new version patch-equivalent to it; the
+ // change component tells it after the version's landing is stored, and it
+ // evaluates the landing again when it carried any. And it registers the
+@@ -105,6 +106,7 @@ func composePolicy(c *Composition) {
+ // mover, which derives the member next of every change object answered.
+ func composePolicyEvaluation(c *Composition) {
+ 	c.changes.RegisterLandingEvaluator(c.policy)
++	c.changes.AddVersionObserver(c.obligations.VersionObserver())
+ 	c.changes.AddVersionObserver(c.policy.VersionObserver())
+ 	c.changes.RegisterExpander("approvals", c.policy.ExpandApprovals)
+ 	c.changes.RegisterExpander("checks", c.policy.ExpandChecks)
+diff --git a/internal/obligation/component.go b/internal/obligation/component.go
+index c9dfbcd2..f160d551 100644
+--- a/internal/obligation/component.go
++++ b/internal/obligation/component.go
+@@ -9,7 +9,9 @@ package obligation
+ import (
+ 	"context"
+ 	"database/sql"
++	"log/slog"
+ 	"net/http"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/agent-fox-dev/parley/internal/change"
+@@ -20,16 +22,20 @@ import (
+ // Changes reads the changes the obligations are on and come from.
+ type Changes interface {
+ 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
++	ReadVersion(ctx context.Context, q change.Querier, workspace string, number, version int64) (v change.Version, found bool, err error)
+ 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
+ 	// RequestedChange is the change a request names, confined to what its
+ 	// token may see.
+ 	RequestedChange(r *http.Request) (change.Change, error)
+ }
+ 
+-// Events takes the component's events in the caller's transaction, which an
+-// error from it rolls back.
++// Events is the hub's event log. Emit takes the component's events in the
++// caller's transaction, which an error from it rolls back; the others are
++// what the component follows the changes by.
+ type Events interface {
+ 	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
++	ReadAfter(ctx context.Context, after int64, limit int) ([]event.Record, int64, error)
++	Bounds(ctx context.Context) (event.Bounds, error)
+ }
+ 
+ // Deps are what the component works with.
+@@ -38,19 +44,28 @@ type Deps struct {
+ 	Store *store.Store
+ 	// Changes reads the changes.
+ 	Changes Changes
+-	// Events takes the events.
++	// Events is the event log.
+ 	Events Events
+ 	// Reevaluate evaluates the landing of a draft or open change again in
+ 	// tx: the policy's function for its other triggers.
+ 	Reevaluate func(ctx context.Context, tx *sql.Tx, slug string, number int64) error
+ 	// Now is the hub's clock; nil is time.Now.
+ 	Now func() time.Time
++	// Interval is the time between two reads of the event log; 0 is
++	// DefaultInterval.
++	Interval time.Duration
++	// Logger is told of what fails; nil discards it.
++	Logger *slog.Logger
+ }
+ 
+ // Component keeps the obligations and serves their routes. Its zero value
+ // is composed into the hub, and Bind gives it its dependencies before the
+ // hub serves.
+-type Component struct{ deps Deps }
++type Component struct {
++	deps Deps
++	// following makes one Follow run at a time.
++	following sync.Mutex
++}
+ 
+ // Bind gives the component its dependencies. It is called once, before the
+ // hub serves.
+@@ -58,6 +73,12 @@ func (c *Component) Bind(d Deps) {
+ 	if d.Now == nil {
+ 		d.Now = time.Now
+ 	}
++	if d.Interval <= 0 {
++		d.Interval = DefaultInterval
++	}
++	if d.Logger == nil {
++		d.Logger = slog.New(slog.DiscardHandler)
++	}
+ 	c.deps = d
+ }
+ 
+diff --git a/internal/obligation/follow.go b/internal/obligation/follow.go
+new file mode 100644
+index 00000000..72f9a1c3
+--- /dev/null
++++ b/internal/obligation/follow.go
+@@ -0,0 +1,266 @@
++package obligation
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"slices"
++	"strconv"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/land"
++	"github.com/agent-fox-dev/parley/internal/store"
++)
++
++// DefaultInterval is how often the component reads the event log when the
++// hub names no interval.
++const DefaultInterval = time.Second
++
++// followBatch is how many events one read of the event log takes.
++const followBatch = 500
++
++// reasonSourceAbandoned is the reason of the hub's dismissal.
++const reasonSourceAbandoned = "source_abandoned"
++
++// followed are the events after which the obligations that come from a
++// change, or are on it, may stand otherwise.
++var followed = []string{land.EventLand, change.EventAbandon, change.EventRestore}
++
++// FollowStep creates the table of the position in the event log up to
++// which the component has followed the changes.
++var FollowStep = store.Step{
++	Name:   "change_obligations_position",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `CREATE TABLE change_obligations_position (
++	id  INTEGER PRIMARY KEY CHECK (id = 1),
++	seq INTEGER NOT NULL
++)`)
++		return err
++	},
++}
++
++// Start stores the end of the event log as the position when none is
++// stored: nobody reported an obligation before. It runs before the hub
++// serves.
++func (c *Component) Start(ctx context.Context) error {
++	b, err := c.deps.Events.Bounds(ctx)
++	if err != nil {
++		return err
++	}
++	return c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `INSERT INTO change_obligations_position (id, seq) VALUES (1, ?) ON CONFLICT (id) DO NOTHING`, b.LastSeq)
++		return err
++	})
++}
++
++// Run follows the event log until ctx ends, at once and then every
++// interval: the land of a change is another component's transaction, so
++// what it makes due is noted in one of its own, after it.
++func (c *Component) Run(ctx context.Context) {
++	for {
++		if err := c.Follow(ctx); err != nil && ctx.Err() == nil {
++			c.deps.Logger.Warn("the obligations were not all brought in line with their sources", "error", err)
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-time.After(c.deps.Interval):
++		}
++	}
++}
++
++// Follow reads the events after the stored position
++// (docs/adr/05-deliver-events-by-reading-the-log-by-position.md) and brings
++// the obligations in line with every change that landed, was abandoned or
++// was restored. What an event asks for is derived from the changes as they
++// are and is done once, so that it may be read again: when one fails, the
++// others are done and the position stays before it. When events left the
++// log unread, every obligation is looked at.
++func (c *Component) Follow(ctx context.Context) error {
++	if true {
++		return nil
++	}
++	c.following.Lock()
++	defer c.following.Unlock()
++	var pos int64
++	if err := c.deps.Store.Main().QueryRowContext(ctx, `SELECT seq FROM change_obligations_position`).Scan(&pos); err != nil {
++		return fmt.Errorf("read the position of the obligations: %w", err)
++	}
++	var failed error
++	for {
++		recs, examined, err := c.deps.Events.ReadAfter(ctx, pos, followBatch)
++		var expired *event.PositionExpiredError
++		if errors.As(err, &expired) {
++			if err := c.settleHolders(ctx, `1`); err != nil {
++				return err
++			}
++			pos = expired.OldestSeq - 1
++			continue
++		}
++		if err != nil {
++			return err
++		}
++		for _, rec := range recs {
++			if rec.Workspace == nil || !slices.Contains(followed, rec.Type) {
++				continue
++			}
++			number, err := strconv.ParseInt(rec.ResourceID, 10, 64)
++			if err != nil {
++				continue
++			}
++			err = c.settleHolders(ctx, `workspace_slug = ? AND (source = ? OR number = ?)`, *rec.Workspace, number, number)
++			if err != nil && failed == nil {
++				failed = errors.Join(err, c.storePosition(ctx, rec.Seq-1))
++			}
++		}
++		if failed == nil && examined > pos {
++			if err := c.storePosition(ctx, examined); err != nil {
++				return err
++			}
++		}
++		pos = examined
++		if len(recs) < followBatch || ctx.Err() != nil {
++			return failed
++		}
++	}
++}
++
++// storePosition stores seq as the position.
++func (c *Component) storePosition(ctx context.Context, seq int64) error {
++	return c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `UPDATE change_obligations_position SET seq = ?1 WHERE seq < ?1`, seq)
++		return err
++	})
++}
++
++// settleHolders settles each change with an obligation that where selects,
++// each in a transaction of its own, and returns what failed.
++func (c *Component) settleHolders(ctx context.Context, where string, args ...any) error {
++	rows, err := c.deps.Store.Main().QueryContext(ctx, `SELECT DISTINCT workspace_slug, number FROM change_obligations
++WHERE source IS NOT NULL AND `+where+` ORDER BY workspace_slug, number`, args...)
++	if err != nil {
++		return err
++	}
++	var holders []change.Key
++	for rows.Next() {
++		var k change.Key
++		if err := rows.Scan(&k.WorkspaceSlug, &k.Number); err != nil {
++			rows.Close()
++			return err
++		}
++		holders = append(holders, k)
++	}
++	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
++		return err
++	}
++	var errs []error
++	for _, k := range holders {
++		if err := c.deps.Store.Tx(ctx, func(tx *sql.Tx) error { return c.settle(ctx, tx, k) }); err != nil {
++			errs = append(errs, fmt.Errorf("follow the sources of the obligations of %s: %w", change.Ref(k.WorkspaceSlug, k.Number), err))
++		}
++	}
++	return errors.Join(errs...)
++}
++
++// settle brings the obligations of the draft or open change k in line with
++// the changes they come from, in tx, and evaluates its landing again when
++// one moved. A closed change is left as it is, and settled when it is
++// restored.
++func (c *Component) settle(ctx context.Context, tx *sql.Tx, k change.Key) error {
++	return c.adjust(ctx, tx, k, func(o *stored, from *sources) (bool, error) {
++		if o.From == nil {
++			return false, nil
++		}
++		state, err := from.state(ctx, *o.From)
++		if err != nil {
++			return false, err
++		}
++		byHub := o.State == stateDismissed && o.Decision.By == nil
++		switch {
++		case state == change.StateAbandoned && o.in(stateOpen, stateAnswered):
++			o.State, o.Decision = stateDismissed, &decision{Reason: new(reasonSourceAbandoned), At: c.deps.Now().UTC()}
++			return true, nil
++		case state != change.StateAbandoned && byHub:
++			o.State, o.Decision = stateOpen, nil
++			if o.Answer != nil {
++				o.State = stateAnswered
++			}
++		case state != change.StateLanded || o.DueTold:
++			return false, nil
++		}
++		o.DueTold = state == change.StateLanded
++		return true, nil
++	})
++}
++
++// adjust gives move each obligation of the draft or open change k, stores
++// those it says it moved, each with an event of the hub, and then evaluates
++// the landing again, once.
++func (c *Component) adjust(ctx context.Context, tx *sql.Tx, k change.Key, move func(*stored, *sources) (bool, error)) error {
++	ch, err := c.deps.Changes.ReadChange(ctx, tx, k.WorkspaceSlug, k.Number)
++	if errors.Is(err, change.ErrChangeNotFound) || err == nil && ch.State != change.StateDraft && ch.State != change.StateOpen {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	all, err := read(ctx, tx, k.WorkspaceSlug, k.Number)
++	if err != nil {
++		return err
++	}
++	from, changed := c.sourcesOf(tx, k.WorkspaceSlug), false
++	for _, o := range all {
++		moved, err := move(&o, from)
++		if err != nil {
++			return err
++		}
++		if !moved {
++			continue
++		}
++		due, err := from.due(ctx, o)
++		if err != nil {
++			return err
++		}
++		changed, o.UpdatedAt = true, c.deps.Now().UTC()
++		if err := c.store(ctx, tx, ch, o, due, nil); err != nil {
++			return err
++		}
++	}
++	if !changed {
++		return nil
++	}
++	return c.deps.Reevaluate(ctx, tx, k.WorkspaceSlug, k.Number)
++}
++
++// VersionObserver is the change component's version observer that ends the
++// confirmations of other code. It reads the component's dependencies when
++// it is told, so it may be made before Bind.
++func (c *Component) VersionObserver() change.VersionObserver { return versions{c} }
++
++type versions struct{ c *Component }
++
++// VersionRecorded makes the confirmed obligations of ch answered, in tx,
++// when v has other content than the version before it: the confirmation was
++// of the code before. An answer says what the author means to do and stays.
++func (o versions) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Change, v change.Version, _ change.Credential) error {
++	if true {
++		return nil
++	}
++	// The version as stored, not v: the stack linker may have measured it
++	// against a new base after v was built, and patch_equivalent_to with it.
++	now, found, err := o.c.deps.Changes.ReadVersion(ctx, tx, ch.WorkspaceSlug, ch.Number, v.Number)
++	if err != nil || !found || now.PatchEquivalentTo != nil && *now.PatchEquivalentTo == v.Number-1 {
++		return err
++	}
++	return o.c.adjust(ctx, tx, change.Key{WorkspaceSlug: ch.WorkspaceSlug, Number: ch.Number}, func(o *stored, _ *sources) (bool, error) {
++		if !o.in(stateConfirmed) {
++			return false, nil
++		}
++		o.State, o.Decision = stateAnswered, nil
++		return true, nil
++	})
++}
+diff --git a/internal/policy/helpers_test.go b/internal/policy/helpers_test.go
+index 1e0f24f0..36efffda 100644
+--- a/internal/policy/helpers_test.go
++++ b/internal/policy/helpers_test.go
+@@ -23,6 +23,7 @@ import (
+ 	"github.com/agent-fox-dev/parley/internal/hub"
+ 	"github.com/agent-fox-dev/parley/internal/hubtest"
+ 	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/obligation"
+ 	"github.com/agent-fox-dev/parley/internal/policy"
+ 	"github.com/agent-fox-dev/parley/internal/workspace"
+ )
+@@ -50,6 +51,9 @@ type world struct {
+ 	changes    *change.Component
+ 	policy     *policy.Component
+ 	workspaces *workspace.Service
++	// obliged follows the sources of obligations when a test says so, and
++	// once at the start of the hub.
++	obliged *obligation.Component
+ 	// readyGate is the change component's event writer.
+ 	readyGate              *readyGate
+ 	org                    string
+@@ -68,7 +72,8 @@ func newWorld(t *testing.T, adjust ...func(*policy.Deps)) *world {
+ 	t.Helper()
+ 	w := &world{}
+ 	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
+-		w.events, w.changes, w.policy, w.workspaces = c.Events(), c.Changes(), c.Policy(), c.Workspaces()
++		w.events, w.changes, w.policy, w.workspaces, w.obliged = c.Events(), c.Changes(), c.Policy(), c.Workspaces(), c.Obligations()
++		c.AdjustObligations(func(d *obligation.Deps) { d.Interval = time.Hour })
+ 		c.AdjustChange(func(d *change.Deps) {
+ 			w.readyGate = &readyGate{EventWriter: d.Events}
+ 			d.Events = w.readyGate
+diff --git a/internal/policy/obligations_test.go b/internal/policy/obligations_test.go
+index e65dfa3f..2482bf40 100644
+--- a/internal/policy/obligations_test.go
++++ b/internal/policy/obligations_test.go
+@@ -1,12 +1,18 @@
+ package policy_test
+ 
+ import (
++	"context"
++	"database/sql"
++	"encoding/json"
+ 	"fmt"
+ 	"net/http"
+ 	"reflect"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/hubtest"
++	"github.com/agent-fox-dev/parley/internal/obligation"
+ 	"github.com/agent-fox-dev/parley/internal/workspace"
+ )
+ 
+@@ -212,3 +218,202 @@ func TestObligations_AnOverrideLandsPastThem(t *testing.T) {
+ 		t.Errorf("the land with an override = %d %v, want it landed with it", status, a)
+ 	}
+ }
++
++// obligationEvents are the events of obligations on the change number of
++// api after seq, each as "<key> <state> <due> <from>".
++func (w *world) obligationEvents(t *testing.T, seq, number int64) []string {
++	t.Helper()
++	out := []string{}
++	for _, r := range w.eventsAfter(t, seq, obligation.EventObligation) {
++		var m map[string]any
++		if err := json.Unmarshal(r.Metadata, &m); err != nil {
++			t.Fatal(err)
++		}
++		if m["number"] == float64(number) {
++			out = append(out, fmt.Sprint(m["key"], " ", m["state"], " ", m["due"], " ", m["from"]))
++		}
++	}
++	return out
++}
++
++// follows has the obligations brought in line with the changes they come
++// from.
++func (w *world) follows(t *testing.T) {
++	t.Helper()
++	if err := w.obliged.Follow(context.Background()); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// posts posts to path of the change number of api, as dana, and fails the
++// test unless it is done.
++func (w *world) posts(t *testing.T, number int64, path string) {
++	t.Helper()
++	if r := w.send(t, http.MethodPost, changePath("api", number)+path, w.danaKey, nil, nil); r.status != http.StatusOK {
++		t.Fatalf("%s of %d = %d %s, want 200", path, number, r.status, r.body)
++	}
++}
++
++func TestObligations_AreDueOnceTheirSourceLanded(t *testing.T) {
++	t.Parallel()
++	// Each follows the land, made after seq, and returns the position after
++	// which the event is looked for.
++	for name, then := range map[string]func(t *testing.T, w *world, seq int64) int64{
++		"the hub follows the land":                 func(t *testing.T, w *world, seq int64) int64 { w.follows(t); return seq },
++		"the hub stops before it follows the land": func(t *testing.T, w *world, seq int64) int64 { w.Restart(t); return seq },
++		"the land left the log before the hub read it": func(t *testing.T, w *world, _ int64) int64 {
++			if _, err := w.events.Expire(context.Background(), time.Now().Add(time.Hour)); err != nil {
++				t.Fatal(err)
++			}
++			b, err := w.events.Bounds(context.Background())
++			if err != nil {
++				t.Fatal(err)
++			}
++			w.follows(t)
++			return b.LastSeq
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			w := newWorld(t)
++			w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
++			one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
++			w.checked(t, "api", one)
++			w.oblige(t, one, "from-two", two)
++			w.oblige(t, two, "from-one", one)
++			w.wantOutstanding(t, "before the land", two, change.LandingReady)
++			seq := w.seq(t)
++			if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK || a["status"] != "landed" {
++				t.Fatalf("land the first = %d %v, want it landed: what it owes is not due", status, a)
++			}
++			seq = then(t, w, seq)
++			hubtest.Eventually(t, "the obligation is told to be due", func() bool { return len(w.obligationEvents(t, seq, two)) > 0 })
++			w.follows(t)
++			if got, want := w.obligationEvents(t, seq, two), []string{fmt.Sprint("from-one open true ", one)}; !reflect.DeepEqual(got, want) {
++				t.Errorf("the events after the land are %q, want %q", got, want)
++			}
++			if got := w.obligationEvents(t, seq, one); len(got) != 0 {
++				t.Errorf("the landed change has the events %q, want none", got)
++			}
++			w.wantOutstanding(t, "after the land", two, change.LandingPending, fmt.Sprint("from-one open ", one))
++		})
++	}
++}
++
++func TestObligations_AreJudgedByTheirSourceBeforeTheHubFollowsIt(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
++	one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
++	w.checked(t, "api", one)
++	w.oblige(t, two, "k", one)
++	if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK {
++		t.Fatalf("land the source = %d %v, want it landed", status, a)
++	}
++	w.checked(t, "api", two)
++	if status, a := w.land(t, "api", two, w.danaKey, nil); status != http.StatusConflict {
++		t.Errorf("a land right after that of the source = %d %v, want 409", status, a)
++	}
++}
++
++func TestObligations_AreDismissedWhileTheirSourceIsAbandoned(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
++	source, number := w.openTouching(t, "source", "a"), w.openTouching(t, "one", "b")
++	for _, key := range []string{"answered", "by-dana", "open"} {
++		w.oblige(t, number, key, source)
++	}
++	w.answers(t, number, "answered")
++	w.settles(t, number, "by-dana", "dismiss", map[string]any{"reason": "no"})
++	before := w.obligations(t, number)
++
++	seq := w.seq(t)
++	w.posts(t, source, "/abandon")
++	w.follows(t)
++	if got, want := w.obligations(t, number), []string{"answered dismissed", "by-dana dismissed", "open dismissed"}; !reflect.DeepEqual(got, want) {
++		t.Errorf("with the source abandoned they are %q, want %q", got, want)
++	}
++	if got, want := w.obligationEvents(t, seq, number), []string{fmt.Sprint("answered dismissed false ", source), fmt.Sprint("open dismissed false ", source)}; !reflect.DeepEqual(got, want) {
++		t.Errorf("the events are %q, want %q", got, want)
++	}
++	r := w.get(t, obligationsPath(number), w.danaKey)
++	for _, item := range r.json["items"].([]any) {
++		o := item.(map[string]any)
++		d, _ := o["decision"].(map[string]any)
++		if byHub := o["key"] != "by-dana"; byHub && (d["by"] != nil || d["reason"] != "source_abandoned") || !byHub && d["reason"] != "no" {
++			t.Errorf("the decision on %v is %v, want the hub's for source_abandoned and dana's kept", o["key"], d)
++		}
++	}
++
++	w.posts(t, source, "/restore")
++	w.follows(t)
++	if got := w.obligations(t, number); !reflect.DeepEqual(got, before) {
++		t.Errorf("with the source restored they are %q, want %q as before", got, before)
++	}
++}
++
++func TestObligations_LoseAConfirmationToOtherContent(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "confirmed"}}`)
++	number := w.openTouching(t, "one", "a")
++	for _, key := range []string{"answered", "confirmed", "dismissed", "open"} {
++		w.oblige(t, number, key, 0)
++	}
++	w.answers(t, number, "answered")
++	w.answers(t, number, "confirmed")
++	w.settles(t, number, "confirmed", "confirm", nil)
++	w.settles(t, number, "dismissed", "dismiss", map[string]any{"reason": "no"})
++	before, seq := w.obligations(t, number), w.seq(t)
++
++	w.record(t, "one", w.rebased(t, "one", map[string]string{"a": "one\n"}), change.KindPush, w.danaCaller())
++	if ch := w.readChange(t, "api", number); ch.Version != 2 {
++		t.Fatalf("the change has version %d, want 2", ch.Version)
++	}
++	if got := w.obligations(t, number); !reflect.DeepEqual(got, before) || len(w.obligationEvents(t, seq, number)) != 0 {
++		t.Errorf("after a patch-equivalent version they are %q, want %q and no event", got, before)
++	}
++
++	w.edited(t, "one", "a")
++	if got, want := w.obligations(t, number), []string{"answered answered due", "confirmed answered due", "dismissed dismissed due", "open open due"}; !reflect.DeepEqual(got, want) {
++		t.Errorf("after a version with other content they are %q, want %q", got, want)
++	}
++	if got, want := w.obligationEvents(t, seq, number), []string{"confirmed answered true <nil>"}; !reflect.DeepEqual(got, want) {
++		t.Errorf("the events are %q, want %q", got, want)
++	}
++	w.wantOutstanding(t, "after the version", number, change.LandingPending, "answered answered <nil>", "confirmed answered <nil>", "open open <nil>")
++}
++
++func TestObligations_AFailureOnOneChangeLeavesTheOthersFollowed(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
++	source, held, other := w.openTouching(t, "source", "a"), w.openTouching(t, "held", "b"), w.openTouching(t, "other", "c")
++	w.checked(t, "api", held)
++	w.oblige(t, held, "k", source)
++	w.oblige(t, other, "k", source)
++	w.answers(t, other, "k")
++	w.wantOutstanding(t, "before", held, change.LandingReady)
++	w.posts(t, source, "/abandon")
++	seq := w.seq(t)
++
++	exec := func(stmt string) {
++		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error { _, err := tx.ExecContext(ctx, stmt); return err })
++	}
++	exec(fmt.Sprintf(`CREATE TRIGGER stuck BEFORE INSERT ON change_obligations WHEN NEW.number = %d BEGIN SELECT RAISE(ABORT, 'stuck'); END`, held))
++	if err := w.obliged.Follow(context.Background()); err == nil {
++		t.Error("following with a change that cannot be stored = nil, want its error")
++	}
++	if got := w.obligations(t, other); !reflect.DeepEqual(got, []string{"k dismissed"}) {
++		t.Errorf("the other change has %q, want its obligation dismissed", got)
++	}
++	exec(`DROP TRIGGER stuck`)
++	w.follows(t)
++	if got := w.obligations(t, held); !reflect.DeepEqual(got, []string{"k dismissed"}) {
++		t.Errorf("once it can be stored the change has %q, want its obligation dismissed", got)
++	}
++	if got := w.obligationEvents(t, seq, other); len(got) != 1 {
++		t.Errorf("the other change has the events %q, want one though it was followed twice", got)
++	}
++}

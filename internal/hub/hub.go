@@ -296,7 +296,7 @@ type Composition struct {
 	branchHealthAdjusters []func(*branchhealth.Deps)
 
 	// obligations is the component of what a change must account for,
-	// composed empty and bound by its start hook, after obligationAdjusters
+	// composed empty and bound by its start hook (Obligations), after obligationAdjusters
 	// have changed its dependencies (AdjustObligations).
 	obligations         *obligation.Component
 	obligationAdjusters []func(*obligation.Deps)

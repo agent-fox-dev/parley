@@ -1,12 +1,18 @@
 package policy_test
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
+	"github.com/agent-fox-dev/parley/internal/obligation"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
 
@@ -210,5 +216,204 @@ func TestObligations_AnOverrideLandsPastThem(t *testing.T) {
 	override := map[string]any{"override": map[string]any{"reason": "it is for later"}}
 	if status, a := w.land(t, "api", number, w.danaKey, override); status != http.StatusOK || a["status"] != "landed" || !reflect.DeepEqual(a["override"], override["override"]) {
 		t.Errorf("the land with an override = %d %v, want it landed with it", status, a)
+	}
+}
+
+// obligationEvents are the events of obligations on the change number of
+// api after seq, each as "<key> <state> <due> <from>".
+func (w *world) obligationEvents(t *testing.T, seq, number int64) []string {
+	t.Helper()
+	out := []string{}
+	for _, r := range w.eventsAfter(t, seq, obligation.EventObligation) {
+		var m map[string]any
+		if err := json.Unmarshal(r.Metadata, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m["number"] == float64(number) {
+			out = append(out, fmt.Sprint(m["key"], " ", m["state"], " ", m["due"], " ", m["from"]))
+		}
+	}
+	return out
+}
+
+// follows has the obligations brought in line with the changes they come
+// from.
+func (w *world) follows(t *testing.T) {
+	t.Helper()
+	if err := w.obliged.Follow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// posts posts to path of the change number of api, as dana, and fails the
+// test unless it is done.
+func (w *world) posts(t *testing.T, number int64, path string) {
+	t.Helper()
+	if r := w.send(t, http.MethodPost, changePath("api", number)+path, w.danaKey, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("%s of %d = %d %s, want 200", path, number, r.status, r.body)
+	}
+}
+
+func TestObligations_AreDueOnceTheirSourceLanded(t *testing.T) {
+	t.Parallel()
+	// Each follows the land, made after seq, and returns the position after
+	// which the event is looked for.
+	for name, then := range map[string]func(t *testing.T, w *world, seq int64) int64{
+		"the hub follows the land":                 func(t *testing.T, w *world, seq int64) int64 { w.follows(t); return seq },
+		"the hub stops before it follows the land": func(t *testing.T, w *world, seq int64) int64 { w.Restart(t); return seq },
+		"the land left the log before the hub read it": func(t *testing.T, w *world, _ int64) int64 {
+			if _, err := w.events.Expire(context.Background(), time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			b, err := w.events.Bounds(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.follows(t)
+			return b.LastSeq
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+			one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
+			w.checked(t, "api", one)
+			w.oblige(t, one, "from-two", two)
+			w.oblige(t, two, "from-one", one)
+			w.wantOutstanding(t, "before the land", two, change.LandingReady)
+			seq := w.seq(t)
+			if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK || a["status"] != "landed" {
+				t.Fatalf("land the first = %d %v, want it landed: what it owes is not due", status, a)
+			}
+			seq = then(t, w, seq)
+			hubtest.Eventually(t, "the obligation is told to be due", func() bool { return len(w.obligationEvents(t, seq, two)) > 0 })
+			w.follows(t)
+			if got, want := w.obligationEvents(t, seq, two), []string{fmt.Sprint("from-one open true ", one)}; !reflect.DeepEqual(got, want) {
+				t.Errorf("the events after the land are %q, want %q", got, want)
+			}
+			if got := w.obligationEvents(t, seq, one); len(got) != 0 {
+				t.Errorf("the landed change has the events %q, want none", got)
+			}
+			w.wantOutstanding(t, "after the land", two, change.LandingPending, fmt.Sprint("from-one open ", one))
+		})
+	}
+}
+
+func TestObligations_AreJudgedByTheirSourceBeforeTheHubFollowsIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
+	w.checked(t, "api", one)
+	w.oblige(t, two, "k", one)
+	if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK {
+		t.Fatalf("land the source = %d %v, want it landed", status, a)
+	}
+	w.checked(t, "api", two)
+	if status, a := w.land(t, "api", two, w.danaKey, nil); status != http.StatusConflict {
+		t.Errorf("a land right after that of the source = %d %v, want 409", status, a)
+	}
+}
+
+func TestObligations_AreDismissedWhileTheirSourceIsAbandoned(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	source, number := w.openTouching(t, "source", "a"), w.openTouching(t, "one", "b")
+	for _, key := range []string{"answered", "by-dana", "open"} {
+		w.oblige(t, number, key, source)
+	}
+	w.answers(t, number, "answered")
+	w.settles(t, number, "by-dana", "dismiss", map[string]any{"reason": "no"})
+	before := w.obligations(t, number)
+
+	seq := w.seq(t)
+	w.posts(t, source, "/abandon")
+	w.follows(t)
+	if got, want := w.obligations(t, number), []string{"answered dismissed", "by-dana dismissed", "open dismissed"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with the source abandoned they are %q, want %q", got, want)
+	}
+	if got, want := w.obligationEvents(t, seq, number), []string{fmt.Sprint("answered dismissed false ", source), fmt.Sprint("open dismissed false ", source)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+	r := w.get(t, obligationsPath(number), w.danaKey)
+	for _, item := range r.json["items"].([]any) {
+		o := item.(map[string]any)
+		d, _ := o["decision"].(map[string]any)
+		if byHub := o["key"] != "by-dana"; byHub && (d["by"] != nil || d["reason"] != "source_abandoned") || !byHub && d["reason"] != "no" {
+			t.Errorf("the decision on %v is %v, want the hub's for source_abandoned and dana's kept", o["key"], d)
+		}
+	}
+
+	w.posts(t, source, "/restore")
+	w.follows(t)
+	if got := w.obligations(t, number); !reflect.DeepEqual(got, before) {
+		t.Errorf("with the source restored they are %q, want %q as before", got, before)
+	}
+}
+
+func TestObligations_LoseAConfirmationToOtherContent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "confirmed"}}`)
+	number := w.openTouching(t, "one", "a")
+	for _, key := range []string{"answered", "confirmed", "dismissed", "open"} {
+		w.oblige(t, number, key, 0)
+	}
+	w.answers(t, number, "answered")
+	w.answers(t, number, "confirmed")
+	w.settles(t, number, "confirmed", "confirm", nil)
+	w.settles(t, number, "dismissed", "dismiss", map[string]any{"reason": "no"})
+	before, seq := w.obligations(t, number), w.seq(t)
+
+	w.record(t, "one", w.rebased(t, "one", map[string]string{"a": "one\n"}), change.KindPush, w.danaCaller())
+	if ch := w.readChange(t, "api", number); ch.Version != 2 {
+		t.Fatalf("the change has version %d, want 2", ch.Version)
+	}
+	if got := w.obligations(t, number); !reflect.DeepEqual(got, before) || len(w.obligationEvents(t, seq, number)) != 0 {
+		t.Errorf("after a patch-equivalent version they are %q, want %q and no event", got, before)
+	}
+
+	w.edited(t, "one", "a")
+	if got, want := w.obligations(t, number), []string{"answered answered due", "confirmed answered due", "dismissed dismissed due", "open open due"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after a version with other content they are %q, want %q", got, want)
+	}
+	if got, want := w.obligationEvents(t, seq, number), []string{"confirmed answered true <nil>"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+	w.wantOutstanding(t, "after the version", number, change.LandingPending, "answered answered <nil>", "confirmed answered <nil>", "open open <nil>")
+}
+
+func TestObligations_AFailureOnOneChangeLeavesTheOthersFollowed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	source, held, other := w.openTouching(t, "source", "a"), w.openTouching(t, "held", "b"), w.openTouching(t, "other", "c")
+	w.checked(t, "api", held)
+	w.oblige(t, held, "k", source)
+	w.oblige(t, other, "k", source)
+	w.answers(t, other, "k")
+	w.wantOutstanding(t, "before", held, change.LandingReady)
+	w.posts(t, source, "/abandon")
+	seq := w.seq(t)
+
+	exec := func(stmt string) {
+		w.inTx(t, func(ctx context.Context, tx *sql.Tx) error { _, err := tx.ExecContext(ctx, stmt); return err })
+	}
+	exec(fmt.Sprintf(`CREATE TRIGGER stuck BEFORE INSERT ON change_obligations WHEN NEW.number = %d BEGIN SELECT RAISE(ABORT, 'stuck'); END`, held))
+	if err := w.obliged.Follow(context.Background()); err == nil {
+		t.Error("following with a change that cannot be stored = nil, want its error")
+	}
+	if got := w.obligations(t, other); !reflect.DeepEqual(got, []string{"k dismissed"}) {
+		t.Errorf("the other change has %q, want its obligation dismissed", got)
+	}
+	exec(`DROP TRIGGER stuck`)
+	w.follows(t)
+	if got := w.obligations(t, held); !reflect.DeepEqual(got, []string{"k dismissed"}) {
+		t.Errorf("once it can be stored the change has %q, want its obligation dismissed", got)
+	}
+	if got := w.obligationEvents(t, seq, other); len(got) != 1 {
+		t.Errorf("the other change has the events %q, want one though it was followed twice", got)
 	}
 }

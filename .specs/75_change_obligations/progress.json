@@ -3,7 +3,7 @@
   "spec_id": "75",
   "spec_name": "change_obligations",
   "schema_version": 3,
-  "updated_at": "2027-01-01T11:36:33Z",
+  "updated_at": "2027-01-01T11:40:32Z",
   "activation": {
     "profile": "full",
     "intent_hash": "d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef",
@@ -704,7 +704,165 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "started_from": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+      "evidence": [
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_AreDueOnceTheirSourceLanded",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_AreDismissedWhileTheirSourceIsAbandoned",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            },
+            {
+              "test": "./internal/policy:TestObligations_AFailureOnOneChangeLeavesTheOthersFollowed",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_AreDismissedWhileTheirSourceIsAbandoned",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_LoseAConfirmationToOtherContent",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_LoseAConfirmationToOtherContent",
+              "failed": {
+                "at": "2027-01-01T11:37:09Z",
+                "tree": "32eb0864be407ecf7a7e9889deebaab6d08717e7",
+                "commit": "edcd206ec7ac226cdebeded01368d807cc9a40dd",
+                "patch": "b0ea5cf5fe22e000e11ec868c8ab614b1b86db030cd9b2c27966d1a70afd2cc8"
+              },
+              "passed": {
+                "at": "2027-01-01T11:40:30Z",
+                "tree": "0f0521533483bcb8634515deca986597f018b753"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "d26d973b7a54dbcf7b8d5fcbae7dc2b003f7697c66271cf481fdd54b3c5899b4"
+        },
+        {
+          "path": "internal/hub/obligation.go",
+          "sha256": "c79ea06f76622ce4568071e2130d228655f56f1e899b2955a84694dec1214342"
+        },
+        {
+          "path": "internal/obligation/component.go",
+          "sha256": "58b9948c550f9b2331621523a9755c482b4bca90bf6b116c99837d2a72eed48b"
+        },
+        {
+          "path": "internal/obligation/follow.go",
+          "sha256": "20f07addd1a6eb5bc7ab0f68676df9f4a620df08216469db7cdcc8e79cbc0154"
+        },
+        {
+          "path": "internal/policy/obligations_test.go",
+          "sha256": "10e9e53780e7429a26e90821241dba9c0c7841fa2b6610335b63613f7dfdeaa4"
+        }
+      ]
     },
     {
       "id": 5,
