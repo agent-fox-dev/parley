@@ -3,7 +3,7 @@
   "spec_id": "75",
   "spec_name": "change_obligations",
   "schema_version": 3,
-  "updated_at": "2027-01-01T11:44:49Z",
+  "updated_at": "2027-01-01T11:49:10Z",
   "activation": {
     "profile": "full",
     "intent_hash": "d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef",
@@ -1060,7 +1060,48 @@
     },
     {
       "id": 6,
-      "state": "pending"
+      "state": "done",
+      "started_from": "d2bc8c5d8c7b8f787e421784d98855255589b032",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 5, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestObligation_TheChangeThatLandsSecondFollowsTheFirst",
+              "passed": {
+                "at": "2027-01-01T11:49:05Z",
+                "tree": "63d092c59258df6815f013a4dc5abeeb82a6f9ed"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/obligation_test.go",
+              "red": "9407f477ffbca472dc3e1b1b97939799d4a843329f8b0f1a23dc505a048c777a"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 5, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestObligation_TheOwnerDismissesWhatDoesNotApply",
+              "passed": {
+                "at": "2027-01-01T11:49:05Z",
+                "tree": "63d092c59258df6815f013a4dc5abeeb82a6f9ed"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/obligation_test.go",
+              "red": "9407f477ffbca472dc3e1b1b97939799d4a843329f8b0f1a23dc505a048c777a"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
