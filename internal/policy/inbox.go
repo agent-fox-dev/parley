@@ -110,12 +110,12 @@ func (c *Component) inboxOf(r *http.Request, iq inboxQuery) ([]inboxItem, error)
 	if !ok || p.User == nil {
 		return nil, server.Internal("the inbox found no user")
 	}
+	slugs, iq, err := c.inboxWorkspaces(r, iq)
+	if err != nil {
+		return nil, err
+	}
 	var items []inboxItem
-	err := store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
-		slugs, iq, err := c.inboxWorkspaces(r, q, iq)
-		if err != nil {
-			return err
-		}
+	err = store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
 		var assigned []string
 		if p.User.Kind == identity.KindAgent {
 			if assigned, err = access.StoreAssignments(q).AssignedSlugs(ctx, p.User.ID); err != nil {
@@ -165,7 +165,7 @@ func (c *Component) inboxOf(r *http.Request, iq inboxQuery) ([]inboxItem, error)
 // covers. One bound to a task fork is shown the changes it contributes to
 // the fork's parent, as their author: the token is the fork's, whatever
 // else its user is to the parent.
-func (c *Component) inboxWorkspaces(r *http.Request, q *sql.Tx, iq inboxQuery) ([]string, inboxQuery, error) {
+func (c *Component) inboxWorkspaces(r *http.Request, iq inboxQuery) ([]string, inboxQuery, error) {
 	ctx := r.Context()
 	caller, ok := server.CallerOf(ctx)
 	if !ok {
@@ -174,7 +174,7 @@ func (c *Component) inboxWorkspaces(r *http.Request, q *sql.Tx, iq inboxQuery) (
 	reads := access.CallerFrom(caller)
 	var parent string
 	if b, bound := access.BindingOf(r); bound {
-		rec, _, err := access.RecordBySlug(ctx, q, b.Workspace)
+		rec, _, err := access.RecordBySlug(ctx, c.deps.Store.Main(), b.Workspace)
 		if err != nil {
 			return nil, iq, err
 		}

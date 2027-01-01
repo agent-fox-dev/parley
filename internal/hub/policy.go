@@ -24,10 +24,11 @@ const policyHook = "policy"
 // a start hook to the store, to the workspace records, to the users of the
 // identity records and the assignments of agents, to the event component,
 // to the change component, to the workspaces' repositories, to the setting
-// that lets authors land their changes, to the access rule's readable sets, to the hub's clock and to its logger. Its evidence
-// source is its own facts, the verdicts and check results it records,
-// registered in place of the one that reads none; tests register their own
-// on the instance after it.
+// that lets authors land their changes, to the access rule's readable sets,
+// to the hub's clock and to its logger. Its evidence source is its own
+// facts, the verdicts and check results it records, registered in place of
+// the one that reads none; tests register their own on the instance after
+// it.
 //
 // It comes before the change component's part, so that the component is
 // bound before the change component's own start hooks record versions,
