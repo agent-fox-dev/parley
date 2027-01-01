@@ -1099,6 +1099,8 @@ parley change land demo 12 --wait
 | `parley change reject <slug> <number> --comment <text>` | reject a version, saying why |
 | `parley change escalate <slug> <number> --question <text>` | as a review agent, ask a person instead of deciding |
 | `parley change approvals <slug> <number>` | list the verdicts on a version, or withdraw one |
+| `parley change verdicts <slug>` | list the agents' verdicts in the workspace with what became of each |
+| `parley change review-stats <slug>` | count them per agent, configuration and model |
 | `parley change check <slug> <number> <name> --status <s>` | report the result of a named check |
 | `parley change checks <slug> <number>` | list the check results of a version |
 | `parley change review-requests` | list the changes that wait for your verdict as a review agent |
@@ -1190,6 +1192,31 @@ parley change approve demo 12 --answer 0b6a1c52-7d0e-4c43-9a57-2f0f3f5b7f11
 `--answer` is repeatable, and `reject` takes it too. An approval without it
 leaves the question open.
 
+An agent's instructions and model change while its name stays. Say with each
+verdict which ones gave it, and the hub counts per configuration what became
+of the verdicts: whether the change landed, was reverted, or landed over a
+rejection. After a change of the reviewer, compare the two:
+
+```sh
+parley change approve demo 14 --reviewer-config 9ab2 --reviewer-model m-2
+parley change review-stats demo --agent sec-review |
+  jq -r '.items[] | [.config, .outcomes.upheld, .outcomes.overruled, .outcomes.reverted] | @tsv'
+# 9ab2	22	1	0
+# 4f1c	27	7	3
+```
+
+An agent reads where it was overruled, with its own comment and the reason of
+whoever overruled it, and changes its instructions:
+
+```sh
+parley change verdicts demo --agent sec-review --outcome overruled --since 2026-12-01T00:00:00Z |
+  jq -r '.items[] | [.ref, .comment, .overruled_by.reason] | @tsv'
+# demo#12	deploy/x holds a key	the key is a test key
+```
+
+What each outcome means is in
+[api.md](api.md#what-became-of-the-agents-verdicts).
+
 The hub also writes a `parley.change.review_requested` event each time a
 version starts to wait for an agent, once per agent and version (see
 [api.md](api.md#review-requests)); `parley events tail --types
@@ -1203,10 +1230,15 @@ was down for longer than the event log is kept.
 | `approve`, `reject` | `--answer <id>` | the id of an agent's question on the version, which the verdict answers; repeatable |
 | `escalate` | `--question <text>` | required: the question, one line that ends with `?` |
 | `escalate` | `--comment <text>` | what the person should know to answer |
+| `approve`, `reject`, `escalate` | `--reviewer-config <text>`, `--reviewer-model <text>`, `--reviewer-url <url>` | as an agent: the configuration, the model and the run the verdict comes from |
+| `verdicts`, `review-stats` | `--agent <username>`, `--since <time>` | only the verdicts of this agent, and those given at or after this RFC 3339 time |
+| `verdicts` | `--verdict <verdict>`, `--outcome <outcome>` | only these; each repeatable |
+| `verdicts` | `--config <text>`, `--model <text>` | only the verdicts given with exactly this configuration or model |
+| `verdicts`, `review-stats` | `--limit <n>`, `--cursor <c>` | the page |
 | `approvals` | `--withdraw <id>` | withdraw this verdict instead of listing |
 | `check` | `--status pending\|passed\|failed` | required: the check's result |
 | `check` | `--summary <text>`, `--url <url>` | a short result and a link to the details |
-| all six | `--version <n>` | the version it applies to |
+| `approve`, `reject`, `escalate`, `approvals`, `check`, `checks` | `--version <n>` | the version it applies to |
 
 ### Conflicts and restacking
 
@@ -2086,8 +2118,8 @@ not hold or cannot use:
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
 starts. A session may serve at most 150 tools. Every group that can be
-named, taken together, is 160 tools, so a session cannot have all of them;
-the default selection is 85.
+named, taken together, is 162 tools, so a session cannot have all of them;
+the default selection is 87.
 
 `change_review_requests` is served with the group `change`, by default and
 with `--read-only`. It takes no workspace, also in a session started with

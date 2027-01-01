@@ -1055,6 +1055,16 @@ addressed to them, in one snapshot of the store. It adds the landed changes
 that can have broken a branch, which have no next move, from the stored
 states of the branches.
 
+What became of an agent's verdict is derived too (`outcomeOf`,
+`internal/policy/outcome.go`), because a revert, an override and a later
+version can come weeks after it, and a stored outcome would need a writer at
+each of them. `GET …/verdicts` and `GET …/review-stats` read the verdicts in
+one snapshot and share that function, so the counts cannot differ from the
+list. Which version landed, and with which override, is the land component's
+to know; the policy asks for it through a function the hub gives it
+(`LandOf`). Each verdict keeps whether an agent gave it, since the user may be
+deleted.
+
 Approvals and checks attach to a **version**, so evidence refers to exact
 commits. An **approval** is a user's verdict on a version. It counts when
 the user is among the rule's approvers and the verdict was not given with

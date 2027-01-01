@@ -169,6 +169,30 @@ func TestCarry_ANewVersionTakesTheVerdictsOfTheVersionItIsPatchEquivalentTo(t *t
 	}
 }
 
+func TestCarry_KeepsWhatTheReviewerSaidAboutItself(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	p := w.openPushed(t, "work")
+	files := map[string]string{"work.txt": "work\n"}
+	wantOn := func(when string, version int64, config string) {
+		t.Helper()
+		want := map[string]any{"config": config, "model": "m-1", "url": nil}
+		if got := w.onVersion(t, p.number, version); len(got) != 1 || !reflect.DeepEqual(got[0]["reviewer"], want) {
+			t.Errorf("%s, version %d has the verdicts %v, want one of the reviewer %v", when, version, got, want)
+		}
+	}
+
+	w.give(t, p.number, sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}))
+	w.record(t, "work", w.rebased(t, "work", files), change.KindRebase, w.danaCaller())
+	wantOn("after the rebase", 2, "4f1c")
+
+	again := saying(map[string]any{"config": "9ab2", "model": "m-1"})
+	again["version"] = 1
+	w.give(t, p.number, sec, again)
+	wantOn("after another verdict on version 1", 2, "9ab2")
+}
+
 func TestRecordApproval_OnAVersionTheCurrentOneIsPatchEquivalentToCarriesToEveryVersionUpToIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

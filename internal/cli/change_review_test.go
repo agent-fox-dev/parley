@@ -18,9 +18,9 @@ const verdictID = "0b9c6c1e-5d0a-4f43-9a55-0d3a7c0a1f10"
 const reviewRequestsPath = "/api/v1/user/review-requests"
 
 // reviewHub is a stub hub that answers the verdict and check routes of
-// change 7 of w1, the verdicts of change 7 of team/w and what waits for the
-// caller with hubAnswer, and refuses a verdict on change 8 of w1, which is
-// closed.
+// change 7 of w1, the verdicts of change 7 of team/w, those of the agents in
+// w1 and what waits for the caller with hubAnswer, and refuses a verdict on
+// change 8 of w1, which is closed.
 func reviewHub(t *testing.T) *stubHub {
 	t.Helper()
 	return newStubHub(t).
@@ -31,6 +31,8 @@ func reviewHub(t *testing.T) *stubHub {
 		answer(http.MethodPut, reviewPath+"/checks/lint.go", http.StatusOK, hubAnswer).
 		answer(http.MethodGet, reviewPath+"/checks", http.StatusOK, hubAnswer).
 		answer(http.MethodGet, reviewRequestsPath, http.StatusOK, hubAnswer).
+		answer(http.MethodGet, "/api/v1/workspaces/w1/verdicts", http.StatusOK, hubAnswer).
+		answer(http.MethodGet, "/api/v1/workspaces/w1/review-stats", http.StatusOK, hubAnswer).
 		answer(http.MethodPost, "/api/v1/workspaces/w1/changes/8/approvals", http.StatusConflict, envelope(http.StatusConflict, "change_closed"))
 }
 
@@ -68,6 +70,31 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
 		{
 			[]string{"escalate", "w1", "7", "--question", "May it?", "--comment", "why", "--version", "2"}, http.MethodPost, reviewPath + "/approvals", nil,
 			`{"verdict":"needs_person","question":"May it?","comment":"why","version":2}`, "",
+		},
+		{
+			[]string{"approve", "w1", "7", "--reviewer-config", "4f1c", "--reviewer-model", "m-1", "--reviewer-url", "https://ci.example/9"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"approve","reviewer":{"config":"4f1c","model":"m-1","url":"https://ci.example/9"}}`, "",
+		},
+		{
+			[]string{"reject", "w1", "7", "--comment", "no", "--reviewer-config", "4f1c"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"reject","comment":"no","reviewer":{"config":"4f1c"}}`, "",
+		},
+		{
+			[]string{"escalate", "w1", "7", "--question", "May it?", "--reviewer-model", "m-1"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"needs_person","question":"May it?","reviewer":{"model":"m-1"}}`, "",
+		},
+		{[]string{"verdicts", "w1"}, http.MethodGet, "/api/v1/workspaces/w1/verdicts", nil, "", ""},
+		{
+			[]string{"verdicts", "w1", "--agent", "sec", "--verdict", "reject", "--verdict", "approve", "--outcome", "overruled", "--outcome", "reverted",
+				"--config", "4f1c", "--model", "m-1", "--since", "2026-12-01T12:00:00Z", "--limit", "2", "--cursor", "c1"},
+			http.MethodGet, "/api/v1/workspaces/w1/verdicts",
+			url.Values{"agent": {"sec"}, "verdict": {"reject", "approve"}, "outcome": {"overruled", "reverted"}, "config": {"4f1c"}, "model": {"m-1"},
+				"since": {"2026-12-01T12:00:00Z"}, "limit": {"2"}, "cursor": {"c1"}}, "", "",
+		},
+		{[]string{"review-stats", "w1"}, http.MethodGet, "/api/v1/workspaces/w1/review-stats", nil, "", ""},
+		{
+			[]string{"review-stats", "w1", "--agent", "sec", "--since", "2026-12-01T12:00:00Z", "--limit", "2", "--cursor", "c1"}, http.MethodGet, "/api/v1/workspaces/w1/review-stats",
+			url.Values{"agent": {"sec"}, "since": {"2026-12-01T12:00:00Z"}, "limit": {"2"}, "cursor": {"c1"}}, "", "",
 		},
 		{[]string{"approvals", "w1", "7"}, http.MethodGet, reviewPath + "/approvals", nil, "", ""},
 		{[]string{"approvals", "w1", "7", "--version", "2"}, http.MethodGet, reviewPath + "/approvals", url.Values{"version": {"2"}}, "", ""},
@@ -211,6 +238,14 @@ func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T
 		{[]string{"checks", "w1", "7", "--version", "1.5"}, ""},
 		{[]string{"checks", "w1", "7", "8"}, ""},
 		{[]string{"review-requests", "demo"}, ""},
+		{[]string{"approve", "w1", "7", "--reviewer-config", ""}, "--reviewer-config"},
+		{[]string{"reject", "w1", "7", "--comment", "c", "--reviewer-model", ""}, "--reviewer-model"},
+		{[]string{"escalate", "w1", "7", "--question", "May it?", "--reviewer-url", ""}, "--reviewer-url"},
+		{[]string{"verdicts"}, ""},
+		{[]string{"verdicts", "w1", "--verdict", "approved"}, "--verdict"},
+		{[]string{"verdicts", "w1", "--verdict", ""}, "--verdict"},
+		{[]string{"verdicts", "w1", "--outcome", "upheld", "--outcome", "landed"}, "--outcome"},
+		{[]string{"review-stats"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {

@@ -136,3 +136,35 @@ FROM change_approvals`,
 		return nil
 	},
 }
+
+// ReviewerStep adds what an agent says about itself with a verdict: its
+// configuration, its model and where its run is shown, each null where it
+// said nothing, as for every verdict stored before. It applies after
+// EscalationStep, which makes the table anew with the columns it knows.
+var ReviewerStep = store.Step{
+	Name:   "change_approvals_reviewer",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE change_approvals ADD COLUMN reviewer_config TEXT;
+ALTER TABLE change_approvals ADD COLUMN reviewer_model TEXT;
+ALTER TABLE change_approvals ADD COLUMN reviewer_url TEXT;`)
+		return err
+	},
+}
+
+// VerdictKindStep stores with each verdict whether a person or an agent gave
+// it, which the user's record no longer tells once the user is deleted. A
+// verdict stored before takes the kind from the user that exists, and a
+// question is an agent's; the kind of any other whose user is gone is not
+// known, and null. It applies after EscalationStep and after the step that
+// gives the users their kind.
+var VerdictKindStep = store.Step{
+	Name:   "change_approvals_user_kind",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE change_approvals ADD COLUMN user_kind TEXT;
+UPDATE change_approvals SET user_kind = CASE WHEN verdict = 'needs_person' THEN 'agent'
+	ELSE (SELECT kind FROM users WHERE users.id = user_id) END;`)
+		return err
+	},
+}

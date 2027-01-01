@@ -127,6 +127,8 @@ func newChangeCommand() *cobra.Command {
 		newChangeCheckCommand(),
 		newChangeChecksCommand(),
 		newChangeReviewRequestsCommand(),
+		newChangeVerdictsCommand(),
+		newChangeReviewStatsCommand(),
 		newChangeOverlapsCommand(),
 	)
 }

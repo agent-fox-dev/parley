@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/agent-fox-dev/parley/internal/store"
 )
 
 // Key names a change: the workspace it belongs to, its target, and its
@@ -96,6 +98,25 @@ WHERE workspace_slug = ? AND state IN ('draft', 'open') ORDER BY number`, worksp
 		return nil, fmt.Errorf("find the draft and open changes of %s: %w", workspace, err)
 	}
 	return numbers, nil
+}
+
+// RelationsStep indexes the changes by the change they depend on and by the
+// one they revert: every read of a change asks who depends on it and who
+// reverts it, so a list of a large workspace would otherwise scan the
+// workspace twice per entry. The number is in the indexes because both
+// questions order by it, and the store would rather scan the workspace in
+// that order than sort. It applies after SchemaStep.
+var RelationsStep = store.Step{
+	Name:   "change_relations_index",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		for _, column := range []string{"depends_on", "reverts"} {
+			if _, err := tx.ExecContext(ctx, `CREATE INDEX changes_`+column+` ON changes (workspace_slug, `+column+`, number) WHERE `+column+` IS NOT NULL`); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 // RevertLanded reports whether a landed change of the workspace reverts the

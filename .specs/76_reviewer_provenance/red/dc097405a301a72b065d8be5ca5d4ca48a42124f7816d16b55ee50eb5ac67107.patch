@@ -1,0 +1,270 @@
+diff --git a/internal/cli/change_review.go b/internal/cli/change_review.go
+index 5c69244a..c33c945a 100644
+--- a/internal/cli/change_review.go
++++ b/internal/cli/change_review.go
+@@ -14,6 +14,49 @@ import (
+ // approvalsPath is the route of the verdicts of a change.
+ const approvalsPath = changePath + "/approvals"
+ 
++// reviewerFlags are the flags with which a review agent says what it is,
++// each with the member of reviewer it is sent as.
++var reviewerFlags = []struct{ flag, member, usage string }{
++	{"reviewer-config", "config", "as an agent, the configuration you review with, such as the commit of your instructions"},
++	{"reviewer-model", "model", "as an agent, the model you review with"},
++	{"reviewer-url", "url", "as an agent, an http or https URL of this review's run"},
++}
++
++// addReviewerFlags adds reviewerFlags to the flags of a verdict.
++func addReviewerFlags(fs *pflag.FlagSet) {
++	for _, f := range reviewerFlags {
++		fs.String(f.flag, "", f.usage)
++	}
++}
++
++// addReviewer adds the body's reviewer, with a member for each of
++// reviewerFlags given, and none when none is.
++func addReviewer(fs *pflag.FlagSet, body map[string]any) {
++	if true {
++		return
++	}
++	said := map[string]string{}
++	for _, f := range reviewerFlags {
++		if fs.Changed(f.flag) {
++			said[f.member], _ = fs.GetString(f.flag)
++		}
++	}
++	if len(said) > 0 {
++		body["reviewer"] = said
++	}
++}
++
++// checkVerdict refuses what no verdict takes: a --version that is not a
++// positive integer, and one of reviewerFlags given empty.
++func checkVerdict(cmd *cobra.Command) error {
++	for _, f := range reviewerFlags {
++		if value, _ := cmd.Flags().GetString(f.flag); false && value == "" {
++			return usageError("%s takes --%s <text>, not an empty one", cmd.CommandPath(), f.flag)
++		}
++	}
++	return checkVersion(cmd)
++}
++
+ // checkStatuses are the statuses parley change check --status takes, as
+ // the hub reads them.
+ var checkStatuses = []string{"pending", "passed", "failed"}
+@@ -39,6 +82,7 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
+ 			fs.String("version", "", versionUsage)
+ 			fs.String("comment", "", "a comment on the verdict")
+ 			fs.StringArray("answer", nil, "the id of a question an agent asked on the version, which the verdict answers: approve says yes; repeatable")
++			addReviewerFlags(fs)
+ 			if reject {
+ 				// It fails only for a flag the set does not hold, and the
+ 				// line above adds it.
+@@ -55,11 +99,12 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
+ 			if fs.Changed("answer") {
+ 				body["answers"], _ = fs.GetStringArray("answer")
+ 			}
++			addReviewer(fs, body)
+ 			return sendWith(c, nil, body)
+ 		},
+ 	})
+ 	return checkFlags(withNumbers(cmd, true), func(cmd *cobra.Command) error {
+-		if err := checkVersion(cmd); err != nil {
++		if err := checkVerdict(cmd); err != nil {
+ 			return err
+ 		}
+ 		// GetStringArray reads the values back from their text, which loses a
+@@ -91,12 +136,14 @@ func newChangeEscalateCommand() *cobra.Command {
+ 			_ = cobra.MarkFlagRequired(fs, "question")
+ 			fs.String("comment", "", "what the person should know to answer")
+ 			fs.String("version", "", versionUsage)
++			addReviewerFlags(fs)
+ 		},
+ 		Run: func(c *call) error {
+ 			fs := c.cmd.Flags()
+ 			body := map[string]any{"verdict": "needs_person"}
+ 			body["question"], _ = fs.GetString("question")
+ 			addVersion(fs, body)
++			addReviewer(fs, body)
+ 			if fs.Changed("comment") {
+ 				body["comment"], _ = fs.GetString("comment")
+ 			}
+@@ -104,7 +151,7 @@ func newChangeEscalateCommand() *cobra.Command {
+ 		},
+ 	})
+ 	return checkFlags(withNumbers(cmd, true), func(cmd *cobra.Command) error {
+-		if err := checkVersion(cmd); err != nil {
++		if err := checkVerdict(cmd); err != nil {
+ 			return err
+ 		}
+ 		if q, _ := cmd.Flags().GetString("question"); strings.ContainsAny(q, "\n\v\f\r\u0085\u2028\u2029") || !strings.HasSuffix(q, "?") {
+@@ -178,6 +225,54 @@ func newChangeReviewRequestsCommand() *cobra.Command {
+ 	}.build()
+ }
+ 
++// The values --verdict and --outcome of parley change verdicts take, as the
++// hub reads them.
++var (
++	verdicts        = []string{"approve", "reject", "needs_person"}
++	verdictOutcomes = []string{"upheld", "overruled", "reverted", "answered", "superseded", "open"}
++)
++
++// The filters parley change verdicts and review-stats share.
++var (
++	verdictAgentFlag = queryFlag{name: "agent", param: "agent", usage: "only the verdicts of the agent with this username"}
++	verdictSinceFlag = queryFlag{name: "since", param: "since", usage: "only the verdicts given at or after this RFC 3339 time"}
++)
++
++// newChangeVerdictsCommand builds parley change verdicts: what the agents
++// said in a workspace and what became of it.
++func newChangeVerdictsCommand() *cobra.Command {
++	return scmRead{
++		command: command{
++			Name:        "verdicts",
++			Description: "List the verdicts the review agents gave in a workspace, newest first, each with what became of it and who overruled it",
++			Path:        "/workspaces/:slug/verdicts",
++			Args:        []argSpec{slugArg},
++		},
++		query: []queryFlag{
++			verdictAgentFlag,
++			{name: "verdict", param: "verdict", kind: listFlag, oneOf: verdicts, usage: "only this verdict: " + strings.Join(verdicts, ", ") + "; repeatable"},
++			{name: "outcome", param: "outcome", kind: listFlag, oneOf: verdictOutcomes, usage: "only the verdicts with this outcome: " + strings.Join(verdictOutcomes, ", ") + "; repeatable"},
++			{name: "config", param: "config", usage: "only the verdicts given with this configuration"},
++			{name: "model", param: "model", usage: "only the verdicts given with this model"},
++			verdictSinceFlag, limitFlag, cursorFlag,
++		},
++	}.build()
++}
++
++// newChangeReviewStatsCommand builds parley change review-stats: the counts
++// of those verdicts per agent, configuration and model.
++func newChangeReviewStatsCommand() *cobra.Command {
++	return scmRead{
++		command: command{
++			Name:        "review-stats",
++			Description: "Count the verdicts of the review agents of a workspace and what became of them, per agent, configuration and model",
++			Path:        "/workspaces/:slug/review-stats",
++			Args:        []argSpec{slugArg},
++		},
++		query: []queryFlag{verdictAgentFlag, verdictSinceFlag, limitFlag, cursorFlag},
++	}.build()
++}
++
+ // newChangeCheckCommand builds parley change check: the result of a named
+ // check on a version of a change, as a check runner reports it.
+ func newChangeCheckCommand() *cobra.Command {
+diff --git a/internal/cli/change_review_test.go b/internal/cli/change_review_test.go
+index f65abb59..ca55e042 100644
+--- a/internal/cli/change_review_test.go
++++ b/internal/cli/change_review_test.go
+@@ -18,9 +18,9 @@ const verdictID = "0b9c6c1e-5d0a-4f43-9a55-0d3a7c0a1f10"
+ const reviewRequestsPath = "/api/v1/user/review-requests"
+ 
+ // reviewHub is a stub hub that answers the verdict and check routes of
+-// change 7 of w1, the verdicts of change 7 of team/w and what waits for the
+-// caller with hubAnswer, and refuses a verdict on change 8 of w1, which is
+-// closed.
++// change 7 of w1, the verdicts of change 7 of team/w, those of the agents in
++// w1 and what waits for the caller with hubAnswer, and refuses a verdict on
++// change 8 of w1, which is closed.
+ func reviewHub(t *testing.T) *stubHub {
+ 	t.Helper()
+ 	return newStubHub(t).
+@@ -31,6 +31,8 @@ func reviewHub(t *testing.T) *stubHub {
+ 		answer(http.MethodPut, reviewPath+"/checks/lint.go", http.StatusOK, hubAnswer).
+ 		answer(http.MethodGet, reviewPath+"/checks", http.StatusOK, hubAnswer).
+ 		answer(http.MethodGet, reviewRequestsPath, http.StatusOK, hubAnswer).
++		answer(http.MethodGet, "/api/v1/workspaces/w1/verdicts", http.StatusOK, hubAnswer).
++		answer(http.MethodGet, "/api/v1/workspaces/w1/review-stats", http.StatusOK, hubAnswer).
+ 		answer(http.MethodPost, "/api/v1/workspaces/w1/changes/8/approvals", http.StatusConflict, envelope(http.StatusConflict, "change_closed"))
+ }
+ 
+@@ -69,6 +71,31 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
+ 			[]string{"escalate", "w1", "7", "--question", "May it?", "--comment", "why", "--version", "2"}, http.MethodPost, reviewPath + "/approvals", nil,
+ 			`{"verdict":"needs_person","question":"May it?","comment":"why","version":2}`, "",
+ 		},
++		{
++			[]string{"approve", "w1", "7", "--reviewer-config", "4f1c", "--reviewer-model", "m-1", "--reviewer-url", "https://ci.example/9"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"approve","reviewer":{"config":"4f1c","model":"m-1","url":"https://ci.example/9"}}`, "",
++		},
++		{
++			[]string{"reject", "w1", "7", "--comment", "no", "--reviewer-config", "4f1c"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"reject","comment":"no","reviewer":{"config":"4f1c"}}`, "",
++		},
++		{
++			[]string{"escalate", "w1", "7", "--question", "May it?", "--reviewer-model", "m-1"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"needs_person","question":"May it?","reviewer":{"model":"m-1"}}`, "",
++		},
++		{[]string{"verdicts", "w1"}, http.MethodGet, "/api/v1/workspaces/w1/verdicts", nil, "", ""},
++		{
++			[]string{"verdicts", "w1", "--agent", "sec", "--verdict", "reject", "--verdict", "approve", "--outcome", "overruled", "--outcome", "reverted",
++				"--config", "4f1c", "--model", "m-1", "--since", "2026-12-01T12:00:00Z", "--limit", "2", "--cursor", "c1"},
++			http.MethodGet, "/api/v1/workspaces/w1/verdicts",
++			url.Values{"agent": {"sec"}, "verdict": {"reject", "approve"}, "outcome": {"overruled", "reverted"}, "config": {"4f1c"}, "model": {"m-1"},
++				"since": {"2026-12-01T12:00:00Z"}, "limit": {"2"}, "cursor": {"c1"}}, "", "",
++		},
++		{[]string{"review-stats", "w1"}, http.MethodGet, "/api/v1/workspaces/w1/review-stats", nil, "", ""},
++		{
++			[]string{"review-stats", "w1", "--agent", "sec", "--since", "2026-12-01T12:00:00Z", "--limit", "2", "--cursor", "c1"}, http.MethodGet, "/api/v1/workspaces/w1/review-stats",
++			url.Values{"agent": {"sec"}, "since": {"2026-12-01T12:00:00Z"}, "limit": {"2"}, "cursor": {"c1"}}, "", "",
++		},
+ 		{[]string{"approvals", "w1", "7"}, http.MethodGet, reviewPath + "/approvals", nil, "", ""},
+ 		{[]string{"approvals", "w1", "7", "--version", "2"}, http.MethodGet, reviewPath + "/approvals", url.Values{"version": {"2"}}, "", ""},
+ 		{[]string{"check", "w1", "7", "test", "--status", "passed"}, http.MethodPut, reviewPath + "/checks/test", nil, `{"status":"passed"}`, ""},
+@@ -211,6 +238,14 @@ func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T
+ 		{[]string{"checks", "w1", "7", "--version", "1.5"}, ""},
+ 		{[]string{"checks", "w1", "7", "8"}, ""},
+ 		{[]string{"review-requests", "demo"}, ""},
++		{[]string{"approve", "w1", "7", "--reviewer-config", ""}, "--reviewer-config"},
++		{[]string{"reject", "w1", "7", "--comment", "c", "--reviewer-model", ""}, "--reviewer-model"},
++		{[]string{"escalate", "w1", "7", "--question", "May it?", "--reviewer-url", ""}, "--reviewer-url"},
++		{[]string{"verdicts"}, ""},
++		{[]string{"verdicts", "w1", "--verdict", "approved"}, "--verdict"},
++		{[]string{"verdicts", "w1", "--verdict", ""}, "--verdict"},
++		{[]string{"verdicts", "w1", "--outcome", "upheld", "--outcome", "landed"}, "--outcome"},
++		{[]string{"review-stats"}, ""},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+diff --git a/internal/cli/mcp_test.go b/internal/cli/mcp_test.go
+index 8b6b94b2..7197e910 100644
+--- a/internal/cli/mcp_test.go
++++ b/internal/cli/mcp_test.go
+@@ -211,14 +211,14 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	if got := toolNames(tools); !slices.Equal(got, want) {
+ 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
+ 	}
+-	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
++	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "change_verdicts", "change_review_stats", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+ 		toolNamed(t, tools, name)
+ 	}
+ 	if slices.Contains(toolNames(tools), "workspace_delete") {
+ 		t.Error("the default selection holds workspace_delete")
+ 	}
+-	if len(tools) > 85 {
+-		t.Errorf("the default selection has %d tools, want at most 85", len(tools))
++	if len(tools) > 87 {
++		t.Errorf("the default selection has %d tools, want at most 87", len(tools))
+ 	}
+ 	if n := hub.requestCount(); n != 0 {
+ 		t.Errorf("mcp --list sent %d requests, want none", n)
+@@ -436,7 +436,7 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
+ 
+ func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
+ 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
+-	for _, name := range []string{"change_show", "change_review_requests", "land_checks", "land_health", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
++	for _, name := range []string{"change_show", "change_review_requests", "change_verdicts", "change_review_stats", "land_checks", "land_health", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
+ 		if !slices.Contains(names, name) {
+ 			t.Errorf("--read-only does not serve %s", name)
+ 		}
+@@ -1229,8 +1229,8 @@ func TestMCPList_ListsCodeModeAfterTheOtherTools(t *testing.T) {
+ 	if slices.Contains(toolNames(without), "code_mode") {
+ 		t.Error("--no-code-mode lists code_mode")
+ 	}
+-	if len(tools) > 86 {
+-		t.Errorf("the default selection has %d tools, want at most 85 and code_mode", len(tools))
++	if len(tools) > 88 {
++		t.Errorf("the default selection has %d tools, want at most 87 and code_mode", len(tools))
+ 	}
+ }
+ 

@@ -167,6 +167,7 @@ func composeChanges(c *Composition) {
 	c.AddSchemaStep(change.AnnouncedStep)
 	c.AddSchemaStep(change.StackStep)
 	c.AddSchemaStep(change.RestackStep)
+	c.AddSchemaStep(change.RelationsStep)
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)
 	}

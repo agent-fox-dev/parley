@@ -3,7 +3,7 @@
   "spec_id": "76",
   "spec_name": "reviewer_provenance",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2027-01-01T12:18:05Z",
   "activation": {
     "profile": "full",
     "intent_hash": "cd1c959777cc38290bdf6ff21f9c0d2d5e21b6267079ec8b4e0226b73fb8aca7",
@@ -15,23 +15,679 @@
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "started_from": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion",
+              "failed": {
+                "at": "2027-01-01T11:57:59Z",
+                "tree": "aa16d2c5b877babeaa8b46aa644c092c19f1bdc1",
+                "commit": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+                "patch": "608c17ff36734c62751742fcefb4345658b185cc0fb5251af9de092f56f1781a"
+              },
+              "passed": {
+                "at": "2027-01-01T12:00:51Z",
+                "tree": "f6a4a94e083e5a7574f8fd8f218bbf1980e1d5ac"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "34c1a24566de4676a9a3170b270538ca73c1c5ef90d7be6174e0c67e0d53ade5"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_RefusesAndStoresNothing",
+              "failed": {
+                "at": "2027-01-01T11:57:59Z",
+                "tree": "aa16d2c5b877babeaa8b46aa644c092c19f1bdc1",
+                "commit": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+                "patch": "608c17ff36734c62751742fcefb4345658b185cc0fb5251af9de092f56f1781a"
+              },
+              "passed": {
+                "at": "2027-01-01T12:00:51Z",
+                "tree": "f6a4a94e083e5a7574f8fd8f218bbf1980e1d5ac"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "34c1a24566de4676a9a3170b270538ca73c1c5ef90d7be6174e0c67e0d53ade5"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_RefusesAndStoresNothing",
+              "failed": {
+                "at": "2027-01-01T11:57:59Z",
+                "tree": "aa16d2c5b877babeaa8b46aa644c092c19f1bdc1",
+                "commit": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+                "patch": "608c17ff36734c62751742fcefb4345658b185cc0fb5251af9de092f56f1781a"
+              },
+              "passed": {
+                "at": "2027-01-01T12:00:51Z",
+                "tree": "f6a4a94e083e5a7574f8fd8f218bbf1980e1d5ac"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "34c1a24566de4676a9a3170b270538ca73c1c5ef90d7be6174e0c67e0d53ade5"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_WritesOneEventInTheVerdictsTransaction",
+              "failed": {
+                "at": "2027-01-01T11:57:59Z",
+                "tree": "aa16d2c5b877babeaa8b46aa644c092c19f1bdc1",
+                "commit": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+                "patch": "608c17ff36734c62751742fcefb4345658b185cc0fb5251af9de092f56f1781a"
+              },
+              "passed": {
+                "at": "2027-01-01T12:00:51Z",
+                "tree": "f6a4a94e083e5a7574f8fd8f218bbf1980e1d5ac"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "34c1a24566de4676a9a3170b270538ca73c1c5ef90d7be6174e0c67e0d53ade5"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestCarry_KeepsWhatTheReviewerSaidAboutItself",
+              "failed": {
+                "at": "2027-01-01T11:57:59Z",
+                "tree": "aa16d2c5b877babeaa8b46aa644c092c19f1bdc1",
+                "commit": "2a80a8c42ac4b73c2ec984282f604783294e6f13",
+                "patch": "608c17ff36734c62751742fcefb4345658b185cc0fb5251af9de092f56f1781a"
+              },
+              "passed": {
+                "at": "2027-01-01T12:00:51Z",
+                "tree": "f6a4a94e083e5a7574f8fd8f218bbf1980e1d5ac"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/carry_test.go",
+              "red": "3b7525e551dfba97fabf4cf2ad8b9c6142f1485d44172e37b9459882b45ec4bf"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "94ace4d7061216ae8d556838bafaa821f208849ae9f8941c0ec502fb3fe856a6"
+        },
+        {
+          "path": "internal/policy/approval.go",
+          "sha256": "ffb25c33b4a2fe63245e2b1e2198afb89c18591a41a89cdebbdce67194db2b6c"
+        },
+        {
+          "path": "internal/policy/approval_routes.go",
+          "sha256": "5fde3c7d8c02b96063f12cc8b3c6c6fabbb0613e268d43730ebce3b23d5252d3"
+        },
+        {
+          "path": "internal/policy/approval_routes_test.go",
+          "sha256": "34c1a24566de4676a9a3170b270538ca73c1c5ef90d7be6174e0c67e0d53ade5"
+        },
+        {
+          "path": "internal/policy/carry.go",
+          "sha256": "202131218298b7f7daa3882b09e144046440b001b6d3da5e5a34c7267966817e"
+        },
+        {
+          "path": "internal/policy/facts_test.go",
+          "sha256": "4a7fd01ddfbf02831e9532eae028d9ed18ae1eec2ef7d11de7d6111d5a6b0ee3"
+        },
+        {
+          "path": "internal/policy/review_schema.go",
+          "sha256": "f5f9a2041c4a90295a6ed1cfdf85dc90a051ae912b260db3083b662b6a96dbf8"
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "started_from": "12c982c50184ac248c698cf2cc0f8032958373bc",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestVerdicts_TellWhatBecameOfThem",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            },
+            {
+              "test": "./internal/policy:TestVerdicts_AreToldByTheVersionOfTheirOwnChangeThatAStackLanded",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestVerdicts_TellWhatBecameOfThem",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestVerdicts_FollowTheChangeWithoutAWrite",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestListVerdicts_ListsWhatTheAgentsSaidNewestFirst",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestListVerdicts_KeepsWhatMatchesEveryFilter",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            },
+            {
+              "test": "./internal/policy:TestListVerdicts_FillsAPageWithAnOutcomeThatIsRare",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestListVerdicts_KeepsWhatMatchesEveryFilter",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestVerdictReads_AnswerWhoReadsTheWorkspace",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestVerdictReads_KeepTheVerdictsOfAnAgentThatIsGone",
+              "failed": {
+                "at": "2027-01-01T12:00:55Z",
+                "tree": "71a07d31a7958caf70a0c85aac1b4608ead6a15a",
+                "commit": "12c982c50184ac248c698cf2cc0f8032958373bc",
+                "patch": "99fb20caedf5b820dd703286bdc8fa35199445fc339e36e6799e3748660a2d3e"
+              },
+              "passed": {
+                "at": "2027-01-01T12:09:12Z",
+                "tree": "5aa6ac78f774e7bbc1fccd664adc8f68a50949f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "94ace4d7061216ae8d556838bafaa821f208849ae9f8941c0ec502fb3fe856a6"
+        },
+        {
+          "path": "internal/hub/policy.go",
+          "sha256": "50dfa8fe213261bb61cae63439c4657a07daa254543a62d4f6ca722384098833"
+        },
+        {
+          "path": "internal/policy/approval.go",
+          "sha256": "0a8f40226ec063d86598e0a6d50156a12dfbbf5baa3588b521ac39839d5828ea"
+        },
+        {
+          "path": "internal/policy/handlers.go",
+          "sha256": "abbfaef44258065911a171ae2b22eafaba5bff87ce1b1634e0a633b254309eb1"
+        },
+        {
+          "path": "internal/policy/outcome.go",
+          "sha256": "e2386912113cd8af36d07fd9e741e09583311940703a595b0d5d04fda23dd49c"
+        },
+        {
+          "path": "internal/policy/ports.go",
+          "sha256": "d82df96b8e6fd18580a115c696497623dce90af70764210298df08d194de6a6f"
+        },
+        {
+          "path": "internal/policy/review_schema.go",
+          "sha256": "933d9336345af3a59e762f18fd3dace57eb8bdf8bcc4b349ddc008c1d655711d"
+        },
+        {
+          "path": "internal/policy/verdicts.go",
+          "sha256": "59fb914e2fa57982087543c37c51efca6bf2c87ce3f56f6c6c330b54e1b356ac"
+        },
+        {
+          "path": "internal/policy/verdicts_test.go",
+          "sha256": "925a043cc12a030fae27fa27739dcbccd4dcce26e5765158b496f46ec9cb9198"
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "started_from": "fb72f4f22a7e877fb969da4b6792809568486f45",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestReviewStats_CountPerAgentConfigurationAndModel",
+              "failed": {
+                "at": "2027-01-01T12:09:17Z",
+                "tree": "94de9372b68761b9fdf9b1d779a53f7199b14c45",
+                "commit": "fb72f4f22a7e877fb969da4b6792809568486f45",
+                "patch": "d63cb53d92b8e69c55523119e1070e424080be58c5d9e1fa0c116cfd7d6b56f6"
+              },
+              "passed": {
+                "at": "2027-01-01T12:12:11Z",
+                "tree": "17981bd63a344c57fb87da5a7d997c2f5ed3917c"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "0841d6828b05412059ed6ff009d3eb61a21d43488aac439cd6e60aea090c03a5"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestReviewStats_CountWhatTheListAnswers",
+              "failed": {
+                "at": "2027-01-01T12:09:17Z",
+                "tree": "94de9372b68761b9fdf9b1d779a53f7199b14c45",
+                "commit": "fb72f4f22a7e877fb969da4b6792809568486f45",
+                "patch": "d63cb53d92b8e69c55523119e1070e424080be58c5d9e1fa0c116cfd7d6b56f6"
+              },
+              "passed": {
+                "at": "2027-01-01T12:12:11Z",
+                "tree": "17981bd63a344c57fb87da5a7d997c2f5ed3917c"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/verdicts_test.go",
+              "red": "0841d6828b05412059ed6ff009d3eb61a21d43488aac439cd6e60aea090c03a5"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "94ace4d7061216ae8d556838bafaa821f208849ae9f8941c0ec502fb3fe856a6"
+        },
+        {
+          "path": "internal/policy/verdicts.go",
+          "sha256": "de45514e0699ff66fe03f9a377afecdad48ba954bb2e488e546576c12957da76"
+        },
+        {
+          "path": "internal/policy/verdicts_test.go",
+          "sha256": "0841d6828b05412059ed6ff009d3eb61a21d43488aac439cd6e60aea090c03a5"
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "started_from": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_SendTheOneRequestOfTheirRoute",
+              "failed": {
+                "at": "2027-01-01T12:12:14Z",
+                "tree": "18c4a53ef4efc9a0b689be72d5ce05bc3a1a778a",
+                "commit": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+                "patch": "dc097405a301a72b065d8be5ca5d4ca48a42124f7816d16b55ee50eb5ac67107"
+              },
+              "passed": {
+                "at": "2027-01-01T12:15:04Z",
+                "tree": "b683ce35771473c6eebb4b82ab3ea494d65ffb27"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "d52db3f296e1d765df0a546782108089166b9d9580c05e0445c8c5c224332ce2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_SendTheOneRequestOfTheirRoute",
+              "failed": {
+                "at": "2027-01-01T12:12:14Z",
+                "tree": "18c4a53ef4efc9a0b689be72d5ce05bc3a1a778a",
+                "commit": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+                "patch": "dc097405a301a72b065d8be5ca5d4ca48a42124f7816d16b55ee50eb5ac67107"
+              },
+              "passed": {
+                "at": "2027-01-01T12:15:04Z",
+                "tree": "b683ce35771473c6eebb4b82ab3ea494d65ffb27"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "d52db3f296e1d765df0a546782108089166b9d9580c05e0445c8c5c224332ce2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest",
+              "failed": {
+                "at": "2027-01-01T12:12:14Z",
+                "tree": "18c4a53ef4efc9a0b689be72d5ce05bc3a1a778a",
+                "commit": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+                "patch": "dc097405a301a72b065d8be5ca5d4ca48a42124f7816d16b55ee50eb5ac67107"
+              },
+              "passed": {
+                "at": "2027-01-01T12:15:04Z",
+                "tree": "b683ce35771473c6eebb4b82ab3ea494d65ffb27"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "d52db3f296e1d765df0a546782108089166b9d9580c05e0445c8c5c224332ce2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestMCPList_PrintsTheDefaultSelectionAsTools",
+              "failed": {
+                "at": "2027-01-01T12:12:14Z",
+                "tree": "18c4a53ef4efc9a0b689be72d5ce05bc3a1a778a",
+                "commit": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+                "patch": "dc097405a301a72b065d8be5ca5d4ca48a42124f7816d16b55ee50eb5ac67107"
+              },
+              "passed": {
+                "at": "2027-01-01T12:15:04Z",
+                "tree": "b683ce35771473c6eebb4b82ab3ea494d65ffb27"
+              }
+            },
+            {
+              "test": "./internal/cli:TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly",
+              "failed": {
+                "at": "2027-01-01T12:12:14Z",
+                "tree": "18c4a53ef4efc9a0b689be72d5ce05bc3a1a778a",
+                "commit": "48c13346b7b1b4c1aded2a0efc5e3bff8fc19b1b",
+                "patch": "dc097405a301a72b065d8be5ca5d4ca48a42124f7816d16b55ee50eb5ac67107"
+              },
+              "passed": {
+                "at": "2027-01-01T12:15:04Z",
+                "tree": "b683ce35771473c6eebb4b82ab3ea494d65ffb27"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/mcp_test.go",
+              "red": "932df6a83bd920a6172b01be417a562b3116d6eb3083e3a98d8f46c6a40e4a9a"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/cli.md",
+          "sha256": "1551e6694b7af592bb98af1411d4cc2349ab76db559848e0d2e8b9a6a2db714e"
+        },
+        {
+          "path": "internal/cli/change.go",
+          "sha256": "98c6a2778cd0534a24cedf9c77681b71737c25c7164b2ebe54ab9619c2d9f9c9"
+        },
+        {
+          "path": "internal/cli/change_review.go",
+          "sha256": "13abd99bfdf1a485ba5fdfb410c3aca0fab1580be252c043fb1e01dae6ae85d0"
+        },
+        {
+          "path": "internal/cli/change_review_test.go",
+          "sha256": "d52db3f296e1d765df0a546782108089166b9d9580c05e0445c8c5c224332ce2"
+        },
+        {
+          "path": "internal/cli/mcp_test.go",
+          "sha256": "932df6a83bd920a6172b01be417a562b3116d6eb3083e3a98d8f46c6a40e4a9a"
+        },
+        {
+          "path": "test/e2e/reviewer_provenance_test.go",
+          "absent": true
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "started_from": "aa1fa6741fa43f069cc7e1347fef9a07c8290819",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewerProvenance_TheCountsTellTwoConfigurationsApart",
+              "passed": {
+                "at": "2027-01-01T12:18:02Z",
+                "tree": "0aa0e3618ea02217c06dc30920eab49982ad96f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/reviewer_provenance_test.go",
+              "red": "794d987048d7459e278b389aec8f8a5a6624d7cc806093334b25d1b871b51e68"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewerProvenance_AnAgentReadsWhyItWasOverruled",
+              "passed": {
+                "at": "2027-01-01T12:18:02Z",
+                "tree": "0aa0e3618ea02217c06dc30920eab49982ad96f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/reviewer_provenance_test.go",
+              "red": "794d987048d7459e278b389aec8f8a5a6624d7cc806093334b25d1b871b51e68"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

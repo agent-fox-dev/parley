@@ -25,6 +25,9 @@ const (
 	verdictNeedsPerson = "needs_person"
 )
 
+// verdictKinds are the verdicts, in the order they are documented.
+var verdictKinds = []string{verdictApprove, verdictReject, verdictNeedsPerson}
+
 // storedVerdict is a verdict as the store keeps it: on version Version of
 // the change Number of Workspace, by the user with the username stored on
 // it and the credential it was given with. CarriedFrom is the version a
@@ -34,12 +37,15 @@ const (
 // which none is there twice: a question or an answer that is taken back is
 // gone.
 type storedVerdict struct {
-	ID          string
-	Workspace   string
-	Number      int64
-	Version     int64
-	UserID      string
-	Username    string
+	ID        string
+	Workspace string
+	Number    int64
+	Version   int64
+	UserID    string
+	Username  string
+	// Kind is the user's, identity.KindPerson or identity.KindAgent, and ""
+	// for a verdict stored before the hub kept it whose user is gone.
+	Kind        string
 	Credential  change.Credential
 	Verdict     string
 	Comment     string
@@ -47,17 +53,36 @@ type storedVerdict struct {
 	CreatedAt   time.Time
 	Question    *string
 	Answers     []string
+	// Reviewer is what the agent said about itself.
+	Reviewer reviewer
+}
+
+// reviewer is what an agent says about itself with a verdict, each nil for
+// nothing said. The hub cannot check any of it.
+type reviewer struct {
+	Config *string `json:"config"`
+	Model  *string `json:"model"`
+	URL    *string `json:"url"`
+}
+
+// said is r as the routes answer it, nil when it says nothing.
+func (r reviewer) said() *reviewer {
+	if r == (reviewer{}) {
+		return nil
+	}
+	return &r
 }
 
 // counting is what the counting rule knows of the verdict, but for the
-// kind of its user, which the verdict does not store.
+// kind of its user, which it is told as the user's record has it now.
 func (v storedVerdict) counting() verdict {
 	return verdict{UserID: v.UserID, Username: v.Username, Credential: v.Credential, Version: v.Version}
 }
 
 // approval is a verdict as the routes answer it: by is the credential's
 // type with its user, and counts_for the rules of the requirements it
-// counts toward, never null. Question is null but for needs_person.
+// counts toward, never null. Question is null but for needs_person, and Reviewer
+// where its agent said nothing about itself.
 type approval struct {
 	ID          string       `json:"id"`
 	Change      int64        `json:"change"`
@@ -70,6 +95,7 @@ type approval struct {
 	CreatedAt   timefmt.Time `json:"created_at"`
 	Question    *string      `json:"question"`
 	Answers     []string     `json:"answers"`
+	Reviewer    *reviewer    `json:"reviewer"`
 }
 
 // approvalOf is v as the routes answer it, counting toward the rules
@@ -85,7 +111,7 @@ func approvalOf(v storedVerdict, countsFor []string) approval {
 		ID: v.ID, Change: v.Number, Version: v.Version, Verdict: v.Verdict, Comment: v.Comment,
 		By:        Writer{ActorType: v.Credential.Type, ActorID: new(v.UserID), Username: new(v.Username)},
 		CountsFor: countsFor, CarriedFrom: v.CarriedFrom, CreatedAt: timefmt.Time(v.CreatedAt),
-		Question: v.Question, Answers: v.Answers,
+		Question: v.Question, Answers: v.Answers, Reviewer: v.Reviewer.said(),
 	}
 }
 
@@ -133,21 +159,32 @@ func insertAnswers(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 // insertVerdict stores v in tx, without what it answers (insertAnswers).
 func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
-(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question,
+reviewer_config, reviewer_model, reviewer_url, user_kind)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
 		v.ID, v.Workspace, v.Number, v.Version, v.UserID, v.Username, v.Credential.Type, v.Credential.ID,
-		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question)
+		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question,
+		v.Reviewer.Config, v.Reviewer.Model, v.Reviewer.URL, v.Kind)
 	return err
 }
 
 // verdictColumns are the columns scanVerdict reads, in its order.
 const verdictColumns = `id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
-verdict, comment, carried_from, created_at, question`
+verdict, comment, carried_from, created_at, question, reviewer_config, reviewer_model, reviewer_url,
+COALESCE(user_kind, '')`
 
 // verdictSeconds is created_at, stored in nanoseconds, at the resolution
 // the approval object shows it, so that the list's order is the order of
 // the values the caller sees, and ties among them go by id.
 const verdictSeconds = `(created_at / 1000000000)`
+
+// newestFirst is the order the lists of verdicts have, and afterPosition the
+// condition that a verdict comes after a position in it: its seconds, twice,
+// and its id.
+const (
+	newestFirst   = ` ORDER BY ` + verdictSeconds + ` DESC, id DESC`
+	afterPosition = `(` + verdictSeconds + ` < ? OR (` + verdictSeconds + ` = ? AND id < ?))`
+)
 
 // verdictPosition is a verdict's place in the list's order.
 type verdictPosition struct {
@@ -178,14 +215,32 @@ func readVerdicts(ctx context.Context, q Querier, workspace string, number int64
 		where, args = append(where, `version = ?`), append(args, f.Version)
 	}
 	if f.After != nil {
-		where = append(where, `(`+verdictSeconds+` < ? OR (`+verdictSeconds+` = ? AND id < ?))`)
+		where = append(where, afterPosition)
 		args = append(args, f.After.Seconds, f.After.Seconds, f.After.ID)
 	}
-	query := `SELECT ` + verdictColumns + ` FROM change_approvals WHERE ` + strings.Join(where, ` AND `) +
-		` ORDER BY ` + verdictSeconds + ` DESC, id DESC`
+	query := `SELECT ` + verdictColumns + ` FROM change_approvals WHERE ` + strings.Join(where, ` AND `) + newestFirst
 	if f.Limit > 0 {
 		query, args = query+` LIMIT ?`, append(args, f.Limit)
 	}
+	out, err := queryVerdicts(ctx, q, query, args...)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	answers, err := readAnswers(ctx, q, workspace, number)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Answers = answers[out[i].ID]
+	}
+	return out, nil
+}
+
+// queryVerdicts are the rows of verdictColumns that query selects through
+// q, without what they answer. They are read before it returns, since a
+// second query beside them would need a second connection outside a
+// transaction.
+func queryVerdicts(ctx context.Context, q Querier, query string, args ...any) ([]storedVerdict, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -199,21 +254,7 @@ func readVerdicts(ctx context.Context, q Querier, workspace string, number int64
 		}
 		out = append(out, v)
 	}
-	if err := rows.Err(); err != nil || len(out) == 0 {
-		return nil, err
-	}
-	// Two queries at once would need two connections outside a transaction.
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	answers, err := readAnswers(ctx, q, workspace, number)
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Answers = answers[out[i].ID]
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // readAnswers is what the verdicts of the change number of the workspace
@@ -256,7 +297,8 @@ func scanVerdict(row interface{ Scan(...any) error }) (storedVerdict, error) {
 		created int64
 	)
 	if err := row.Scan(&v.ID, &v.Workspace, &v.Number, &v.Version, &v.UserID, &v.Username, &v.Credential.Type,
-		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question); err != nil {
+		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question,
+		&v.Reviewer.Config, &v.Reviewer.Model, &v.Reviewer.URL, &v.Kind); err != nil {
 		return storedVerdict{}, err
 	}
 	v.CreatedAt = time.Unix(0, created).UTC()
@@ -383,7 +425,7 @@ func (k *counter) countsFor(ctx context.Context, v storedVerdict) ([]string, err
 // approvers. Only a verdict on the counter's version can: the requirement
 // is that version's. A verdict of an agent never does, by the counting
 // rule, which is told the kind here: it is read from the user's record,
-// since the verdict stores none; a user who no longer exists is counted as
+// since a verdict stored before the hub kept it may have none; a user who no longer exists is counted as
 // the verdict's stored username says.
 func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []string) (bool, error) {
 	if v.Version != k.current || len(approvers) == 0 {

@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
@@ -19,7 +21,8 @@ import (
 // component.
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
+	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep,
+		identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep, policy.VerdictKindStep)
 }
 
 // openStoreIn opens the store of the directory dir with steps.
@@ -78,6 +81,49 @@ func TestEscalationStep_KeepsTheVerdictsGivenBefore(t *testing.T) {
 	}
 	if _, err := after.Main().Exec(`INSERT INTO change_answers (approval_id, question_id) VALUES ('a', 'gone')`); err == nil {
 		t.Error("an answer to a verdict that is not there is stored, want it refused")
+	}
+}
+
+func TestVerdictKindStep_TakesTheKindFromTheUsersThatExist(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	steps := []store.Step{identity.SchemaStep, identity.PersonalOrgStep, identity.AgentUsersStep,
+		policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep}
+	before := openStoreIn(t, dir, steps...)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := before.Main().Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const user = `INSERT INTO users (id, username, email, role, status, provider, provider_id, created_at, updated_at, kind, managed_by)
+VALUES (?, ?, ?, 'user', 'active', 'local', ?, 0, 0, ?, ?)`
+	exec(user, "u1", "dana", "dana@example", "u1", "person", nil)
+	exec(user, "a1", "sec", "sec@example", "a1", "agent", "u1")
+	for i, v := range [][]any{{"u1", "approve", nil}, {"a1", "reject", nil}, {"gone", "approve", nil}, {"gone", "needs_person", "May it?"}} {
+		exec(`INSERT INTO change_approvals (id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
+	verdict, comment, created_at, question) VALUES (?, 'api', 1, ?, ?, 'name', 'pat', 't1', ?, '', 7, ?)`, fmt.Sprint("v", i), i+1, v[0], v[1], v[2])
+	}
+	if err := before.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := openStoreIn(t, dir, append(steps, policy.VerdictKindStep)...).Main().Query(
+		`SELECT COALESCE(user_kind, 'unknown') FROM change_approvals ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, kind)
+	}
+	if want := []string{"person", "agent", "unknown", "agent"}; !slices.Equal(got, want) {
+		t.Errorf("the kinds of a person's, an agent's and two deleted users' verdicts are %v, want %v", got, want)
 	}
 }
 
