@@ -82,8 +82,9 @@ func readInboxQuery(q url.Values) (inboxQuery, error) {
 	return iq, err
 }
 
-// listInbox answers GET /user/inbox: a page of the draft and open changes
-// that have a reason addressed to the caller, in the order of the review
+// listInbox answers GET /user/inbox: a page of the draft and open changes,
+// and of the landed ones that can have broken their branch, that have a
+// reason addressed to the caller, in the order of the review
 // requests, the one whose current version was recorded first at the head.
 func (c *Component) listInbox(w http.ResponseWriter, r *http.Request) error {
 	page, err := readRecordedPage(r)
@@ -154,6 +155,11 @@ func (c *Component) inboxOf(r *http.Request, iq inboxQuery) ([]inboxItem, error)
 					items = append(items, item)
 				}
 			}
+			suspects, err := reader.suspects(ctx, slug)
+			if err != nil {
+				return err
+			}
+			items = append(items, suspects...)
 		}
 		return nil
 	})
@@ -218,23 +224,81 @@ func (i inboxReader) item(ctx context.Context, slug string, number int64) (inbox
 	if err != nil {
 		return inboxItem{}, false, err
 	}
-	if i.query.source != "" && ch.Source.WorkspaceSlug != i.query.source ||
-		i.query.session != "" && !slices.Contains(ch.Sessions, i.query.session) {
+	if !i.query.admits(ch) {
 		return inboxItem{}, false, nil
 	}
 	if ch, err = changes.WithNext(ctx, i.q, ch); err != nil || ch.Next == nil {
 		return inboxItem{}, false, err
 	}
+	return i.entry(ctx, ch, *ch.Next)
+}
+
+// suspects are the entries of the landed changes of the workspace slug that
+// can have broken their target branch: somebody has to act on those, and on
+// none of the changes that wait for the branch. One that a landed change
+// reverts is done with.
+func (i inboxReader) suspects(ctx context.Context, slug string) ([]inboxItem, error) {
+	rev, err := i.c.governing(ctx, i.q, slug)
+	if err != nil {
+		return nil, err
+	}
+	reds, err := i.c.redRules(ctx, i.q, &rev.Document, slug, "")
+	if err != nil {
+		return nil, err
+	}
+	reasons := map[int64][]change.Reason{}
+	for _, r := range reds {
+		for _, number := range r.red.changes() {
+			broken := RedBranch{Checks: r.red.suspecting(number)}
+			reasons[number] = append(reasons[number], change.Reason{Kind: reasonBrokeBranch, Who: change.WhoAuthor,
+				Rule: r.Name, Branch: r.red.Branch, Checks: broken.Failed(), SHA: broken.Checks[0].FirstRed})
+		}
+	}
+	var items []inboxItem
+	for _, number := range slices.Sorted(maps.Keys(reasons)) {
+		ch, err := i.c.deps.Changes.ReadChange(ctx, i.q, slug, number)
+		if err != nil {
+			return nil, err
+		}
+		reverted, err := i.c.deps.Changes.RevertLanded(ctx, i.q, slug, number)
+		if err != nil {
+			return nil, err
+		}
+		about := slices.DeleteFunc(reasons[number], func(r change.Reason) bool { return r.Branch != ch.TargetBranch })
+		if reverted || len(about) == 0 || !i.query.admits(ch) {
+			continue
+		}
+		item, addressed, err := i.entry(ctx, ch, change.NextMove{Who: change.WhoAuthor, Reasons: about})
+		if err != nil {
+			return nil, err
+		}
+		if addressed {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+// admits reports whether ch is of the session and from the source the query
+// is narrowed to.
+func (q inboxQuery) admits(ch change.Change) bool {
+	return (q.source == "" || ch.Source.WorkspaceSlug == q.source) &&
+		(q.session == "" || slices.Contains(ch.Sessions, q.session))
+}
+
+// entry is the entry of ch, which waits for next, and whether it has a
+// reason the query keeps.
+func (i inboxReader) entry(ctx context.Context, ch change.Change, next change.NextMove) (inboxItem, bool, error) {
 	item := inboxItem{
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Title: ch.Title, Version: ch.Version, HeadSHA: ch.HeadSHA,
-		Author: ch.Author, SessionID: ch.SessionID, As: []string{}, Who: ch.Next.Who,
+		Author: ch.Author, SessionID: ch.SessionID, As: []string{}, Who: next.Who,
 	}
 	authorLands, err := i.authorLands(ctx, ch)
 	if err != nil {
 		return inboxItem{}, false, err
 	}
 	as := map[string]bool{}
-	for _, reason := range ch.Next.Reasons {
+	for _, reason := range next.Reasons {
 		kept := false
 		for _, role := range i.query.roles {
 			addressed, err := i.addressed(ctx, ch, authorLands, reason, role)
@@ -247,7 +311,7 @@ func (i inboxReader) item(ctx context.Context, slug string, number int64) (inbox
 		}
 		if kept {
 			item.Reasons = append(item.Reasons, reason)
-			item.Now = item.Now || reason.Who == ch.Next.Who
+			item.Now = item.Now || reason.Who == next.Who
 		}
 	}
 	if len(item.Reasons) == 0 || i.query.now && !item.Now {
@@ -307,7 +371,7 @@ func (i inboxReader) addressed(ctx context.Context, ch change.Change, authorLand
 		}
 		return false, nil
 	case roleOwner:
-		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonLand && !authorLands), nil
+		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonBrokeBranch || reason.Kind == reasonLand && !authorLands), nil
 	}
 	return false, nil
 }

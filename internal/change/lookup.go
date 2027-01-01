@@ -98,6 +98,18 @@ WHERE workspace_slug = ? AND state IN ('draft', 'open') ORDER BY number`, worksp
 	return numbers, nil
 }
 
+// RevertLanded reports whether a landed change of the workspace reverts the
+// change number, read through q (the caller's transaction, or nil for the
+// store). A change's reverted_by names an open revert too.
+func (c *Component) RevertLanded(ctx context.Context, q Querier, workspace string, number int64) (bool, error) {
+	var landed bool
+	if err := c.querier(q).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM changes
+WHERE workspace_slug = ? AND reverts = ? AND state = 'landed')`, workspace, number).Scan(&landed); err != nil {
+		return false, fmt.Errorf("find the landed reverts of %s: %w", Ref(workspace, number), err)
+	}
+	return landed, nil
+}
+
 // OpenAutoLand are the open changes whose auto_land is on, across
 // workspaces, ordered by workspace slug and number, read through q (the
 // caller's transaction, or nil for the store).

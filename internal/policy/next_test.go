@@ -26,6 +26,16 @@ func requiring(t *testing.T, reqs ...Requirement) func(*change.Change) {
 	return func(ch *change.Change) { ch.Landing = l }
 }
 
+// pausing is requiring for a change that two rules hold back while main is red.
+func pausing(t *testing.T, reqs ...Requirement) func(*change.Change) {
+	t.Helper()
+	l, err := result(reqs, nil, []Pause{{Rule: "main-build", Branch: "main", Checks: []string{"build", "e2e"}}, {Rule: "lint", Branch: "main", Checks: []string{"lint"}}}).Landing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(ch *change.Change) { ch.Landing = l }
+}
+
 // unsatisfied is a requirement of rule that is not satisfied for what edit
 // sets; on its own it needs no approval, check or agent.
 func unsatisfied(rule string, edit func(*Requirement)) Requirement {
@@ -67,6 +77,8 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 	}
 	const question = `{"kind":"question","who":"person","agent":"sec","rules":["a"],"approvers":["owner"],"approval_id":"q1","question":"May it?"}`
 	const approval = `{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}`
+	const paused = `{"kind":"paused","who":"hub","rule":"main-build","branch":"main","checks":["build","e2e"]},` +
+		`{"kind":"paused","who":"hub","rule":"lint","branch":"main","checks":["lint"]}`
 	for _, tc := range []struct {
 		name  string
 		ch    change.Change
@@ -91,6 +103,11 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 			`{"who":"person","reasons":[` + approval + `,{"kind":"mergeability","who":"hub"}]}`},
 		{"the mergeability is not known", landable(unknown), 0, `{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]}`},
 		{"a change below cannot land", landable(), 7, `{"who":"hub","reasons":[{"kind":"below","who":"hub","number":7}]}`},
+		{"a red branch holds it", landable(pausing(t)), 0, `{"who":"hub","reasons":[` + paused + `]}`},
+		{"a red branch holds it, and it would land by itself", landable(pausing(t), func(ch *change.Change) { ch.AutoLand = true }), 0,
+			`{"who":"hub","reasons":[` + paused + `]}`},
+		{"a missing approval and a red branch", landable(pausing(t, unsatisfied("a", missing))), 0,
+			`{"who":"person","reasons":[` + approval + `,` + paused + `]}`},
 		{"it can land", landable(), 0, `{"who":"ready","reasons":[{"kind":"land","who":"ready"}]}`},
 		{"it lands by itself", landable(func(ch *change.Change) { ch.AutoLand = true }), 0,
 			`{"who":"hub","reasons":[{"kind":"auto_land","who":"hub"}]}`},

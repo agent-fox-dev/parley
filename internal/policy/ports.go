@@ -64,6 +64,7 @@ type WorkspaceReader interface {
 // Every call goes through the caller's querier or transaction.
 type Changes interface {
 	DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error)
+	RevertLanded(ctx context.Context, q change.Querier, workspace string, number int64) (bool, error)
 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
 	WithNext(ctx context.Context, q change.Querier, ch change.Change) (change.Change, error)
 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)

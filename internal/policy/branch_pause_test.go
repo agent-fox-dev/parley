@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
@@ -314,5 +315,100 @@ func TestBranchPause_ANewPolicyHoldsAndReleasesAtOnce(t *testing.T) {
 	} {
 		w.putPolicy(t, tc.doc)
 		w.wantPaused(t, tc.name, n, tc.status, tc.rules...)
+	}
+}
+
+// culprits lands three changes of api, by mel, by dana and by mel from
+// their task fork, and reports build passed after the first and failed
+// after the last: the last two are the suspects.
+func (w *world) culprits(t *testing.T, doc string) (before, danas, mels int64, head string) {
+	t.Helper()
+	w.putPolicy(t, doc)
+	before, sha := w.landsFile(t, "before", "api/before.go", w.byMel)
+	w.built(t, "main", sha, "build", "passed")
+	danas, _ = w.landsFile(t, "danas", "api/danas.go")
+	mels, head = w.landsFile(t, "mels", "api/mels.go", w.byMel)
+	w.built(t, "main", head, "build", "failed")
+	return before, danas, mels, head
+}
+
+func TestInbox_HoldsTheLandedChangesThatCanHaveBrokenABranch(t *testing.T) {
+	t.Parallel()
+	for name, doc := range map[string]string{
+		"a rule that pauses":     apiPauses,
+		"a rule that only tells": `{"after_landing": [{"name": "main-build", "checks": ["build"]}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			_, danas, mels, head := w.culprits(t, doc)
+			w.wantInbox(t, "red", w.melKey, "", map[int64]string{mels: "api author now broke_branch"})
+			w.wantInbox(t, "red", w.danaKey, "", map[int64]string{danas: "api author,owner now broke_branch", mels: "api owner now broke_branch"})
+			w.wantInbox(t, "red", w.danaKey, "as=owner&now=true", map[int64]string{danas: "api owner now broke_branch", mels: "api owner now broke_branch"})
+			w.wantInbox(t, "red", w.danaKey, "as=approver", map[int64]string{})
+			w.wantInbox(t, "red", w.ozKey, "", map[int64]string{})
+
+			entries, _ := w.inbox(t, w.melKey, "")
+			reason := map[string]any{"kind": "broke_branch", "who": "author", "rule": "main-build", "branch": "main", "checks": []any{"build"}, "sha": head}
+			if len(entries) != 1 {
+				t.Fatalf("mel's inbox is %v, want the one change", entries)
+			}
+			if e := entries[0]; e.Who != "author" || !reflect.DeepEqual(e.Reasons, []map[string]any{reason}) {
+				t.Errorf("mel's entry waits for %s with %v, want author with %v", e.Who, e.Reasons, reason)
+			}
+			if next := w.answered(t, "api", mels)["next"]; next != nil {
+				t.Errorf("the landed change has the next move %v, want null", next)
+			}
+			first, cursor := w.inbox(t, w.danaKey, "limit=1")
+			second, _ := w.inbox(t, w.danaKey, "limit=1&cursor="+cursor)
+			if len(first) != 1 || len(second) != 1 || first[0].Number != danas || second[0].Number != mels {
+				t.Errorf("the pages of one are %v and %v, want the change whose version was recorded first, then the other", first, second)
+			}
+			// A token bound to a task fork sees what came from the fork.
+			w.wantInbox(t, "red, the fork's token", w.melM1, "", map[int64]string{mels: "api author now broke_branch"})
+			w.wantInbox(t, "red, another fork's token", w.danaF1, "", map[int64]string{})
+		})
+	}
+}
+
+func TestInbox_DropsALandedChangeThatIsNoLongerToBlame(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		act  func(t *testing.T, w *world, mels int64, head string)
+		// left are whether dana's and mel's change are still in dana's inbox.
+		danas, mels bool
+	}{
+		{"the branch is good again", func(t *testing.T, w *world, _ int64, head string) { w.built(t, "main", head, "build", "passed") }, false, false},
+		{"a result in between clears it", func(t *testing.T, w *world, _ int64, head string) {
+			w.built(t, "main", strings.TrimSpace(gitrepotest.Git(t, w.api, "rev-parse", head+"^")), "build", "failed")
+		}, true, false},
+		{"its revert lands", func(t *testing.T, w *world, mels int64, _ string) {
+			reverting := func(in *change.OpenInput) { in.Reverts, in.Kind = &mels, change.KindRevert }
+			n := w.openTouching(t, "repair", "api/repair.go", reverting)
+			w.checked(t, "api", n)
+			entries, _ := w.inbox(t, w.melKey, "")
+			if len(entries) != 1 {
+				t.Errorf("while its revert is open mel's inbox is %v, want the suspect still", entries)
+			}
+			if status, a := w.land(t, "api", n, w.danaKey, nil); status != http.StatusOK || a["status"] != "landed" {
+				t.Fatalf("land the revert = %d %v, want it landed", status, a)
+			}
+		}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			_, danas, mels, head := w.culprits(t, apiPauses)
+			tc.act(t, w, mels, head)
+			want := map[int64]string{}
+			if tc.danas {
+				want[danas] = "api author,owner now broke_branch"
+			}
+			if tc.mels {
+				want[mels] = "api owner now broke_branch"
+			}
+			w.wantInbox(t, tc.name, w.danaKey, "", want)
+		})
 	}
 }

@@ -42,6 +42,17 @@ func (r RedBranch) Failed() []string {
 	return out
 }
 
+// changes are the landed changes that can have broken any check of r, each
+// once.
+func (r RedBranch) changes() []int64 {
+	var out []int64
+	for _, c := range r.Checks {
+		out = append(out, c.Suspects...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // suspecting are the checks of r that can have been broken by the change
 // number.
 func (r RedBranch) suspecting(number int64) []BrokenCheck {

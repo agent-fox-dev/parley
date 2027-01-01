@@ -51,6 +51,11 @@ type Reason struct {
 	// ApprovalID is the id of the verdict that asks Question.
 	ApprovalID string `json:"approval_id,omitempty"`
 	Question   string `json:"question,omitempty"`
+	// Branch is a branch that is broken, Checks what fails there, and SHA
+	// the first commit it fails on.
+	Branch string   `json:"branch,omitempty"`
+	Checks []string `json:"checks,omitempty"`
+	SHA    string   `json:"sha,omitempty"`
 }
 
 // Below is what the changes under a change in its stack do to its land, each

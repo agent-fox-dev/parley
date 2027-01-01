@@ -3,7 +3,7 @@
   "spec_id": "74",
   "spec_name": "red_branch_pause",
   "schema_version": 3,
-  "updated_at": "2027-01-01T11:07:33Z",
+  "updated_at": "2027-01-01T11:12:22Z",
   "activation": {
     "profile": "full",
     "intent_hash": "32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591",
@@ -480,7 +480,136 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "started_from": "84203d1963dba2dc98bae3d6c71c4e5bf9a2ea65",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo",
+              "failed": {
+                "at": "2027-01-01T11:09:29Z",
+                "tree": "677780ceb2c1066f833f6b828d281fffd14013ee",
+                "commit": "84203d1963dba2dc98bae3d6c71c4e5bf9a2ea65",
+                "patch": "ab92a9d77982971ae41259841339a68b1e09cd7d69bd1751d78e60ed8681f671"
+              },
+              "passed": {
+                "at": "2027-01-01T11:12:19Z",
+                "tree": "da9ed5195ac73e28de0aa7d918c825a69d07cae6"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/next_test.go",
+              "red": "2e4c24f407d26b987a9877735951ccca5d624c0313259d3c253d94a8db0fc29f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestInbox_HoldsTheLandedChangesThatCanHaveBrokenABranch",
+              "failed": {
+                "at": "2027-01-01T11:09:29Z",
+                "tree": "677780ceb2c1066f833f6b828d281fffd14013ee",
+                "commit": "84203d1963dba2dc98bae3d6c71c4e5bf9a2ea65",
+                "patch": "ab92a9d77982971ae41259841339a68b1e09cd7d69bd1751d78e60ed8681f671"
+              },
+              "passed": {
+                "at": "2027-01-01T11:12:19Z",
+                "tree": "da9ed5195ac73e28de0aa7d918c825a69d07cae6"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "fddd9e55bc954bf2ada8253ff9f9b10c5581a7eca5ba9ee08395731c5b32d873"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestInbox_DropsALandedChangeThatIsNoLongerToBlame",
+              "failed": {
+                "at": "2027-01-01T11:09:29Z",
+                "tree": "677780ceb2c1066f833f6b828d281fffd14013ee",
+                "commit": "84203d1963dba2dc98bae3d6c71c4e5bf9a2ea65",
+                "patch": "ab92a9d77982971ae41259841339a68b1e09cd7d69bd1751d78e60ed8681f671"
+              },
+              "passed": {
+                "at": "2027-01-01T11:12:19Z",
+                "tree": "da9ed5195ac73e28de0aa7d918c825a69d07cae6"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "fddd9e55bc954bf2ada8253ff9f9b10c5581a7eca5ba9ee08395731c5b32d873"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestInbox_HoldsTheLandedChangesThatCanHaveBrokenABranch",
+              "failed": {
+                "at": "2027-01-01T11:09:29Z",
+                "tree": "677780ceb2c1066f833f6b828d281fffd14013ee",
+                "commit": "84203d1963dba2dc98bae3d6c71c4e5bf9a2ea65",
+                "patch": "ab92a9d77982971ae41259841339a68b1e09cd7d69bd1751d78e60ed8681f671"
+              },
+              "passed": {
+                "at": "2027-01-01T11:12:19Z",
+                "tree": "da9ed5195ac73e28de0aa7d918c825a69d07cae6"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "fddd9e55bc954bf2ada8253ff9f9b10c5581a7eca5ba9ee08395731c5b32d873"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "d1a54865d2399f156a03f8cfe7818e539754540860bf38959801f2b028e9546f"
+        },
+        {
+          "path": "docs/cli.md",
+          "sha256": "189fa76b8d0d0138c87550e26d25500de9207a173c2996fb96f02a588ab8703d"
+        },
+        {
+          "path": "internal/policy/branch_pause_test.go",
+          "sha256": "fddd9e55bc954bf2ada8253ff9f9b10c5581a7eca5ba9ee08395731c5b32d873"
+        },
+        {
+          "path": "internal/policy/inbox.go",
+          "sha256": "ee6c15d9c5f846c28b533c7d0bc72eb8057c911c3fdf0cafa17b53208c75c6a9"
+        },
+        {
+          "path": "internal/policy/next.go",
+          "sha256": "b97bd6620540b7fdcb30df54c93185f0609a5968c9dc3f58eca263b150d6955c"
+        },
+        {
+          "path": "internal/policy/next_test.go",
+          "sha256": "2e4c24f407d26b987a9877735951ccca5d624c0313259d3c253d94a8db0fc29f"
+        },
+        {
+          "path": "test/e2e/branch_pause_test.go",
+          "absent": true
+        }
+      ]
     },
     {
       "id": 5,
