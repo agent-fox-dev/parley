@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/policy"
@@ -32,6 +33,13 @@ type WorkspaceReader interface {
 	Workspace(ctx context.Context, q policy.Querier, slug string) (w Workspace, found bool, err error)
 }
 
+// ChangeReader reads the landed changes: LandedBy maps commits to the
+// numbers of the changes that landed them, and ReadChange reads a change.
+type ChangeReader interface {
+	LandedBy(ctx context.Context, q change.Querier, workspace string, shas []string) (map[string]int64, error)
+	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
+}
+
 // EventWriter takes the component's events in the caller's transaction,
 // which an error from it rolls back.
 type EventWriter interface {
@@ -46,6 +54,8 @@ type Deps struct {
 	Workspaces WorkspaceReader
 	// Repos opens the repository of a workspace.
 	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
+	// Changes reads the landed changes.
+	Changes ChangeReader
 	// Events takes the events.
 	Events EventWriter
 	// Now is the hub's clock; nil is time.Now.

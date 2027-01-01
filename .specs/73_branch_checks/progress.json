@@ -3,7 +3,7 @@
   "spec_id": "73",
   "spec_name": "branch_checks",
   "schema_version": 3,
-  "updated_at": "2027-01-01T10:24:09Z",
+  "updated_at": "2027-01-01T10:27:36Z",
   "activation": {
     "profile": "full",
     "intent_hash": "baa134a090d6da9caf34d3a924a91910c30b81db4619398adbbe6e4186d6c1b8",
@@ -386,7 +386,236 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "started_from": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestHealth_FollowsFromTheLatestPassedOrFailedResultOfEachCheck",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            },
+            {
+              "test": "./internal/branchhealth:TestHealth_TakesTheResultReportedLastOfTwoSidesOfAMerge",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            },
+            {
+              "test": "./internal/gitrepo:TestDescent_ListsTheCommitsDownToWhatTheGivenOnesShare",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            },
+            {
+              "path": "internal/branchhealth/helpers_test.go",
+              "red": "2fc52c8af89a6efdc5e67316bbf56c15f8f809f664e13d056111056695ed2d36"
+            },
+            {
+              "path": "internal/gitrepo/descent_test.go",
+              "red": "36553887432605ade3cc9553a3cc24431317a40d73e005a9c7ae4500dfc84db3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestHealth_NamesWhatCameBetweenTheLastGoodAndTheFirstBadCommit",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            },
+            {
+              "test": "./internal/branchhealth:TestHealth_NamesAChangeOnceAndTheCommitsOfNone",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestHealth_NamesWhatCameBetweenTheLastGoodAndTheFirstBadCommit",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestHealth_ReadsAtMostOneHundredCommitsOfARange",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestHealth_LeavesOutTheResultsOfCommitsThatLeftTheBranch",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.6",
+          "tests": [
+            {
+              "test": "./internal/branchhealth:TestBranchHealth_ListsByBranchAndTheRulesPlace",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            },
+            {
+              "test": "./internal/branchhealth:TestReads_RefuseATokenBoundToAForkOnItsParent",
+              "failed": {
+                "at": "2027-01-01T10:24:34Z",
+                "tree": "3493a091f177163b3367d66da4707b622c58d3ba",
+                "commit": "8bbe0bbb18185e3355d3db6598686ca8bf72bbd2",
+                "patch": "e3ae0a8e5f566448cb07c98825b13fbb80cca71632f08e12d885685a276a5caf"
+              },
+              "passed": {
+                "at": "2027-01-01T10:27:33Z",
+                "tree": "7c5108eb3a2e94e7a266733c8f9dd33960139e46"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/branchhealth/health_test.go",
+              "red": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "e8d627a2a3231bbe294c9fcdeea263afb84ffc7f34df054e4a8b2ec76aa4377c"
+        },
+        {
+          "path": "internal/branchhealth/health.go",
+          "sha256": "8a786ac169c5d74c35f3ac796c0ba967dd18607259e173a7aec365c06dfb40c0"
+        },
+        {
+          "path": "internal/branchhealth/health_test.go",
+          "sha256": "7fbc64f1b203f6b89664627ecf1701a87dfc61a6301bf4085c4dc992651ea115"
+        },
+        {
+          "path": "internal/branchhealth/routes.go",
+          "sha256": "526058cbff53fd6ff186303f219fdd260e729de3d614ba6e14441c4e7aa8843b"
+        },
+        {
+          "path": "internal/branchhealth/routes_test.go",
+          "sha256": "09b3a365cbbc8cc94b3e296b61e0da6be42eb1e0dffe55ae73fce92f71358c3a"
+        }
+      ]
     },
     {
       "id": 4,

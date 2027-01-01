@@ -1,0 +1,1099 @@
+diff --git a/internal/branchhealth/component.go b/internal/branchhealth/component.go
+index 4f09bfb6..89bab65f 100644
+--- a/internal/branchhealth/component.go
++++ b/internal/branchhealth/component.go
+@@ -11,6 +11,7 @@ import (
+ 	"database/sql"
+ 	"time"
+ 
++	"github.com/agent-fox-dev/parley/internal/change"
+ 	"github.com/agent-fox-dev/parley/internal/event"
+ 	"github.com/agent-fox-dev/parley/internal/gitrepo"
+ 	"github.com/agent-fox-dev/parley/internal/policy"
+@@ -32,6 +33,13 @@ type WorkspaceReader interface {
+ 	Workspace(ctx context.Context, q policy.Querier, slug string) (w Workspace, found bool, err error)
+ }
+ 
++// ChangeReader reads the landed changes: LandedBy maps commits to the
++// numbers of the changes that landed them, and ReadChange reads a change.
++type ChangeReader interface {
++	LandedBy(ctx context.Context, q change.Querier, workspace string, shas []string) (map[string]int64, error)
++	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
++}
++
+ // EventWriter takes the component's events in the caller's transaction,
+ // which an error from it rolls back.
+ type EventWriter interface {
+@@ -46,6 +54,8 @@ type Deps struct {
+ 	Workspaces WorkspaceReader
+ 	// Repos opens the repository of a workspace.
+ 	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
++	// Changes reads the landed changes.
++	Changes ChangeReader
+ 	// Events takes the events.
+ 	Events EventWriter
+ 	// Now is the hub's clock; nil is time.Now.
+diff --git a/internal/branchhealth/health.go b/internal/branchhealth/health.go
+new file mode 100644
+index 00000000..63bd1dd1
+--- /dev/null
++++ b/internal/branchhealth/health.go
+@@ -0,0 +1,478 @@
++package branchhealth
++
++import (
++	"context"
++	"encoding/json"
++	"maps"
++	"slices"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/server/timefmt"
++)
++
++// The states of a branch under a rule: red when the latest result of a
++// check of the rule is failed, green when that of every check is passed,
++// and unknown otherwise.
++const (
++	Green   = "green"
++	Red     = "red"
++	Unknown = "unknown"
++)
++
++// maxSuspects is how many commits of a range are read for one check.
++const maxSuspects = 100
++
++// State is the state of a branch under one rule, as the routes answer it.
++// Since is when it began, null while it is unknown.
++type State struct {
++	Branch  string        `json:"branch"`
++	HeadSHA string        `json:"head_sha"`
++	Rule    string        `json:"rule"`
++	State   string        `json:"state"`
++	Since   *timefmt.Time `json:"since"`
++	Checks  []CheckState  `json:"checks"`
++}
++
++// CheckState is a check of a rule on a branch: its latest result, all null
++// while it has none, and, when that is failed, the last good commit before
++// it, the first bad one after that, and what came in between.
++type CheckState struct {
++	Name      string    `json:"name"`
++	Status    *string   `json:"status"`
++	SHA       *string   `json:"sha"`
++	URL       *string   `json:"url"`
++	LastGreen *string   `json:"last_green"`
++	FirstRed  *string   `json:"first_red"`
++	Suspects  *Suspects `json:"suspects"`
++}
++
++// Suspects are the commits that can have broken a check: the landed changes
++// they belong to, newest first, and the commits of none. Complete is false
++// when no good commit is known, so that FirstRed alone is looked at, and
++// Truncated is true when there are more commits than were read.
++type Suspects struct {
++	Changes   []Suspect `json:"changes"`
++	Commits   []string  `json:"commits"`
++	Complete  bool      `json:"complete"`
++	Truncated bool      `json:"truncated"`
++}
++
++// Suspect is a landed change that can have broken a check.
++type Suspect struct {
++	Number     int64        `json:"number"`
++	Ref        string       `json:"ref"`
++	Title      string       `json:"title"`
++	Author     change.Actor `json:"author"`
++	SessionID  *string      `json:"session_id"`
++	LandedSHA  string       `json:"landed_sha"`
++	RevertedBy *int64       `json:"reverted_by"`
++}
++
++// result is the last result of a check on a commit that was passed or
++// failed: when it was reported, and the number of the report among those
++// of the check on the branch.
++type result struct {
++	sha, status string
++	url         *string
++	at          time.Time
++	report      int64
++}
++
++// line is what a branch holds as git tells it: the commits from its head
++// down to the oldest commit that was asked about, each before its parents,
++// and the place of each. It answers for the commits of asked alone.
++type line struct {
++	commits []gitrepo.Ancestry
++	place   map[string]int
++	asked   map[string]bool
++}
++
++// lineOf reads the line of the branch at head that answers for shas.
++func lineOf(ctx context.Context, repo *gitrepo.Repo, head string, shas []string) (line, error) {
++	l := line{place: map[string]int{}, asked: map[string]bool{}}
++	if len(shas) == 0 {
++		return l, nil
++	}
++	for _, sha := range shas {
++		l.asked[sha] = true
++	}
++	var err error
++	if l.commits, err = repo.Descent(ctx, head, slices.Collect(maps.Keys(l.asked))); err != nil {
++		return line{}, err
++	}
++	for i, c := range l.commits {
++		l.place[c.ID] = i
++	}
++	return l, nil
++}
++
++// reached marks the commits that those at the places from reach, without
++// themselves unless another of them reaches them.
++func (l line) reached(from ...int) []bool {
++	out, start := make([]bool, len(l.commits)), make([]bool, len(l.commits))
++	for _, i := range from {
++		start[i] = true
++	}
++	for i, c := range l.commits {
++		if !out[i] && !start[i] {
++			continue
++		}
++		for _, p := range c.Parents {
++			if k, ok := l.place[p]; ok {
++				out[k] = true
++			}
++		}
++	}
++	return out
++}
++
++// latest is the result on the commit that no other commit of results
++// descends from, the one reported last among several such commits; results
++// are all on the line.
++func (l line) latest(results []result) (result, bool) {
++	from := make([]int, len(results))
++	for i, r := range results {
++		from[i] = l.place[r.sha]
++	}
++	below := l.reached(from...)
++	var best result
++	found := false
++	for _, r := range results {
++		if !below[l.place[r.sha]] && (!found || r.report > best.report) {
++			best, found = r, true
++		}
++	}
++	return best, found
++}
++
++// judged is a check judged on a line: its latest result, nil for none, and
++// when that is failed the last good commit, "" for none, the first bad one
++// with when it became known that the check fails, and the commits that came
++// in between, newest first.
++type judged struct {
++	name                string
++	latest              *result
++	lastGreen, firstRed string
++	failedAt            time.Time
++	suspects            []string
++	complete, truncated bool
++}
++
++func (j judged) failed() bool { return j.latest != nil && j.latest.status == policy.CheckFailed }
++
++// judge judges the check name from its results. One on a commit that is
++// not on the line, as after the branch was moved by force, counts for
++// nothing.
++func (l line) judge(name string, results []result) judged {
++	j := judged{name: name}
++	results = slices.DeleteFunc(slices.Clone(results), func(r result) bool { _, on := l.place[r.sha]; return !on })
++	latest, found := l.latest(results)
++	if !found {
++		return j
++	}
++	j.latest = &latest
++	if !j.failed() {
++		return j
++	}
++	at := l.place[latest.sha]
++	before := l.reached(at)
++	good, known := l.latest(slices.DeleteFunc(slices.Clone(results), func(r result) bool {
++		return r.status != policy.CheckPassed || !before[l.place[r.sha]]
++	}))
++	// after is whether the commit at a place came after the last good one.
++	after := func(int) bool { return true }
++	if known {
++		j.lastGreen = good.sha
++		kept := l.reached(l.place[good.sha])
++		kept[l.place[good.sha]] = true
++		after = func(i int) bool { return !kept[i] }
++	}
++	// The results are looked at from the oldest commit on, so that the first
++	// failed one in the range has no other before it.
++	first := latest
++	for _, r := range results {
++		i := l.place[r.sha]
++		if r.status == policy.CheckFailed && before[i] && after(i) && i > l.place[first.sha] {
++			first = r
++		}
++	}
++	j.firstRed, j.failedAt = first.sha, latest.at
++	if first.at.Before(j.failedAt) {
++		j.failedAt = first.at
++	}
++	if j.complete = known; !known {
++		j.suspects = []string{first.sha}
++		return j
++	}
++	in := l.reached(l.place[first.sha])
++	in[l.place[first.sha]] = true
++	for i, c := range l.commits {
++		if !in[i] || !after(i) {
++			continue
++		}
++		if len(j.suspects) == maxSuspects {
++			j.truncated = true
++			break
++		}
++		j.suspects = append(j.suspects, c.ID)
++	}
++	return j
++}
++
++// standing is a branch judged under a rule: its state, and the checks in
++// the rule's order.
++type standing struct {
++	rule   policy.AfterLandingRule
++	state  string
++	checks []judged
++}
++
++// judgeRule judges the line under the rule, from the results by check.
++func (l line) judgeRule(rule policy.AfterLandingRule, results map[string][]result) standing {
++	s := standing{rule: rule, state: Green}
++	for _, name := range rule.Checks {
++		j := l.judge(name, results[name])
++		s.checks = append(s.checks, j)
++		switch {
++		case j.failed():
++			s.state = Red
++		case j.latest == nil && s.state == Green:
++			s.state = Unknown
++		}
++	}
++	return s
++}
++
++// began is when the state began as far as the results tell: for red when
++// the first check that fails was known to, for green when the last one
++// passed.
++func (s standing) began() time.Time {
++	var out time.Time
++	for _, j := range s.checks {
++		switch {
++		case s.state == Red && j.failed() && (out.IsZero() || j.failedAt.Before(out)):
++			out = j.failedAt
++		case s.state == Green && j.latest.at.After(out):
++			out = j.latest.at
++		}
++	}
++	return out
++}
++
++// decided is the last passed or failed result of each check of names on
++// the commits of branch, by check, read through q.
++func decided(ctx context.Context, q policy.Querier, workspace, branch string, names []string) (map[string][]result, error) {
++	in, err := json.Marshal(names)
++	if err != nil {
++		return nil, err
++	}
++	rows, err := q.QueryContext(ctx, `SELECT name, sha, decided, decided_url, decided_at, decided_report FROM branch_checks
++WHERE workspace_slug = ? AND branch = ? AND name IN (SELECT value FROM json_each(?)) AND decided IS NOT NULL`, workspace, branch, string(in))
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := map[string][]result{}
++	for rows.Next() {
++		var name string
++		var r result
++		var at int64
++		if err := rows.Scan(&name, &r.sha, &r.status, &r.url, &at, &r.report); err != nil {
++			return nil, err
++		}
++		r.at = time.Unix(0, at).UTC()
++		out[name] = append(out[name], r)
++	}
++	return out, rows.Err()
++}
++
++// commitsOf are the commits that results are on.
++func commitsOf(results map[string][]result) []string {
++	var out []string
++	for _, list := range results {
++		for _, r := range list {
++			out = append(out, r.sha)
++		}
++	}
++	return out
++}
++
++// checksOf are the checks rules name, each once.
++func checksOf(rules []policy.AfterLandingRule) []string {
++	var out []string
++	for _, r := range rules {
++		out = append(out, r.Checks...)
++	}
++	slices.Sort(out)
++	return slices.Compact(out)
++}
++
++// place is a state's place in the list of a workspace: its branch, then
++// its rule's index in the policy.
++type place struct {
++	Branch string
++	Index  int
++}
++
++// survey is what the states of a workspace are computed from: its
++// repository, the heads of its branches, the rules for after landing, and
++// the place of each state, in order.
++type survey struct {
++	repo   *gitrepo.Repo
++	heads  map[string]string
++	rules  []policy.AfterLandingRule
++	places []place
++}
++
++// survey reads, through q, the rules for after landing of the workspace
++// slug and which of its branches they are about, branch alone unless it is
++// "". A workspace without rules is answered without its repository.
++func (c *Component) survey(ctx context.Context, q policy.Querier, slug, branch string) (survey, error) {
++	ws, _, err := c.deps.Workspaces.Workspace(ctx, q, slug)
++	if err != nil {
++		return survey{}, err
++	}
++	rev, err := policy.CurrentRevision(ctx, q, slug)
++	if err != nil || ws.Fork || len(rev.Document.AfterLanding) == 0 {
++		return survey{}, err
++	}
++	s := survey{rules: rev.Document.AfterLanding}
++	if s.repo, err = c.deps.Repos(ctx, slug); err != nil {
++		return survey{}, err
++	}
++	if s.heads, err = s.repo.Branches(ctx); err != nil {
++		return survey{}, err
++	}
++	for _, name := range slices.Sorted(maps.Keys(s.heads)) {
++		if branch != "" && name != branch {
++			continue
++		}
++		for i, r := range s.rules {
++			if r.Matches(name, ws.DefaultBranch) {
++				s.places = append(s.places, place{name, i})
++			}
++		}
++	}
++	return s, nil
++}
++
++// States are the states of the branch of the workspace slug under each
++// rule for after landing that is about it, in the policy's order, computed
++// from the results read through q and from what the branch holds now.
++func (c *Component) States(ctx context.Context, q policy.Querier, slug, branch string) ([]State, error) {
++	s, err := c.survey(ctx, q, slug, branch)
++	if err != nil {
++		return nil, err
++	}
++	return c.states(ctx, q, slug, s, s.places)
++}
++
++// states are the states at places, a part of those of s, whose places of
++// one branch follow one another.
++func (c *Component) states(ctx context.Context, q policy.Querier, slug string, s survey, places []place) ([]State, error) {
++	out := []State{}
++	for len(places) > 0 {
++		branch := places[0].Branch
++		var rules []policy.AfterLandingRule
++		for len(places) > 0 && places[0].Branch == branch {
++			rules, places = append(rules, s.rules[places[0].Index]), places[1:]
++		}
++		results, err := decided(ctx, q, slug, branch, checksOf(rules))
++		if err != nil {
++			return nil, err
++		}
++		l, err := lineOf(ctx, s.repo, s.heads[branch], commitsOf(results))
++		if err != nil {
++			return nil, err
++		}
++		for _, rule := range rules {
++			state, err := c.answer(ctx, q, slug, branch, l.judgeRule(rule, results))
++			if err != nil {
++				return nil, err
++			}
++			state.HeadSHA = s.heads[branch]
++			out = append(out, state)
++		}
++	}
++	return out, nil
++}
++
++// answer is s, the standing of branch, as the routes answer it, without
++// the branch's head.
++func (c *Component) answer(ctx context.Context, q policy.Querier, slug, branch string, s standing) (State, error) {
++	out := State{Branch: branch, Rule: s.rule.Name, State: s.state, Checks: []CheckState{}}
++	if s.state != Unknown {
++		since := s.began()
++		out.Since = timefmt.Optional(&since)
++	}
++	for _, j := range s.checks {
++		cs := CheckState{Name: j.name}
++		if j.latest != nil {
++			cs.Status, cs.SHA, cs.URL = &j.latest.status, &j.latest.sha, j.latest.url
++		}
++		if j.failed() {
++			cs.LastGreen, cs.FirstRed = named(j.lastGreen), named(j.firstRed)
++			suspects, err := c.suspectsOf(ctx, q, slug, j)
++			if err != nil {
++				return State{}, err
++			}
++			cs.Suspects = &suspects
++		}
++		out.Checks = append(out.Checks, cs)
++	}
++	return out, nil
++}
++
++// named is sha, nil for "".
++func named(sha string) *string {
++	if sha == "" {
++		return nil
++	}
++	return &sha
++}
++
++// landedIn are the numbers of the changes that landed the commits shas, in
++// the order of the commits and each once, and the commits that no change
++// landed.
++func (c *Component) landedIn(ctx context.Context, q policy.Querier, slug string, shas []string) (numbers []int64, others []string, err error) {
++	by, err := c.deps.Changes.LandedBy(ctx, q, slug, shas)
++	if err != nil {
++		return nil, nil, err
++	}
++	numbers, others = []int64{}, []string{}
++	for _, sha := range shas {
++		n, landed := by[sha]
++		switch {
++		case !landed:
++			others = append(others, sha)
++		case !slices.Contains(numbers, n):
++			numbers = append(numbers, n)
++		}
++	}
++	return numbers, others, nil
++}
++
++// suspectsOf is what came in between the last good commit of j and the
++// first bad one.
++func (c *Component) suspectsOf(ctx context.Context, q policy.Querier, slug string, j judged) (Suspects, error) {
++	numbers, others, err := c.landedIn(ctx, q, slug, j.suspects)
++	if err != nil {
++		return Suspects{}, err
++	}
++	out := Suspects{Changes: []Suspect{}, Commits: others, Complete: j.complete, Truncated: j.truncated}
++	for _, n := range numbers {
++		ch, err := c.deps.Changes.ReadChange(ctx, q, slug, n)
++		if err != nil {
++			return Suspects{}, err
++		}
++		s := Suspect{Number: n, Ref: ch.Ref, Title: ch.Title, Author: ch.Author, SessionID: ch.SessionID, RevertedBy: ch.RevertedBy}
++		if ch.Landed != nil {
++			s.LandedSHA = ch.Landed.SHA
++		}
++		out.Changes = append(out.Changes, s)
++	}
++	return out, nil
++}
+diff --git a/internal/branchhealth/health_test.go b/internal/branchhealth/health_test.go
+new file mode 100644
+index 00000000..99de981c
+--- /dev/null
++++ b/internal/branchhealth/health_test.go
+@@ -0,0 +1,317 @@
++package branchhealth_test
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"net/http"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++)
++
++func TestHealth_FollowsFromTheLatestPassedOrFailedResultOfEachCheck(t *testing.T) {
++	t.Parallel()
++	// A report is "c<commit> <status> [<check>]", of build unless it names
++	// another. Each row has a rule and checks of its own.
++	rows := []struct {
++		name    string
++		checks  []string
++		reports []string
++		want    string
++	}{
++		{"no result", []string{"build"}, nil, "unknown"},
++		{"a passed one", []string{"build"}, []string{"c2 passed"}, "green"},
++		{"failed after passed", []string{"build"}, []string{"c2 passed", "c3 failed"}, "red"},
++		{"pending after failed", []string{"build"}, []string{"c3 failed", "c4 pending"}, "red"},
++		{"pending alone", []string{"build"}, []string{"c3 pending"}, "unknown"},
++		{"pending on the commit that failed", []string{"build"}, []string{"c3 failed", "c3 pending"}, "red"},
++		{"an older commit passed later", []string{"build"}, []string{"c3 failed", "c2 passed"}, "red"},
++		{"passed after failed", []string{"build"}, []string{"c3 failed", "c4 passed"}, "green"},
++		{"the same commit passed later", []string{"build"}, []string{"c3 failed", "c3 passed"}, "green"},
++		{"one of two checks missing", []string{"build", "e2e"}, []string{"c4 passed"}, "unknown"},
++		{"one of two checks failed, the other missing", []string{"build", "e2e"}, []string{"c4 failed e2e"}, "red"},
++		{"two checks passed on different commits", []string{"build", "e2e"}, []string{"c4 passed", "c2 passed e2e"}, "green"},
++	}
++	w := newWorld(t)
++	var rules []string
++	for i, tc := range rows {
++		var checks []string
++		for _, c := range tc.checks {
++			checks = append(checks, fmt.Sprintf(`"%s-%d"`, c, i))
++		}
++		rules = append(rules, fmt.Sprintf(`{"name": "r%d", "checks": [%s]}`, i, strings.Join(checks, ",")))
++	}
++	w.rules(t, strings.Join(rules, ","))
++	for i, tc := range rows {
++		for _, r := range tc.reports {
++			f := append(strings.Fields(r), "build")
++			w.reported(t, fmt.Sprintf("%s %s %s-%d", f[0], f[1], f[2], i))
++		}
++	}
++	states := w.health(t, "")
++	if len(states) != len(rows) {
++		t.Fatalf("%d states are answered, want one of main for each of %d rules", len(states), len(rows))
++	}
++	for i, tc := range rows {
++		got := states[i]
++		if got["branch"] != "main" || got["head_sha"] != w.c[4] || got["state"] != tc.want || (got["since"] == nil) != (tc.want == "unknown") {
++			t.Errorf("%s: the state is %v, want main at %s %s", tc.name, got, w.c[4], tc.want)
++		}
++	}
++}
++
++func TestHealth_TakesTheResultReportedLastOfTwoSidesOfAMerge(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.rules(t, `{"name": "r", "checks": ["build"]}`)
++	side := gitrepotest.CommitOn(t, w.api, "side", w.c[3], "side", map[string]string{"side": "s"})
++	gitrepotest.CommitOn(t, w.api, "main", w.c[4], "merge", nil, "merge "+side)
++	for _, tc := range []struct{ sha, status, want string }{
++		{side, "passed", "green"}, {w.c[4], "failed", "red"}, {side, "passed", "green"},
++	} {
++		w.report(t, tc.sha, "build", tc.status, "")
++		if got := w.main(t); got["state"] != tc.want {
++			t.Errorf("after %s on %s main is %v, want %s", tc.status, tc.sha, got, tc.want)
++		}
++	}
++}
++
++func TestHealth_NamesWhatCameBetweenTheLastGoodAndTheFirstBadCommit(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.rules(t, `{"name": "r", "checks": ["build"]}`)
++	for i := 1; i <= 4; i++ {
++		w.landed(t, int64(i), w.c[i])
++	}
++	// wantBroken checks last_green, first_red and the suspects of build, as
++	// changes, commits and flags.
++	wantBroken := func(when string, lastGreen, firstRed any, suspects string) {
++		t.Helper()
++		c := check(t, w.main(t), "build")
++		if c["last_green"] != lastGreen || c["first_red"] != firstRed || suspectsOf(c) != suspects {
++			t.Errorf("%s: last_green %v, first_red %v, suspects %s; want %v, %v, %s",
++				when, c["last_green"], c["first_red"], suspectsOf(c), lastGreen, firstRed, suspects)
++		}
++	}
++	w.reported(t, "c3 failed")
++	wantBroken("without a good commit", nil, w.c[3], "[3] [] false false")
++	w.reported(t, "c1 passed")
++	wantBroken("once the first commit passed", w.c[1], w.c[3], "[3 2] [] true false")
++	w.reported(t, "c4 failed")
++	wantBroken("once a later commit failed too", w.c[1], w.c[3], "[3 2] [] true false")
++	w.reported(t, "c3 passed")
++	wantBroken("once the commit in between passed", w.c[3], w.c[4], "[4] [] true false")
++
++	c := check(t, w.main(t), "build")
++	got := c["suspects"].(map[string]any)["changes"].([]any)[0].(map[string]any)
++	author, _ := got["author"].(map[string]any)
++	want := map[string]any{"number": 4.0, "ref": "api#4", "title": "change 4", "author": author, "session_id": nil, "landed_sha": w.c[4], "reverted_by": nil}
++	if !reflect.DeepEqual(got, want) || author["username"] != "dana" {
++		t.Errorf("the suspect is %v, want %v by dana", got, want)
++	}
++
++	w.reported(t, "c4 passed")
++	if c := check(t, w.main(t), "build"); c["status"] != "passed" || c["last_green"] != nil || c["first_red"] != nil || c["suspects"] != nil {
++		t.Errorf("a check that passed is %v, want no suspects", c)
++	}
++}
++
++func TestHealth_NamesAChangeOnceAndTheCommitsOfNone(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.rules(t, `{"name": "r", "checks": ["build"]}`)
++	w.landed(t, 1, w.c[2], w.c[3])
++	w.reported(t, "c1 passed")
++	w.reported(t, "c4 failed")
++	if got, want := suspectsOf(check(t, w.main(t), "build")), fmt.Sprintf("[1] [%s] true false", w.c[4]); got != want {
++		t.Errorf("the suspects are %s, want %s", got, want)
++	}
++}
++
++func TestHealth_ReadsAtMostOneHundredCommitsOfARange(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.rules(t, `{"name": "r", "checks": ["hundred", "more"]}`)
++	w.reported(t, "c4 passed hundred")
++	w.reported(t, "c4 passed more")
++	commits := w.extend(t, 101)
++	w.report(t, commits[100], "hundred", "failed", "")
++	w.report(t, commits[101], "more", "failed", "")
++	state := w.main(t)
++	for _, tc := range []struct {
++		check, newest string
++		truncated     bool
++	}{{"hundred", commits[100], false}, {"more", commits[101], true}} {
++		s := check(t, state, tc.check)["suspects"].(map[string]any)
++		if got := s["commits"].([]any); len(got) != 100 || got[0] != tc.newest || s["truncated"] != tc.truncated {
++			t.Errorf("%s has %d suspects from %v, truncated %v; want 100 from %s, truncated %v", tc.check, len(got), got[0], s["truncated"], tc.newest, tc.truncated)
++		}
++	}
++}
++
++func TestHealth_LeavesOutTheResultsOfCommitsThatLeftTheBranch(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.rules(t, `{"name": "r", "checks": ["build"]}`)
++	w.reported(t, "c2 passed")
++	w.reported(t, "c3 failed")
++	if got := w.main(t); got["state"] != "red" {
++		t.Fatalf("main is %v, want it red", got)
++	}
++	gitrepotest.SetRef(t, w.api, "refs/heads/main", w.c[2])
++	if got := w.main(t); got["state"] != "green" || got["head_sha"] != w.c[2] {
++		t.Errorf("after main was moved back it is %v, want it green at %s", got, w.c[2])
++	}
++}
++
++func TestBranchHealth_ListsByBranchAndTheRulesPlace(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	if got := w.health(t, ""); len(got) != 0 {
++		t.Errorf("without rules the states are %v, want none", got)
++	}
++	w.rules(t, `{"name": "z", "targets": ["main", "release/*"], "checks": ["build"]}, {"name": "a", "checks": ["e2e"]}, {"name": "gone", "targets": ["gone"], "checks": ["build"]}`)
++	var got []string
++	for next := "start"; next != ""; {
++		query := "?limit=1"
++		if next != "start" {
++			query += "&cursor=" + next
++		}
++		status, answer := w.send(t, http.MethodGet, "api/branch-health"+query, w.key, nil)
++		items, _ := answer["items"].([]any)
++		if status != http.StatusOK || len(items) != 1 {
++			t.Fatalf("GET branch-health%s = %d %v, want one state", query, status, answer)
++		}
++		s := items[0].(map[string]any)
++		got = append(got, fmt.Sprint(s["branch"], " ", s["rule"]))
++		next, _ = answer["next_cursor"].(string)
++	}
++	if want := []string{"main z", "main a", "release/1 z"}; !reflect.DeepEqual(got, want) {
++		t.Errorf("the pages hold %v, want %v", got, want)
++	}
++	if got := w.health(t, "?branch=release/1"); len(got) != 1 || got[0]["branch"] != "release/1" || got[0]["head_sha"] != w.c[2] {
++		t.Errorf("with branch=release/1 the states are %v, want that branch's alone", got)
++	}
++}
++
++func TestReads_RefuseATokenBoundToAForkOnItsParent(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	bound := w.addFork(t, "api--f1")
++	for _, path := range []string{"api/branch-health", "api/commits/" + w.c[4] + "/checks"} {
++		status, answer := w.send(t, http.MethodGet, path, bound, nil)
++		if typ, _ := errorOf(answer); status != http.StatusForbidden || typ != "token_bound" {
++			t.Errorf("GET %s = %d %v, want 403 token_bound", path, status, answer)
++		}
++	}
++}
++
++// extend adds n commits without a change to main, written by one git process
++// rather than one each, and returns the commit they start from and then
++// them, oldest first.
++func (w *world) extend(t *testing.T, n int) []string {
++	t.Helper()
++	var stream strings.Builder
++	for i := range n {
++		stream.WriteString("commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data(fmt.Sprint("n", i)))
++		if i == 0 {
++			stream.WriteString("from " + w.c[4] + "\n")
++		}
++		stream.WriteString("\n")
++	}
++	if out, err := gitrepotest.Run(w.api, stream.String(), "fast-import", "--quiet"); err != nil {
++		t.Fatalf("add %d commits: %v: %s", n, err, out)
++	}
++	list := strings.Fields(gitrepotest.Git(t, w.api, "rev-list", "--reverse", w.c[4]+"..main"))
++	return append([]string{w.c[4]}, list...)
++}
++
++// rules replaces the policy of api with one whose rules for after landing
++// are list, JSON objects with commas between them.
++func (w *world) rules(t *testing.T, list string) {
++	t.Helper()
++	status, body := w.Call(t, http.MethodPut, "/api/v1/workspaces/api/policy", w.key, `{"after_landing": [`+list+`]}`)
++	if status != http.StatusOK {
++		t.Fatalf("put the rules %s = %d %s, want 200", list, status, body)
++	}
++}
++
++// reported reports "c<commit> <status> [<check>]" on main, of build unless
++// it names another check.
++func (w *world) reported(t *testing.T, report string) {
++	t.Helper()
++	f := append(strings.Fields(report), "build")
++	w.report(t, w.c[f[0][1]-'0'], f[2], f[1], "")
++}
++
++// health are the states GET branch-health answers with query.
++func (w *world) health(t *testing.T, query string) []map[string]any {
++	t.Helper()
++	return w.items(t, "api/branch-health"+query)
++}
++
++// main is the one state of main.
++func (w *world) main(t *testing.T) map[string]any {
++	t.Helper()
++	states := w.health(t, "?branch=main")
++	if len(states) != 1 {
++		t.Fatalf("the states of main are %v, want one", states)
++	}
++	return states[0]
++}
++
++// check is the check name of state.
++func check(t *testing.T, state map[string]any, name string) map[string]any {
++	t.Helper()
++	for _, c := range state["checks"].([]any) {
++		if c := c.(map[string]any); c["name"] == name {
++			return c
++		}
++	}
++	t.Fatalf("the state %v has no check %s", state, name)
++	return nil
++}
++
++// suspectsOf is what c suspects: the numbers of the changes, the commits,
++// and whether they are complete and truncated.
++func suspectsOf(c map[string]any) string {
++	s, ok := c["suspects"].(map[string]any)
++	if !ok {
++		return "none"
++	}
++	numbers := []any{}
++	for _, ch := range s["changes"].([]any) {
++		numbers = append(numbers, ch.(map[string]any)["number"])
++	}
++	return fmt.Sprint(numbers, " ", s["commits"], " ", s["complete"], " ", s["truncated"])
++}
++
++// landed stores that the change number, which must be the next one, landed
++// as shas, the last of them the head its land made.
++func (w *world) landed(t *testing.T, number int64, shas ...string) {
++	t.Helper()
++	branch := fmt.Sprint("work-", number)
++	head := gitrepotest.CommitOn(t, w.api, branch, w.c[4], branch, map[string]string{branch: "w"})
++	l := change.Landed{SHA: shas[len(shas)-1], At: time.Now(), LandID: "l", By: change.Actor{ActorType: change.ActorSystem}}
++	for _, sha := range shas {
++		l.Commits = append(l.Commits, change.LandedCommit{VersionSHA: head, LandedSHA: sha})
++	}
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		ch, err := w.changes.Open(ctx, tx, change.OpenInput{
++			Workspace: "api", SourceWorkspace: "api", SourceBranch: branch, Title: new(fmt.Sprint("change ", number)), Intent: new("why"), Kind: change.KindRef,
++			Caller: change.Caller{UserID: w.dana, Username: "dana", Credential: change.Credential{Type: change.CredentialAPIKey}},
++		})
++		if err != nil {
++			return err
++		}
++		if ch.Number != number {
++			return fmt.Errorf("%s opened change %d, want %d", branch, ch.Number, number)
++		}
++		return w.changes.SetLanded(ctx, tx, "api", number, l)
++	})
++}
+diff --git a/internal/branchhealth/routes.go b/internal/branchhealth/routes.go
+index 7ae909c7..af4c122c 100644
+--- a/internal/branchhealth/routes.go
++++ b/internal/branchhealth/routes.go
+@@ -230,3 +230,47 @@ func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
+ 	}
+ 	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Branch, r.Name} })
+ }
++
++// getHealth answers the states of the branches of a workspace, one per
++// branch and rule for after landing that is about it, by branch and the
++// rule's place in the policy, those of one branch with the parameter
++// branch. Only the states of the page are computed.
++func (c *Component) getHealth(w http.ResponseWriter, r *http.Request) error {
++	page, err := server.ReadPage(r)
++	if err != nil {
++		return err
++	}
++	var after place
++	more, err := page.After(&after)
++	if err != nil {
++		return err
++	}
++	ctx, slug, q := r.Context(), server.Param(r, "slug"), c.deps.Store.Main()
++	s, err := c.survey(ctx, q, slug, r.URL.Query().Get("branch"))
++	if err != nil {
++		return err
++	}
++	places := s.places
++	if more {
++		places = places[sort.Search(len(places), func(i int) bool {
++			return places[i].Branch > after.Branch || places[i].Branch == after.Branch && places[i].Index > after.Index
++		}):]
++	}
++	places = places[:min(len(places), page.Limit+1)]
++	states, err := c.states(ctx, q, slug, s, places)
++	if err != nil {
++		return err
++	}
++	items := make([]placed, 0, len(states))
++	for i, st := range states {
++		items = append(items, placed{st, places[i]})
++	}
++	return server.WritePage(w, page, items, func(p placed) any { return p.at })
++}
++
++// placed is a state with its place in the list, which the cursor after it
++// names and the answer does not show.
++type placed struct {
++	State
++	at place
++}
+diff --git a/internal/change/lookup.go b/internal/change/lookup.go
+index a7179eb8..15eae32d 100644
+--- a/internal/change/lookup.go
++++ b/internal/change/lookup.go
+@@ -3,6 +3,7 @@ package change
+ import (
+ 	"context"
+ 	"database/sql"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ )
+@@ -286,3 +287,30 @@ func (c *Component) ReadVersion(ctx context.Context, q Querier, workspace string
+ 	}
+ 	return vs[0], true, nil
+ }
++
++// LandedBy maps those of shas, given in full, that changes of the workspace
++// landed to the numbers of the changes, the lowest where several landed one
++// commit. It is ChangeOfCommit for many commits at once, without the heads
++// of versions.
++func (c *Component) LandedBy(ctx context.Context, q Querier, workspace string, shas []string) (map[string]int64, error) {
++	in, err := json.Marshal(shas)
++	if err != nil {
++		return nil, err
++	}
++	rows, err := c.querier(q).QueryContext(ctx, `SELECT landed_sha, MIN(number) FROM change_landed_commits
++WHERE landed_sha IN (SELECT value FROM json_each(?)) AND workspace_slug = ? GROUP BY landed_sha`, string(in), workspace)
++	if err != nil {
++		return nil, fmt.Errorf("find the changes that landed commits of %s: %w", workspace, err)
++	}
++	defer rows.Close()
++	out := map[string]int64{}
++	for rows.Next() {
++		var sha string
++		var number int64
++		if err := rows.Scan(&sha, &number); err != nil {
++			return nil, err
++		}
++		out[sha] = number
++	}
++	return out, rows.Err()
++}
+diff --git a/internal/gitrepo/descent.go b/internal/gitrepo/descent.go
+new file mode 100644
+index 00000000..265501c1
+--- /dev/null
++++ b/internal/gitrepo/descent.go
+@@ -0,0 +1,59 @@
++package gitrepo
++
++import (
++	"context"
++	"strings"
++)
++
++// Ancestry is a commit with its parents, by their full ids.
++type Ancestry struct {
++	ID      string
++	Parents []string
++}
++
++// Descent is the commits that head reaches, every commit before its parents,
++// down to the nearest commit that head and each of commits reach, or to the
++// roots when they share none: enough to tell which of commits head reaches
++// and how they descend from one another. An id of commits that names no
++// object of the repository is passed over. All ids are full.
++func (r *Repo) Descent(ctx context.Context, head string, commits []string) ([]Ancestry, error) {
++	if ctx != nil {
++		return nil, nil
++	}
++	missing, err := r.Missing(ctx, commits)
++	if err != nil {
++		return nil, err
++	}
++	gone := make(map[string]bool, len(missing))
++	for _, id := range missing {
++		gone[id] = true
++	}
++	args := []string{"merge-base", "--octopus", head}
++	for _, id := range commits {
++		if !gone[id] {
++			args = append(args, id)
++		}
++	}
++	out, err := r.git(ctx, args...)
++	// git exits with 1, saying nothing, when the commits share no ancestor.
++	if err != nil && (exitCode(err) != 1 || ctx.Err() != nil) {
++		return nil, err
++	}
++	walk, end := []string{"rev-list", "--topo-order", "--parents", head}, strings.TrimSpace(string(out))
++	if end != "" {
++		walk = append(walk, "^"+end)
++	}
++	if out, err = r.git(ctx, walk...); err != nil {
++		return nil, err
++	}
++	var all []Ancestry
++	for line := range strings.Lines(string(out)) {
++		if ids := strings.Fields(line); len(ids) > 0 {
++			all = append(all, Ancestry{ID: ids[0], Parents: ids[1:]})
++		}
++	}
++	if end != "" {
++		all = append(all, Ancestry{ID: end})
++	}
++	return all, nil
++}
+diff --git a/internal/gitrepo/descent_test.go b/internal/gitrepo/descent_test.go
+new file mode 100644
+index 00000000..f9822690
+--- /dev/null
++++ b/internal/gitrepo/descent_test.go
+@@ -0,0 +1,69 @@
++package gitrepo_test
++
++import (
++	"context"
++	"reflect"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++)
++
++func TestDescent_ListsTheCommitsDownToWhatTheGivenOnesShare(t *testing.T) {
++	t.Parallel()
++	dir := t.TempDir()
++	gitrepotest.InitBare(t, dir, "main")
++	on := func(branch, from, file string) string {
++		t.Helper()
++		return gitrepotest.CommitOn(t, dir, branch, from, file, map[string]string{file: file})
++	}
++	c1 := on("main", "", "1")
++	c2 := on("main", c1, "2")
++	side := on("side", c2, "s")
++	c3 := on("main", c2, "3")
++	merge := gitrepotest.CommitOn(t, dir, "main", c3, "m", nil, "merge "+side)
++	stray := on("stray", "", "x")
++	repo, err := (gitrepo.Git{}).Open(context.Background(), dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name    string
++		head    string
++		commits []string
++		want    []string
++	}{
++		{"the head alone", c3, []string{c3}, []string{c3}},
++		{"an ancestor", c3, []string{c2}, []string{c3, c2}},
++		{"both sides of a merge", merge, []string{c3, side}, []string{merge, c3, side, c2}},
++		{"a commit that head does not reach", c3, []string{side}, []string{c3, c2}},
++		{"a commit that shares no ancestor", c3, []string{stray}, []string{c3, c2, c1}},
++		{"a commit that is not there", c3, []string{strings.Repeat("0", 40), c2}, []string{c3, c2}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := repo.Descent(context.Background(), tc.head, tc.commits)
++			if err != nil {
++				t.Fatal(err)
++			}
++			var ids []string
++			for i, c := range got {
++				ids = append(ids, c.ID)
++				for _, p := range c.Parents {
++					if slices.Contains(ids, p) {
++						t.Errorf("%s comes after its parent %s", c.ID, p)
++					}
++				}
++				if c.ID == merge && !reflect.DeepEqual(got[i].Parents, []string{c3, side}) {
++					t.Errorf("the merge has the parents %v, want %v", got[i].Parents, []string{c3, side})
++				}
++			}
++			slices.Sort(ids)
++			want := slices.Sorted(slices.Values(tc.want))
++			if !slices.Equal(ids, want) {
++				t.Errorf("the commits are %v, want %v", ids, want)
++			}
++		})
++	}
++}
+diff --git a/internal/hub/branchhealth.go b/internal/hub/branchhealth.go
+index 9cc4fb8e..dfcae079 100644
+--- a/internal/hub/branchhealth.go
++++ b/internal/hub/branchhealth.go
+@@ -18,7 +18,7 @@ const branchHealthHook = "branch-health"
+ // after landing: their schema, their routes, whose scope, binding and
+ // access the shared checks decide, and the component, bound in a start hook
+ // to the store, to the workspace records, to the workspaces' repositories,
+-// to the hub's event log and to its clock. The teardown of a workspace
++// to the change component, to the hub's event log and to its clock. The teardown of a workspace
+ // deletes its results and states in the delete's transaction
+ // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
+ //
+@@ -35,7 +35,7 @@ func composeBranchHealth(c *Composition) {
+ 	c.AddStartHook(branchHealthHook, func(_ context.Context, rt *Runtime) error {
+ 		git := gitFor(c.env)
+ 		d := branchhealth.Deps{
+-			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Events: c.events, Now: rt.Now,
++			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Changes: c.changes, Events: c.events, Now: rt.Now,
+ 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
+ 				return git.Open(ctx, c.workspaces.RepoPath(slug))
+ 			},

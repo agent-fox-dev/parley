@@ -33,6 +33,9 @@ func (c *Component) Routes() []server.Route {
 	}, {
 		Method: http.MethodGet, Pattern: "/workspaces/:slug/commits/:sha/checks", Scope: "changes:read",
 		Marks: read, Handler: c.getChecks,
+	}, {
+		Method: http.MethodGet, Pattern: "/workspaces/:slug/branch-health", Scope: "changes:read",
+		Marks: read, Handler: c.getHealth,
 	}}
 }
 
@@ -229,4 +232,48 @@ func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
 		items = append(items, resultOf(s))
 	}
 	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Branch, r.Name} })
+}
+
+// getHealth answers the states of the branches of a workspace, one per
+// branch and rule for after landing that is about it, by branch and the
+// rule's place in the policy, those of one branch with the parameter
+// branch. Only the states of the page are computed.
+func (c *Component) getHealth(w http.ResponseWriter, r *http.Request) error {
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	var after place
+	more, err := page.After(&after)
+	if err != nil {
+		return err
+	}
+	ctx, slug, q := r.Context(), server.Param(r, "slug"), c.deps.Store.Main()
+	s, err := c.survey(ctx, q, slug, r.URL.Query().Get("branch"))
+	if err != nil {
+		return err
+	}
+	places := s.places
+	if more {
+		places = places[sort.Search(len(places), func(i int) bool {
+			return places[i].Branch > after.Branch || places[i].Branch == after.Branch && places[i].Index > after.Index
+		}):]
+	}
+	places = places[:min(len(places), page.Limit+1)]
+	states, err := c.states(ctx, q, slug, s, places)
+	if err != nil {
+		return err
+	}
+	items := make([]placed, 0, len(states))
+	for i, st := range states {
+		items = append(items, placed{st, places[i]})
+	}
+	return server.WritePage(w, page, items, func(p placed) any { return p.at })
+}
+
+// placed is a state with its place in the list, which the cursor after it
+// names and the answer does not show.
+type placed struct {
+	State
+	at place
 }

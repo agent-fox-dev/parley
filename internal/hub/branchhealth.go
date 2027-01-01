@@ -18,7 +18,7 @@ const branchHealthHook = "branch-health"
 // after landing: their schema, their routes, whose scope, binding and
 // access the shared checks decide, and the component, bound in a start hook
 // to the store, to the workspace records, to the workspaces' repositories,
-// to the hub's event log and to its clock. The teardown of a workspace
+// to the change component, to the hub's event log and to its clock. The teardown of a workspace
 // deletes its results and states in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
 //
@@ -35,7 +35,7 @@ func composeBranchHealth(c *Composition) {
 	c.AddStartHook(branchHealthHook, func(_ context.Context, rt *Runtime) error {
 		git := gitFor(c.env)
 		d := branchhealth.Deps{
-			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Events: c.events, Now: rt.Now,
+			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Changes: c.changes, Events: c.events, Now: rt.Now,
 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
 				return git.Open(ctx, c.workspaces.RepoPath(slug))
 			},
