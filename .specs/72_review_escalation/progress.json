@@ -3,7 +3,7 @@
   "spec_id": "72",
   "spec_name": "review_escalation",
   "schema_version": 3,
-  "updated_at": "2027-01-01T09:52:25Z",
+  "updated_at": "2027-01-01T09:58:38Z",
   "activation": {
     "profile": "full",
     "intent_hash": "bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489",
@@ -541,7 +541,119 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "started_from": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_ARebaseCarriesTheQuestionWithItsAnswer",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_ARebaseCarriesTheQuestionWithItsAnswer",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "no_red": "no verdict is carried to a version with other content, so its questions never were; the test guards that carrying the answers leaves it so",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AVersionWithOtherContentStartsWithoutQuestions",
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AnAnswerOnAnEarlierVersionCountsOnTheCurrentOne",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "internal/policy/carry.go",
+          "sha256": "a0fb31a21e7a00f03b9120df0a40575a0b0fc698c5849ab63fd01ed5f57893f3"
+        },
+        {
+          "path": "internal/policy/escalation_test.go",
+          "sha256": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+        },
+        {
+          "path": "internal/policy/facts.go",
+          "sha256": "6a62e570faf33a404c09dbbdff0156a4d529b725e5f5a2f6b1452518e1765a1e"
+        },
+        {
+          "path": "internal/policy/facts_test.go",
+          "sha256": "4a7fd01ddfbf02831e9532eae028d9ed18ae1eec2ef7d11de7d6111d5a6b0ee3"
+        }
+      ]
     },
     {
       "id": 4,

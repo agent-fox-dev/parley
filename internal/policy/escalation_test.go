@@ -355,3 +355,96 @@ func TestEscalation_RefusesAnswersThatNameNoQuestionOfTheVersion(t *testing.T) {
 		t.Errorf("20 ids of one question are answered %v, want it once", got)
 	}
 }
+
+func TestEscalation_ARebaseCarriesTheQuestionWithItsAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		fresh, answered bool
+		// status is the landing's on the patch-equivalent version 2, and
+		// entry the status of sec there.
+		status, entry string
+		requests      int
+	}{
+		{"an answered question", false, true, change.LandingReady, "approved", 0},
+		{"an open question", false, false, change.LandingPending, "needs_person", 0},
+		{"an answered question under fresh_agents", true, true, change.LandingPending, "pending", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			_, sec := w.agent(t, w.dana, "sec")
+			w.putPolicy(t, fmt.Sprintf(`{"default": {"agents": ["sec"], "approvers": ["owner"], "fresh_agents": %t}}`, tc.fresh))
+			n := w.openPushed(t, "work").number
+			first := w.ask(t, n, sec, "May it?")
+			if tc.answered {
+				w.give(t, n, w.danaKey, answering(approves, first))
+			}
+			seq := w.seq(t)
+			w.record(t, "work", w.rebased(t, "work", map[string]string{"work.txt": "work\n"}), change.KindRebase, w.danaCaller())
+
+			var question string
+			var answers []any
+			for _, v := range w.verdicts(t, n, 2) {
+				if v["verdict"] == "needs_person" {
+					question, _ = v["id"].(string)
+					if v["question"] != "May it?" || v["carried_from"] != 1.0 || question == first {
+						t.Errorf("the carried question is %v, want a copy of it", v)
+					}
+				} else {
+					answers, _ = v["answers"].([]any)
+				}
+			}
+			entry := done("sec", tc.entry)
+			if tc.entry == "needs_person" {
+				entry = waiting("sec", question, "May it?")
+			}
+			w.wantAgents(t, "after the rebase", n, tc.status, "default", entry)
+			if tc.answered && !reflect.DeepEqual(answers, []any{question}) {
+				t.Errorf("the carried approval answers %v, want the carried question %s", answers, question)
+			}
+			if got := w.requests(t, seq); len(got) != tc.requests {
+				t.Errorf("%d review requests were written for version 2, want %d", len(got), tc.requests)
+			}
+			if !tc.answered {
+				w.give(t, n, w.danaKey, answering(approves, question))
+				w.wantAgents(t, "after the answer on version 2", n, change.LandingReady, "default", done("sec", "approved"))
+			}
+		})
+	}
+}
+
+func TestEscalation_AVersionWithOtherContentStartsWithoutQuestions(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"], "approvers": ["owner"]}}`)
+	n := w.openPushed(t, "work").number
+	w.give(t, n, w.danaKey, answering(approves, w.ask(t, n, sec, "May it?")))
+	w.edited(t, "work", "other.txt")
+	w.wantAgents(t, "after the edit", n, change.LandingPending, "default", done("sec", "pending"))
+	if got := w.verdicts(t, n, 2); len(got) != 0 {
+		t.Errorf("version 2 has the verdicts %v, want none", got)
+	}
+}
+
+func TestEscalation_AnAnswerOnAnEarlierVersionCountsOnTheCurrentOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	_, rev := w.agent(t, w.dana, "rev")
+	w.putPolicy(t, `{"default": {"agents": ["sec", "rev"], "approvers": ["owner"]}}`)
+	n := w.openPushed(t, "work").number
+	secs, revs := w.ask(t, n, sec, "May a?"), w.ask(t, n, rev, "May b?")
+	w.record(t, "work", w.rebased(t, "work", map[string]string{"work.txt": "work\n"}), change.KindRebase, w.danaCaller())
+	// rev asks anew on version 2, which the answer to its first question
+	// does not reach.
+	anew := w.ask(t, n, rev, "May b be twice?")
+	body := answering(approves, secs, revs)
+	body["version"] = 1
+	w.give(t, n, w.danaKey, body)
+	w.wantAgents(t, "after the answers on version 1", n, change.LandingPending, "default",
+		done("sec", "approved"), waiting("rev", anew, "May b be twice?"))
+	w.give(t, n, w.danaKey, answering(approves, anew))
+	w.wantAgents(t, "after the answer on version 2", n, change.LandingReady, "default", done("sec", "approved"), done("rev", "approved"))
+}

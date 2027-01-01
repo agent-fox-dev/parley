@@ -22,7 +22,8 @@ func (c *Component) VersionObserver() change.VersionObserver { return carrier{c}
 type carrier struct{ c *Component }
 
 // VersionRecorded copies, in tx, every verdict of the version the new
-// version v is patch-equivalent to onto v, and then evaluates the change's
+// version v is patch-equivalent to onto v, the answers among them pointing
+// at the copies of the questions, and then evaluates the change's
 // landing again, since the change component stored it before telling its
 // observers. The copies write no event: nobody gave them. Any error is
 // returned unchanged, so that the version is not recorded without them.
@@ -41,8 +42,17 @@ func (o carrier) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Chan
 	if err != nil || len(verdicts) == 0 {
 		return err
 	}
-	for _, src := range verdicts {
-		if err := insertVerdict(ctx, tx, carriedTo(src, v.Number, src.origin())); err != nil {
+	copies := make([]storedVerdict, len(verdicts))
+	for i, src := range verdicts {
+		copies[i] = carriedTo(src, v.Number, src.origin())
+		if err := insertVerdict(ctx, tx, copies[i]); err != nil {
+			return err
+		}
+	}
+	// A question may come after the approval that answers it.
+	for _, copied := range copies {
+		copied.Answers = carriedAnswers(copied.Answers, verdicts, copies)
+		if err := insertAnswers(ctx, tx, copied); err != nil {
 			return err
 		}
 	}
@@ -55,7 +65,9 @@ func (o carrier) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Chan
 // current version current, in place of the verdict v's user had on each,
 // when current reaches v's version through patch_equivalent_to: v still
 // applies to each of them, and a land of any of them is judged with that
-// version's own verdicts, so none may keep a copy v replaced.
+// version's own verdicts, so none may keep a copy v replaced. What v
+// answers it answers on each version that still has the question's copy: an
+// agent that asked anew there has not been answered.
 func (c *Component) carryForward(ctx context.Context, tx *sql.Tx, v storedVerdict, current int64) error {
 	if v.Version == current {
 		return nil
@@ -69,12 +81,47 @@ func (c *Component) carryForward(ctx context.Context, tx *sql.Tx, v storedVerdic
 	if i < 0 {
 		return nil
 	}
+	var asked []storedVerdict
+	if len(v.Answers) > 0 {
+		if asked, err = readVerdicts(ctx, tx, v.Workspace, v.Number, verdictFilter{Version: v.Version}); err != nil {
+			return err
+		}
+	}
 	for _, n := range chain[:i] {
-		if _, _, err := replaceVerdict(ctx, tx, carriedTo(v, n, v.origin())); err != nil {
+		copied := carriedTo(v, n, v.origin())
+		if len(v.Answers) > 0 {
+			there, err := readVerdicts(ctx, tx, v.Workspace, v.Number, verdictFilter{Version: n})
+			if err != nil {
+				return err
+			}
+			copied.Answers = carriedAnswers(v.Answers, asked, there)
+		}
+		if _, _, err := replaceVerdict(ctx, tx, copied); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// carriedAnswers is answers, ids of questions among the verdicts from of
+// one version, as the ids of their copies among the verdicts to of another:
+// the question its agent gave at the same instant on the same version. One
+// without a copy is left out.
+func carriedAnswers(answers []string, from, to []storedVerdict) []string {
+	var out []string
+	for _, id := range answers {
+		i := slices.IndexFunc(from, func(v storedVerdict) bool { return v.ID == id })
+		if i < 0 {
+			continue
+		}
+		q := from[i]
+		if j := slices.IndexFunc(to, func(v storedVerdict) bool {
+			return v.Question != nil && v.UserID == q.UserID && v.origin() == q.origin() && v.CreatedAt.Equal(q.CreatedAt)
+		}); j >= 0 {
+			out = append(out, to[j].ID)
+		}
+	}
+	return out
 }
 
 // origin is the version v was first given on: the one it was carried
@@ -88,9 +135,10 @@ func (v storedVerdict) origin() int64 {
 
 // carriedTo is a copy of v on version version of its change, carried from
 // version from: a verdict of its own, with a new id, that keeps what v's
-// user gave, with what credential and when.
+// user gave, with what credential and when. Its answers still name the
+// questions of v's version (carriedAnswers).
 func carriedTo(v storedVerdict, version, from int64) storedVerdict {
-	v.ID, v.Version, v.CarriedFrom, v.Answers = uuid.NewV4().String(), version, &from, nil
+	v.ID, v.Version, v.CarriedFrom = uuid.NewV4().String(), version, &from
 	return v
 }
 
