@@ -47,6 +47,24 @@ type storedVerdict struct {
 	CreatedAt   time.Time
 	Question    *string
 	Answers     []string
+	// Reviewer is what the agent said about itself.
+	Reviewer reviewer
+}
+
+// reviewer is what an agent says about itself with a verdict, each nil for
+// nothing said. The hub cannot check any of it.
+type reviewer struct {
+	Config *string `json:"config"`
+	Model  *string `json:"model"`
+	URL    *string `json:"url"`
+}
+
+// said is r as the routes answer it, nil when it says nothing.
+func (r reviewer) said() *reviewer {
+	if r == (reviewer{}) {
+		return nil
+	}
+	return &r
 }
 
 // counting is what the counting rule knows of the verdict, but for the
@@ -57,7 +75,8 @@ func (v storedVerdict) counting() verdict {
 
 // approval is a verdict as the routes answer it: by is the credential's
 // type with its user, and counts_for the rules of the requirements it
-// counts toward, never null. Question is null but for needs_person.
+// counts toward, never null. Question is null but for needs_person, and Reviewer
+// where its agent said nothing about itself.
 type approval struct {
 	ID          string       `json:"id"`
 	Change      int64        `json:"change"`
@@ -70,6 +89,7 @@ type approval struct {
 	CreatedAt   timefmt.Time `json:"created_at"`
 	Question    *string      `json:"question"`
 	Answers     []string     `json:"answers"`
+	Reviewer    *reviewer    `json:"reviewer"`
 }
 
 // approvalOf is v as the routes answer it, counting toward the rules
@@ -85,7 +105,7 @@ func approvalOf(v storedVerdict, countsFor []string) approval {
 		ID: v.ID, Change: v.Number, Version: v.Version, Verdict: v.Verdict, Comment: v.Comment,
 		By:        Writer{ActorType: v.Credential.Type, ActorID: new(v.UserID), Username: new(v.Username)},
 		CountsFor: countsFor, CarriedFrom: v.CarriedFrom, CreatedAt: timefmt.Time(v.CreatedAt),
-		Question: v.Question, Answers: v.Answers,
+		Question: v.Question, Answers: v.Answers, Reviewer: v.Reviewer.said(),
 	}
 }
 
@@ -133,16 +153,18 @@ func insertAnswers(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 // insertVerdict stores v in tx, without what it answers (insertAnswers).
 func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
-(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question,
+reviewer_config, reviewer_model, reviewer_url)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID, v.Workspace, v.Number, v.Version, v.UserID, v.Username, v.Credential.Type, v.Credential.ID,
-		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question)
+		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question,
+		v.Reviewer.Config, v.Reviewer.Model, v.Reviewer.URL)
 	return err
 }
 
 // verdictColumns are the columns scanVerdict reads, in its order.
 const verdictColumns = `id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
-verdict, comment, carried_from, created_at, question`
+verdict, comment, carried_from, created_at, question, reviewer_config, reviewer_model, reviewer_url`
 
 // verdictSeconds is created_at, stored in nanoseconds, at the resolution
 // the approval object shows it, so that the list's order is the order of
@@ -256,7 +278,8 @@ func scanVerdict(row interface{ Scan(...any) error }) (storedVerdict, error) {
 		created int64
 	)
 	if err := row.Scan(&v.ID, &v.Workspace, &v.Number, &v.Version, &v.UserID, &v.Username, &v.Credential.Type,
-		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question); err != nil {
+		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question,
+		&v.Reviewer.Config, &v.Reviewer.Model, &v.Reviewer.URL); err != nil {
 		return storedVerdict{}, err
 	}
 	v.CreatedAt = time.Unix(0, created).UTC()

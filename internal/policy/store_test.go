@@ -19,7 +19,7 @@ import (
 // component.
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
+	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep)
 }
 
 // openStoreIn opens the store of the directory dir with steps.

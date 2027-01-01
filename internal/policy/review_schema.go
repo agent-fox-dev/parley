@@ -136,3 +136,17 @@ FROM change_approvals`,
 		return nil
 	},
 }
+
+// ReviewerStep adds what an agent says about itself with a verdict: its
+// configuration, its model and where its run is shown, each null where it
+// said nothing, as for every verdict stored before.
+var ReviewerStep = store.Step{
+	Name:   "change_approvals_reviewer",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE change_approvals ADD COLUMN reviewer_config TEXT;
+ALTER TABLE change_approvals ADD COLUMN reviewer_model TEXT;
+ALTER TABLE change_approvals ADD COLUMN reviewer_url TEXT;`)
+		return err
+	},
+}

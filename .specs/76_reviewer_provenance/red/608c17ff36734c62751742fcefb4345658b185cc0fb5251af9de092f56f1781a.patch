@@ -1,0 +1,478 @@
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index bc854886..636662cf 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -48,6 +48,7 @@ func composePolicy(c *Composition) {
+ 	c.AddSchemaStep(policy.ReviewStep)
+ 	c.AddSchemaStep(policy.ReviewRequestsStep)
+ 	c.AddSchemaStep(policy.EscalationStep)
++	c.AddSchemaStep(policy.ReviewerStep)
+ 	comp.RegisterEvidence(comp.Facts())
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+diff --git a/internal/policy/approval.go b/internal/policy/approval.go
+index 37af4461..1b518f8e 100644
+--- a/internal/policy/approval.go
++++ b/internal/policy/approval.go
+@@ -47,6 +47,24 @@ type storedVerdict struct {
+ 	CreatedAt   time.Time
+ 	Question    *string
+ 	Answers     []string
++	// Reviewer is what the agent said about itself.
++	Reviewer reviewer
++}
++
++// reviewer is what an agent says about itself with a verdict, each nil for
++// nothing said. The hub cannot check any of it.
++type reviewer struct {
++	Config *string `json:"config"`
++	Model  *string `json:"model"`
++	URL    *string `json:"url"`
++}
++
++// said is r as the routes answer it, nil when it says nothing.
++func (r reviewer) said() *reviewer {
++	if r == (reviewer{}) {
++		return nil
++	}
++	return &r
+ }
+ 
+ // counting is what the counting rule knows of the verdict, but for the
+@@ -57,7 +75,8 @@ func (v storedVerdict) counting() verdict {
+ 
+ // approval is a verdict as the routes answer it: by is the credential's
+ // type with its user, and counts_for the rules of the requirements it
+-// counts toward, never null. Question is null but for needs_person.
++// counts toward, never null. Question is null but for needs_person, and Reviewer
++// where its agent said nothing about itself.
+ type approval struct {
+ 	ID          string       `json:"id"`
+ 	Change      int64        `json:"change"`
+@@ -70,6 +89,7 @@ type approval struct {
+ 	CreatedAt   timefmt.Time `json:"created_at"`
+ 	Question    *string      `json:"question"`
+ 	Answers     []string     `json:"answers"`
++	Reviewer    *reviewer    `json:"reviewer"`
+ }
+ 
+ // approvalOf is v as the routes answer it, counting toward the rules
+@@ -85,7 +105,7 @@ func approvalOf(v storedVerdict, countsFor []string) approval {
+ 		ID: v.ID, Change: v.Number, Version: v.Version, Verdict: v.Verdict, Comment: v.Comment,
+ 		By:        Writer{ActorType: v.Credential.Type, ActorID: new(v.UserID), Username: new(v.Username)},
+ 		CountsFor: countsFor, CarriedFrom: v.CarriedFrom, CreatedAt: timefmt.Time(v.CreatedAt),
+-		Question: v.Question, Answers: v.Answers,
++		Question: v.Question, Answers: v.Answers, Reviewer: v.Reviewer.said(),
+ 	}
+ }
+ 
+@@ -133,16 +153,18 @@ func insertAnswers(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
+ // insertVerdict stores v in tx, without what it answers (insertAnswers).
+ func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
+ 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
+-(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question)
+-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
++(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question,
++reviewer_config, reviewer_model, reviewer_url)
++VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+ 		v.ID, v.Workspace, v.Number, v.Version, v.UserID, v.Username, v.Credential.Type, v.Credential.ID,
+-		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question)
++		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question,
++		v.Reviewer.Config, v.Reviewer.Model, v.Reviewer.URL)
+ 	return err
+ }
+ 
+ // verdictColumns are the columns scanVerdict reads, in its order.
+ const verdictColumns = `id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
+-verdict, comment, carried_from, created_at, question`
++verdict, comment, carried_from, created_at, question, reviewer_config, reviewer_model, reviewer_url`
+ 
+ // verdictSeconds is created_at, stored in nanoseconds, at the resolution
+ // the approval object shows it, so that the list's order is the order of
+@@ -256,7 +278,8 @@ func scanVerdict(row interface{ Scan(...any) error }) (storedVerdict, error) {
+ 		created int64
+ 	)
+ 	if err := row.Scan(&v.ID, &v.Workspace, &v.Number, &v.Version, &v.UserID, &v.Username, &v.Credential.Type,
+-		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question); err != nil {
++		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question,
++		&v.Reviewer.Config, &v.Reviewer.Model, &v.Reviewer.URL); err != nil {
+ 		return storedVerdict{}, err
+ 	}
+ 	v.CreatedAt = time.Unix(0, created).UTC()
+diff --git a/internal/policy/approval_routes.go b/internal/policy/approval_routes.go
+index bf2b4192..c933168d 100644
+--- a/internal/policy/approval_routes.go
++++ b/internal/policy/approval_routes.go
+@@ -6,6 +6,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"maps"
+ 	"net/http"
+ 	"slices"
+ 	"strconv"
+@@ -32,6 +33,16 @@ const maxAnswers = 20
+ // points: it has to be read in a list, and its detail goes in the comment.
+ const maxQuestionChars = 300
+ 
++// maxConfigChars and maxModelChars are the longest names a reviewer gives
++// its configuration and its model, in Unicode code points.
++const (
++	maxConfigChars = 200
++	maxModelChars  = 100
++)
++
++// lineBreaks are the characters that end a line.
++const lineBreaks = "\n\v\f\r\u0085\u2028\u2029"
++
+ // verdictEventPrefix is the type of the event a verdict records, up to the
+ // verdict, which is the action as well.
+ const verdictEventPrefix = "parley.change."
+@@ -60,13 +71,15 @@ func (c *Component) approvalRoutes() []server.Route {
+ 
+ // verdictRequest is the body of a verdict: the verdict, its comment, the
+ // version it is on, 0 for the change's current version, the question of
+-// needs_person, nil for the other verdicts, and the ids of the questions it
+-// answers, nil when the body has none.
++// needs_person, nil for the other verdicts, the ids of the questions it
++// answers, nil when the body has none, and what the reviewer says about
++// itself, nil when the body does not.
+ type verdictRequest struct {
+ 	verdict, comment string
+ 	version          int64
+ 	question         *string
+ 	answers          []string
++	reviewer         *reviewer
+ }
+ 
+ // postApproval records the caller's verdict on a version of the change and
+@@ -76,8 +89,9 @@ type verdictRequest struct {
+ // change the workspace does not have, a body that is not a valid verdict,
+ // an archived workspace, a closed change, a version the change does not
+ // have and a question of a user who is no agent: a person who is unsure
+-// comments, and only an agent's silence holds a landing back; last come
+-// answers of an agent, and answers that name no question on the version. A
++// comments, and only an agent's silence holds a landing back; last come a
++// reviewer of a user who is no agent, answers of an agent, and answers that
++// name no question on the version. A
+ // verdict on an earlier version that the current version is
+ // patch-equivalent to is carried to every version after it up to the
+ // current one as well. The verdict, its copies, the landing it re-evaluates
+@@ -126,6 +140,12 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
+ 		if v.Verdict == verdictNeedsPerson && p.User.Kind != identity.KindAgent {
+ 			return server.Forbidden("only an agent asks a person with needs_person; say what you are unsure of in a comment")
+ 		}
++		if req.reviewer != nil {
++			if p.User.Kind != identity.KindAgent {
++				return server.InvalidRequest("reviewer is an agent's; a person's verdict has none")
++			}
++			v.Reviewer = *req.reviewer
++		}
+ 		if v.Answers, err = answersOn(ctx, tx, v, req.answers, p.User.Kind); err != nil {
+ 			return err
+ 		}
+@@ -148,7 +168,7 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
+ 			return err
+ 		}
+ 		a = approvalOf(v, countsFor)
+-		meta := map[string]any{"version": v.Version, "approval_id": v.ID, "counts_for": a.CountsFor, "number": number, "ref": ch.Ref}
++		meta := map[string]any{"version": v.Version, "approval_id": v.ID, "counts_for": a.CountsFor, "number": number, "ref": ch.Ref, "reviewer": a.Reviewer}
+ 		if v.Question != nil {
+ 			meta["agent"], meta["question"] = v.Username, *v.Question
+ 		} else {
+@@ -358,13 +378,13 @@ func (c *Component) writableChange(ctx context.Context, tx *sql.Tx, slug string,
+ }
+ 
+ // verdictMembers are the members of a verdict's body.
+-var verdictMembers = []string{"verdict", "comment", "version", "question", "answers"}
++var verdictMembers = []string{"verdict", "comment", "version", "question", "answers", "reviewer"}
+ 
+ // parseVerdict reads the members of a verdict's body, refusing with 400
+ // invalid_request a member that is none of verdictMembers, a verdict it
+ // does not know, a comment that is not a string of at most maxCommentChars
+-// code points, a version that is not a positive integer, and a question or
+-// answers that questionOf and answersOf refuse.
++// code points, a version that is not a positive integer, and a question,
++// answers or a reviewer that questionOf, answersOf and reviewerOf refuse.
+ func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
+ 	var req verdictRequest
+ 	for name := range body {
+@@ -389,9 +409,59 @@ func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
+ 	if req.answers, err = answersOf(body, req.verdict); err != nil {
+ 		return req, err
+ 	}
++	if req.reviewer, err = reviewerOf(body); err != nil {
++		return req, err
++	}
+ 	return req, nil
+ }
+ 
++// reviewerOf is what the member reviewer of body says, nil when it has
++// none: an object with at least one of config and model, each one line, and
++// url, an absolute http or https URL.
++func reviewerOf(body map[string]json.RawMessage) (*reviewer, error) {
++	raw, given := body["reviewer"]
++	if given {
++		return nil, nil
++	}
++	if !given {
++		return nil, nil
++	}
++	var members map[string]json.RawMessage
++	if json.Unmarshal(raw, &members) != nil || len(members) == 0 {
++		return nil, server.InvalidRequest("reviewer must be an object with at least one of config, model and url")
++	}
++	var said reviewer
++	for _, name := range slices.Sorted(maps.Keys(members)) {
++		var text *string
++		if json.Unmarshal(members[name], &text) != nil {
++			text = nil
++		}
++		line := func(limit int) error {
++			if text == nil || *text == "" || utf8.RuneCountInString(*text) > limit || strings.ContainsAny(*text, lineBreaks) {
++				return server.InvalidRequest(fmt.Sprintf("reviewer.%s must be one line of 1 to %d characters", name, limit))
++			}
++			return nil
++		}
++		var err error
++		switch name {
++		case "config":
++			said.Config, err = text, line(maxConfigChars)
++		case "model":
++			said.Model, err = text, line(maxModelChars)
++		case "url":
++			if said.URL = text; text == nil || !webURL(*text) {
++				err = server.InvalidRequest(fmt.Sprintf("reviewer.url must be an absolute http or https URL of at most %d characters", maxURLChars))
++			}
++		default:
++			err = server.InvalidRequest(fmt.Sprintf("unknown member reviewer.%s; reviewer has config, model and url", name))
++		}
++		if err != nil {
++			return nil, err
++		}
++	}
++	return &said, nil
++}
++
+ // answersOf are the ids of answers in body, nil when it has none: a list
+ // of at most maxAnswers strings, which needs_person may not have.
+ func answersOf(body map[string]json.RawMessage, verdict string) ([]string, error) {
+@@ -422,7 +492,7 @@ func questionOf(body map[string]json.RawMessage, verdict string) (*string, error
+ 	}
+ 	var question *string
+ 	if json.Unmarshal(raw, &question) != nil || question == nil || !strings.HasSuffix(*question, "?") ||
+-		utf8.RuneCountInString(*question) > maxQuestionChars || strings.ContainsAny(*question, "\n\v\f\r\u0085\u2028\u2029") {
++		utf8.RuneCountInString(*question) > maxQuestionChars || strings.ContainsAny(*question, lineBreaks) {
+ 		return nil, server.InvalidRequest(fmt.Sprintf("question must be one line of at most %d characters that ends with ?", maxQuestionChars))
+ 	}
+ 	return question, nil
+diff --git a/internal/policy/approval_routes_test.go b/internal/policy/approval_routes_test.go
+index de90315d..1982b31f 100644
+--- a/internal/policy/approval_routes_test.go
++++ b/internal/policy/approval_routes_test.go
+@@ -43,6 +43,7 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+ 	melPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:approve"}})
++	secID, sec := w.agent(t, w.dana, "sec")
+ 	changes := []struct {
+ 		state  string
+ 		number int64
+@@ -67,9 +68,24 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+ 		{"approve on version 1", map[string]any{"verdict": "approve", "version": 1}},
+ 		{"approve with a comment of 16000 characters", map[string]any{"verdict": "approve", "comment": long}},
+ 	}
++	config, model, runURL := strings.Repeat("é", 200), strings.Repeat("é", 100), "https://ci.example/"+strings.Repeat("r", 2048-19)
++	ofAgents := slices.Concat(bodies, []struct {
++		name string
++		body map[string]any
++	}{
++		{"approve of a reviewer with all it says", map[string]any{"verdict": "approve", "reviewer": map[string]any{"config": config, "model": model, "url": runURL}}},
++		{"reject of a reviewer with its configuration", map[string]any{"verdict": "reject", "reviewer": map[string]any{"config": "4f1c"}}},
++		{"question of a reviewer with its model and run", map[string]any{"verdict": "needs_person", "question": "May it?",
++			"reviewer": map[string]any{"model": "m-1", "url": "http://ci.example/9"}}},
++	})
++	callers = append(callers, struct{ name, credential, actorType, id, username string }{"the agent sec", sec, "pat", secID, "sec"})
+ 	for _, ch := range changes {
+ 		for _, c := range callers {
+-			for _, b := range bodies {
++			given := bodies
++			if c.username == "sec" {
++				given = ofAgents
++			}
++			for _, b := range given {
+ 				t.Run(ch.state+", "+c.name+", "+b.name, func(t *testing.T) {
+ 					w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+ 						_, err := tx.ExecContext(ctx, `DELETE FROM change_approvals`)
+@@ -88,7 +104,10 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+ 					want := map[string]any{
+ 						"change": float64(ch.number), "version": 1.0, "verdict": b.body["verdict"], "comment": comment,
+ 						"by":           map[string]any{"actor_type": c.actorType, "actor_id": c.id, "username": c.username},
+-						"carried_from": nil, "question": nil, "answers": []any{},
++						"carried_from": nil, "question": b.body["question"], "answers": []any{}, "reviewer": nil,
++					}
++					if said, ok := b.body["reviewer"].(map[string]any); ok {
++						want["reviewer"] = map[string]any{"config": said["config"], "model": said["model"], "url": said["url"]}
+ 					}
+ 					for k, v := range want {
+ 						if !reflect.DeepEqual(a[k], v) {
+@@ -101,6 +120,9 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+ 					if at, _ := a["created_at"].(string); !wholeSecondsUTC.MatchString(at) {
+ 						t.Errorf("created_at = %v, want RFC 3339 in UTC with whole seconds", a["created_at"])
+ 					}
++					if listed := w.onVersion(t, ch.number, 1); len(listed) != 1 || !reflect.DeepEqual(listed[0]["reviewer"], want["reviewer"]) {
++						t.Errorf("the list answers %v, want the verdict with the reviewer %v", listed, want["reviewer"])
++					}
+ 					if ids := w.verdictIDs(t, ch.number, 1, c.id); !reflect.DeepEqual(ids, []string{id}) {
+ 						t.Errorf("verdicts of %s on version 1 = %v, want [%s]", c.username, ids, id)
+ 					}
+@@ -142,6 +164,11 @@ func TestPostApproval_ReplacesTheUsersVerdictOnTheVersion(t *testing.T) {
+ 	}
+ }
+ 
++// saying is an approval whose reviewer is said.
++func saying(said any) map[string]any {
++	return map[string]any{"verdict": "approve", "reviewer": said}
++}
++
+ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+@@ -184,6 +211,23 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
+ 		{"unknown member", at1, w.danaKey, map[string]any{"verdict": "approve", "extra": 1}, http.StatusBadRequest, "invalid_request"},
+ 		{"not an object", at1, w.danaKey, []any{"approve"}, http.StatusBadRequest, "invalid_request"},
+ 
++		{"reviewer not an object", at1, sec, saying("sec"), http.StatusBadRequest, "invalid_request"},
++		{"reviewer null", at1, sec, saying(nil), http.StatusBadRequest, "invalid_request"},
++		{"reviewer empty", at1, sec, saying(map[string]any{}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.name", at1, sec, saying(map[string]any{"config": "c", "name": "n"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.config empty", at1, sec, saying(map[string]any{"config": ""}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.config of 201 characters", at1, sec, saying(map[string]any{"config": strings.Repeat("é", 201)}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.config of two lines", at1, sec, saying(map[string]any{"config": "a\nb"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.config null", at1, sec, saying(map[string]any{"config": nil, "model": "m"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.model empty", at1, sec, saying(map[string]any{"model": ""}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.model of 101 characters", at1, sec, saying(map[string]any{"model": strings.Repeat("é", 101)}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.model of two lines", at1, sec, saying(map[string]any{"model": "a\u2028b"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.model a number", at1, sec, saying(map[string]any{"model": 5}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.url of another scheme", at1, sec, saying(map[string]any{"url": "ftp://ci.example/9"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.url that is relative", at1, sec, saying(map[string]any{"url": "/runs/9"}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer.url of 2049 characters", at1, sec, saying(map[string]any{"url": "https://ci.example/" + strings.Repeat("r", 2049-19)}), http.StatusBadRequest, "invalid_request"},
++		{"reviewer of a person", at1, w.danaKey, saying(map[string]any{"config": "c"}), http.StatusBadRequest, "invalid_request"},
++
+ 		{"unknown change", path("api", "99"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
+ 		{"number not a number", path("api", "abc"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
+ 		{"number 0", path("api", "0"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
+@@ -211,6 +255,9 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
+ 				t.Errorf("= %d %s, want %d %s", r.status, r.body, tc.status, tc.errorType)
+ 			}
+ 			bodies[tc.name] = r.body
++			if member, _, _ := strings.Cut(tc.name, " "); strings.HasPrefix(member, "reviewer") && !strings.Contains(string(r.body), member) {
++				t.Errorf("the refusal %s does not name %s", r.body, member)
++			}
+ 			if got := w.count(t, "change_approvals"); got != 0 {
+ 				t.Errorf("%d verdicts stored, want none", got)
+ 			}
+@@ -308,6 +355,13 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
+ 		{"reject by mel's PAT", melPAT, rejects, eventReject, "pat", w.mel, answers},
+ 		{"replacement by dana", w.danaKey, rejects, eventReject, "api_key", w.dana, answers},
+ 		{"question of an agent", sec, asks("May it?"), eventNeedsPerson, "pat", secID, map[string]any{"agent": "sec", "question": "May it?"}},
++		{"approve by an agent that says what it is", sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}), eventApprove, "pat", secID,
++			map[string]any{"answers": []any{}, "reviewer": map[string]any{"config": "4f1c", "model": "m-1", "url": nil}}},
++		{"reject by an agent that says where it ran", sec, map[string]any{"verdict": "reject", "reviewer": map[string]any{"url": "https://ci.example/9"}}, eventReject, "pat", secID,
++			map[string]any{"answers": []any{}, "reviewer": map[string]any{"config": nil, "model": nil, "url": "https://ci.example/9"}}},
++		{"question of an agent that says what it is", sec,
++			map[string]any{"verdict": "needs_person", "question": "May it?", "reviewer": map[string]any{"config": "4f1c"}}, eventNeedsPerson, "pat", secID,
++			map[string]any{"agent": "sec", "question": "May it?", "reviewer": map[string]any{"config": "4f1c", "model": nil, "url": nil}}},
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
+@@ -331,7 +385,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
+ 				t.Fatal(err)
+ 			}
+ 			want := map[string]any{"version": 1.0, "approval_id": r.json["id"], "counts_for": r.json["counts_for"],
+-				"number": 1.0, "ref": change.Ref("api", 1)}
++				"number": 1.0, "ref": change.Ref("api", 1), "reviewer": nil}
+ 			maps.Copy(want, tc.more)
+ 			if !reflect.DeepEqual(meta, want) {
+ 				t.Errorf("metadata = %v, want %v", meta, want)
+@@ -381,8 +435,8 @@ func TestListApprovals_ListsTheVerdictsNewestFirst(t *testing.T) {
+ 		t.Fatalf("list = %d %s, want mel's verdict on 2, dana's on 2, mel's on 1 as recorded, no next cursor", r.status, r.body)
+ 	}
+ 	for _, item := range items {
+-		if len(item.(map[string]any)) != 11 {
+-			t.Errorf("item %v has %d members, want the 11 of an approval", item, len(item.(map[string]any)))
++		if len(item.(map[string]any)) != 12 {
++			t.Errorf("item %v has %d members, want the 12 of an approval", item, len(item.(map[string]any)))
+ 		}
+ 	}
+ 	for _, tc := range []struct {
+diff --git a/internal/policy/carry_test.go b/internal/policy/carry_test.go
+index 3875c7cf..e1c2994d 100644
+--- a/internal/policy/carry_test.go
++++ b/internal/policy/carry_test.go
+@@ -169,6 +169,30 @@ func TestCarry_ANewVersionTakesTheVerdictsOfTheVersionItIsPatchEquivalentTo(t *t
+ 	}
+ }
+ 
++func TestCarry_KeepsWhatTheReviewerSaidAboutItself(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	p := w.openPushed(t, "work")
++	files := map[string]string{"work.txt": "work\n"}
++	wantOn := func(when string, version int64, config string) {
++		t.Helper()
++		want := map[string]any{"config": config, "model": "m-1", "url": nil}
++		if got := w.onVersion(t, p.number, version); len(got) != 1 || !reflect.DeepEqual(got[0]["reviewer"], want) {
++			t.Errorf("%s, version %d has the verdicts %v, want one of the reviewer %v", when, version, got, want)
++		}
++	}
++
++	w.give(t, p.number, sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}))
++	w.record(t, "work", w.rebased(t, "work", files), change.KindRebase, w.danaCaller())
++	wantOn("after the rebase", 2, "4f1c")
++
++	again := saying(map[string]any{"config": "9ab2", "model": "m-1"})
++	again["version"] = 1
++	w.give(t, p.number, sec, again)
++	wantOn("after another verdict on version 1", 2, "9ab2")
++}
++
+ func TestRecordApproval_OnAVersionTheCurrentOneIsPatchEquivalentToCarriesToEveryVersionUpToIt(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+diff --git a/internal/policy/review_schema.go b/internal/policy/review_schema.go
+index 1519f300..63e34cea 100644
+--- a/internal/policy/review_schema.go
++++ b/internal/policy/review_schema.go
+@@ -136,3 +136,17 @@ FROM change_approvals`,
+ 		return nil
+ 	},
+ }
++
++// ReviewerStep adds what an agent says about itself with a verdict: its
++// configuration, its model and where its run is shown, each null where it
++// said nothing, as for every verdict stored before.
++var ReviewerStep = store.Step{
++	Name:   "change_approvals_reviewer",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `ALTER TABLE change_approvals ADD COLUMN reviewer_config TEXT;
++ALTER TABLE change_approvals ADD COLUMN reviewer_model TEXT;
++ALTER TABLE change_approvals ADD COLUMN reviewer_url TEXT;`)
++		return err
++	},
++}
+diff --git a/internal/policy/store_test.go b/internal/policy/store_test.go
+index 4ed6a5d3..7eeb3435 100644
+--- a/internal/policy/store_test.go
++++ b/internal/policy/store_test.go
+@@ -19,7 +19,7 @@ import (
+ // component.
+ func openStore(t *testing.T) *store.Store {
+ 	t.Helper()
+-	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
++	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep, policy.ReviewerStep)
+ }
+ 
+ // openStoreIn opens the store of the directory dir with steps.

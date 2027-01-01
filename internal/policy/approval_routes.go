@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -31,6 +32,16 @@ const maxAnswers = 20
 // maxQuestionChars is the longest question a verdict asks, in Unicode code
 // points: it has to be read in a list, and its detail goes in the comment.
 const maxQuestionChars = 300
+
+// maxConfigChars and maxModelChars are the longest names a reviewer gives
+// its configuration and its model, in Unicode code points.
+const (
+	maxConfigChars = 200
+	maxModelChars  = 100
+)
+
+// lineBreaks are the characters that end a line.
+const lineBreaks = "\n\v\f\r\u0085\u2028\u2029"
 
 // verdictEventPrefix is the type of the event a verdict records, up to the
 // verdict, which is the action as well.
@@ -60,13 +71,15 @@ func (c *Component) approvalRoutes() []server.Route {
 
 // verdictRequest is the body of a verdict: the verdict, its comment, the
 // version it is on, 0 for the change's current version, the question of
-// needs_person, nil for the other verdicts, and the ids of the questions it
-// answers, nil when the body has none.
+// needs_person, nil for the other verdicts, the ids of the questions it
+// answers, nil when the body has none, and what the reviewer says about
+// itself, nil when the body does not.
 type verdictRequest struct {
 	verdict, comment string
 	version          int64
 	question         *string
 	answers          []string
+	reviewer         *reviewer
 }
 
 // postApproval records the caller's verdict on a version of the change and
@@ -76,8 +89,9 @@ type verdictRequest struct {
 // change the workspace does not have, a body that is not a valid verdict,
 // an archived workspace, a closed change, a version the change does not
 // have and a question of a user who is no agent: a person who is unsure
-// comments, and only an agent's silence holds a landing back; last come
-// answers of an agent, and answers that name no question on the version. A
+// comments, and only an agent's silence holds a landing back; last come a
+// reviewer of a user who is no agent, answers of an agent, and answers that
+// name no question on the version. A
 // verdict on an earlier version that the current version is
 // patch-equivalent to is carried to every version after it up to the
 // current one as well. The verdict, its copies, the landing it re-evaluates
@@ -126,6 +140,12 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
 		if v.Verdict == verdictNeedsPerson && p.User.Kind != identity.KindAgent {
 			return server.Forbidden("only an agent asks a person with needs_person; say what you are unsure of in a comment")
 		}
+		if req.reviewer != nil {
+			if p.User.Kind != identity.KindAgent {
+				return server.InvalidRequest("reviewer is an agent's; a person's verdict has none")
+			}
+			v.Reviewer = *req.reviewer
+		}
 		if v.Answers, err = answersOn(ctx, tx, v, req.answers, p.User.Kind); err != nil {
 			return err
 		}
@@ -148,7 +168,7 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		a = approvalOf(v, countsFor)
-		meta := map[string]any{"version": v.Version, "approval_id": v.ID, "counts_for": a.CountsFor, "number": number, "ref": ch.Ref}
+		meta := map[string]any{"version": v.Version, "approval_id": v.ID, "counts_for": a.CountsFor, "number": number, "ref": ch.Ref, "reviewer": a.Reviewer}
 		if v.Question != nil {
 			meta["agent"], meta["question"] = v.Username, *v.Question
 		} else {
@@ -358,13 +378,13 @@ func (c *Component) writableChange(ctx context.Context, tx *sql.Tx, slug string,
 }
 
 // verdictMembers are the members of a verdict's body.
-var verdictMembers = []string{"verdict", "comment", "version", "question", "answers"}
+var verdictMembers = []string{"verdict", "comment", "version", "question", "answers", "reviewer"}
 
 // parseVerdict reads the members of a verdict's body, refusing with 400
 // invalid_request a member that is none of verdictMembers, a verdict it
 // does not know, a comment that is not a string of at most maxCommentChars
-// code points, a version that is not a positive integer, and a question or
-// answers that questionOf and answersOf refuse.
+// code points, a version that is not a positive integer, and a question,
+// answers or a reviewer that questionOf, answersOf and reviewerOf refuse.
 func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
 	var req verdictRequest
 	for name := range body {
@@ -389,7 +409,54 @@ func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
 	if req.answers, err = answersOf(body, req.verdict); err != nil {
 		return req, err
 	}
+	if req.reviewer, err = reviewerOf(body); err != nil {
+		return req, err
+	}
 	return req, nil
+}
+
+// reviewerOf is what the member reviewer of body says, nil when it has
+// none: an object with at least one of config and model, each one line, and
+// url, an absolute http or https URL.
+func reviewerOf(body map[string]json.RawMessage) (*reviewer, error) {
+	raw, given := body["reviewer"]
+	if !given {
+		return nil, nil
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil || len(members) == 0 {
+		return nil, server.InvalidRequest("reviewer must be an object with at least one of config, model and url")
+	}
+	var said reviewer
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		var text *string
+		if json.Unmarshal(members[name], &text) != nil {
+			text = nil
+		}
+		line := func(limit int) error {
+			if text == nil || *text == "" || utf8.RuneCountInString(*text) > limit || strings.ContainsAny(*text, lineBreaks) {
+				return server.InvalidRequest(fmt.Sprintf("reviewer.%s must be one line of 1 to %d characters", name, limit))
+			}
+			return nil
+		}
+		var err error
+		switch name {
+		case "config":
+			said.Config, err = text, line(maxConfigChars)
+		case "model":
+			said.Model, err = text, line(maxModelChars)
+		case "url":
+			if said.URL = text; text == nil || !webURL(*text) {
+				err = server.InvalidRequest(fmt.Sprintf("reviewer.url must be an absolute http or https URL of at most %d characters", maxURLChars))
+			}
+		default:
+			err = server.InvalidRequest(fmt.Sprintf("unknown member reviewer.%s; reviewer has config, model and url", name))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &said, nil
 }
 
 // answersOf are the ids of answers in body, nil when it has none: a list
@@ -422,7 +489,7 @@ func questionOf(body map[string]json.RawMessage, verdict string) (*string, error
 	}
 	var question *string
 	if json.Unmarshal(raw, &question) != nil || question == nil || !strings.HasSuffix(*question, "?") ||
-		utf8.RuneCountInString(*question) > maxQuestionChars || strings.ContainsAny(*question, "\n\v\f\r\u0085\u2028\u2029") {
+		utf8.RuneCountInString(*question) > maxQuestionChars || strings.ContainsAny(*question, lineBreaks) {
 		return nil, server.InvalidRequest(fmt.Sprintf("question must be one line of at most %d characters that ends with ?", maxQuestionChars))
 	}
 	return question, nil

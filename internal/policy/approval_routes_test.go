@@ -43,6 +43,7 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	melPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:approve"}})
+	secID, sec := w.agent(t, w.dana, "sec")
 	changes := []struct {
 		state  string
 		number int64
@@ -67,9 +68,24 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 		{"approve on version 1", map[string]any{"verdict": "approve", "version": 1}},
 		{"approve with a comment of 16000 characters", map[string]any{"verdict": "approve", "comment": long}},
 	}
+	config, model, runURL := strings.Repeat("é", 200), strings.Repeat("é", 100), "https://ci.example/"+strings.Repeat("r", 2048-19)
+	ofAgents := slices.Concat(bodies, []struct {
+		name string
+		body map[string]any
+	}{
+		{"approve of a reviewer with all it says", map[string]any{"verdict": "approve", "reviewer": map[string]any{"config": config, "model": model, "url": runURL}}},
+		{"reject of a reviewer with its configuration", map[string]any{"verdict": "reject", "reviewer": map[string]any{"config": "4f1c"}}},
+		{"question of a reviewer with its model and run", map[string]any{"verdict": "needs_person", "question": "May it?",
+			"reviewer": map[string]any{"model": "m-1", "url": "http://ci.example/9"}}},
+	})
+	callers = append(callers, struct{ name, credential, actorType, id, username string }{"the agent sec", sec, "pat", secID, "sec"})
 	for _, ch := range changes {
 		for _, c := range callers {
-			for _, b := range bodies {
+			given := bodies
+			if c.username == "sec" {
+				given = ofAgents
+			}
+			for _, b := range given {
 				t.Run(ch.state+", "+c.name+", "+b.name, func(t *testing.T) {
 					w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
 						_, err := tx.ExecContext(ctx, `DELETE FROM change_approvals`)
@@ -88,7 +104,10 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 					want := map[string]any{
 						"change": float64(ch.number), "version": 1.0, "verdict": b.body["verdict"], "comment": comment,
 						"by":           map[string]any{"actor_type": c.actorType, "actor_id": c.id, "username": c.username},
-						"carried_from": nil, "question": nil, "answers": []any{},
+						"carried_from": nil, "question": b.body["question"], "answers": []any{}, "reviewer": nil,
+					}
+					if said, ok := b.body["reviewer"].(map[string]any); ok {
+						want["reviewer"] = map[string]any{"config": said["config"], "model": said["model"], "url": said["url"]}
 					}
 					for k, v := range want {
 						if !reflect.DeepEqual(a[k], v) {
@@ -100,6 +119,9 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 					}
 					if at, _ := a["created_at"].(string); !wholeSecondsUTC.MatchString(at) {
 						t.Errorf("created_at = %v, want RFC 3339 in UTC with whole seconds", a["created_at"])
+					}
+					if listed := w.onVersion(t, ch.number, 1); len(listed) != 1 || !reflect.DeepEqual(listed[0]["reviewer"], want["reviewer"]) {
+						t.Errorf("the list answers %v, want the verdict with the reviewer %v", listed, want["reviewer"])
 					}
 					if ids := w.verdictIDs(t, ch.number, 1, c.id); !reflect.DeepEqual(ids, []string{id}) {
 						t.Errorf("verdicts of %s on version 1 = %v, want [%s]", c.username, ids, id)
@@ -140,6 +162,11 @@ func TestPostApproval_ReplacesTheUsersVerdictOnTheVersion(t *testing.T) {
 	if r := w.withdraw(t, n, first.json["id"].(string), w.melKey); r.status != http.StatusNotFound || r.errorType() != "not_found" {
 		t.Errorf("withdraw the replaced verdict = %d %s, want 404 not_found", r.status, r.body)
 	}
+}
+
+// saying is an approval whose reviewer is said.
+func saying(said any) map[string]any {
+	return map[string]any{"verdict": "approve", "reviewer": said}
 }
 
 func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
@@ -184,6 +211,23 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 		{"unknown member", at1, w.danaKey, map[string]any{"verdict": "approve", "extra": 1}, http.StatusBadRequest, "invalid_request"},
 		{"not an object", at1, w.danaKey, []any{"approve"}, http.StatusBadRequest, "invalid_request"},
 
+		{"reviewer not an object", at1, sec, saying("sec"), http.StatusBadRequest, "invalid_request"},
+		{"reviewer null", at1, sec, saying(nil), http.StatusBadRequest, "invalid_request"},
+		{"reviewer empty", at1, sec, saying(map[string]any{}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.name", at1, sec, saying(map[string]any{"config": "c", "name": "n"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.config empty", at1, sec, saying(map[string]any{"config": ""}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.config of 201 characters", at1, sec, saying(map[string]any{"config": strings.Repeat("é", 201)}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.config of two lines", at1, sec, saying(map[string]any{"config": "a\nb"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.config null", at1, sec, saying(map[string]any{"config": nil, "model": "m"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.model empty", at1, sec, saying(map[string]any{"model": ""}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.model of 101 characters", at1, sec, saying(map[string]any{"model": strings.Repeat("é", 101)}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.model of two lines", at1, sec, saying(map[string]any{"model": "a\u2028b"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.model a number", at1, sec, saying(map[string]any{"model": 5}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.url of another scheme", at1, sec, saying(map[string]any{"url": "ftp://ci.example/9"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.url that is relative", at1, sec, saying(map[string]any{"url": "/runs/9"}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer.url of 2049 characters", at1, sec, saying(map[string]any{"url": "https://ci.example/" + strings.Repeat("r", 2049-19)}), http.StatusBadRequest, "invalid_request"},
+		{"reviewer of a person", at1, w.danaKey, saying(map[string]any{"config": "c"}), http.StatusBadRequest, "invalid_request"},
+
 		{"unknown change", path("api", "99"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
 		{"number not a number", path("api", "abc"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
 		{"number 0", path("api", "0"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
@@ -211,6 +255,9 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 				t.Errorf("= %d %s, want %d %s", r.status, r.body, tc.status, tc.errorType)
 			}
 			bodies[tc.name] = r.body
+			if member, _, _ := strings.Cut(tc.name, " "); strings.HasPrefix(member, "reviewer") && !strings.Contains(string(r.body), member) {
+				t.Errorf("the refusal %s does not name %s", r.body, member)
+			}
 			if got := w.count(t, "change_approvals"); got != 0 {
 				t.Errorf("%d verdicts stored, want none", got)
 			}
@@ -308,6 +355,13 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 		{"reject by mel's PAT", melPAT, rejects, eventReject, "pat", w.mel, answers},
 		{"replacement by dana", w.danaKey, rejects, eventReject, "api_key", w.dana, answers},
 		{"question of an agent", sec, asks("May it?"), eventNeedsPerson, "pat", secID, map[string]any{"agent": "sec", "question": "May it?"}},
+		{"approve by an agent that says what it is", sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}), eventApprove, "pat", secID,
+			map[string]any{"answers": []any{}, "reviewer": map[string]any{"config": "4f1c", "model": "m-1", "url": nil}}},
+		{"reject by an agent that says where it ran", sec, map[string]any{"verdict": "reject", "reviewer": map[string]any{"url": "https://ci.example/9"}}, eventReject, "pat", secID,
+			map[string]any{"answers": []any{}, "reviewer": map[string]any{"config": nil, "model": nil, "url": "https://ci.example/9"}}},
+		{"question of an agent that says what it is", sec,
+			map[string]any{"verdict": "needs_person", "question": "May it?", "reviewer": map[string]any{"config": "4f1c"}}, eventNeedsPerson, "pat", secID,
+			map[string]any{"agent": "sec", "question": "May it?", "reviewer": map[string]any{"config": "4f1c", "model": nil, "url": nil}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -331,7 +385,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]any{"version": 1.0, "approval_id": r.json["id"], "counts_for": r.json["counts_for"],
-				"number": 1.0, "ref": change.Ref("api", 1)}
+				"number": 1.0, "ref": change.Ref("api", 1), "reviewer": nil}
 			maps.Copy(want, tc.more)
 			if !reflect.DeepEqual(meta, want) {
 				t.Errorf("metadata = %v, want %v", meta, want)
@@ -381,8 +435,8 @@ func TestListApprovals_ListsTheVerdictsNewestFirst(t *testing.T) {
 		t.Fatalf("list = %d %s, want mel's verdict on 2, dana's on 2, mel's on 1 as recorded, no next cursor", r.status, r.body)
 	}
 	for _, item := range items {
-		if len(item.(map[string]any)) != 11 {
-			t.Errorf("item %v has %d members, want the 11 of an approval", item, len(item.(map[string]any)))
+		if len(item.(map[string]any)) != 12 {
+			t.Errorf("item %v has %d members, want the 12 of an approval", item, len(item.(map[string]any)))
 		}
 	}
 	for _, tc := range []struct {
