@@ -5936,6 +5936,8 @@ The routes follow the shared rules in [Using the API](#using-the-api).
 | [`POST /api/v1/workspaces/{slug}/changes/{number}/approvals`](#post-apiv1workspacesslugchangesnumberapprovals) | `changes:approve` | approves or rejects a version |
 | [`GET /api/v1/workspaces/{slug}/changes/{number}/approvals`](#get-apiv1workspacesslugchangesnumberapprovals) | `changes:read` | lists the verdicts |
 | [`DELETE /api/v1/workspaces/{slug}/changes/{number}/approvals/{id}`](#delete-apiv1workspacesslugchangesnumberapprovalsid) | `changes:approve` | withdraws a verdict |
+| [`GET /api/v1/workspaces/{slug}/verdicts`](#get-apiv1workspacesslugverdicts) | `changes:read` | lists the agents' verdicts with what became of them |
+| [`GET /api/v1/workspaces/{slug}/review-stats`](#get-apiv1workspacesslugreview-stats) | `changes:read` | counts them per agent, configuration and model |
 | [`PUT /api/v1/workspaces/{slug}/changes/{number}/checks/{name}`](#put-apiv1workspacesslugchangesnumberchecksname) | `checks:write` | reports a check result |
 | [`GET /api/v1/workspaces/{slug}/changes/{number}/checks`](#get-apiv1workspacesslugchangesnumberchecks) | `changes:read` | lists the check results that apply to a version |
 
@@ -6038,6 +6040,7 @@ token bound to a task fork (`403` `token_bound`).
 | `question` | required with `needs_person` and refused with the others: one line of at most 300 characters that ends with `?` |
 | `answers` | with `approve` and `reject` of a person: at most 20 ids of `needs_person` verdicts on the same version, which yours answers |
 | `comment` | at most 16,000 characters |
+| `reviewer` | for an agent: what it says about itself, an object with at least one of `config` (one line of 1 to 200 characters, such as the commit of its instructions), `model` (one line of 1 to 100 characters) and `url` (an absolute http or https URL of at most 2,048 characters, such as its run) |
 | `version` | the version the verdict is on; default the current version. Name the version you reviewed, so that a push in between does not get your approval |
 
 Whether a verdict **counts** toward a requirement is decided by two rules:
@@ -6067,20 +6070,26 @@ You have one verdict per version: the first is answered `201`, a later one
 replaces it and is answered `200`. A verdict on an earlier version that the
 current one is patch-equivalent to is carried forward to the current
 version. The hub writes `parley.change.approve`, `parley.change.reject` or
-`parley.change.needs_person`. The metadata of the first two holds `answers`,
-that of the last the `agent` and its `question`.
+`parley.change.needs_person`. The metadata of each holds the `reviewer`, that
+of the first two `answers`, and that of the last the `agent` and its
+`question`.
 
 ```json
 {"id":"7192e863-b4a0-4a41-8357-49ca6ca19a64","change":1,"version":2,
  "verdict":"approve","comment":"",
  "by":{"actor_type":"api_key",
        "actor_id":"53874e1f-8c16-48ae-a95a-51563b197fc7","username":"dev"},
- "counts_for":["default"],"carried_from":1,"question":null,"answers":[],
+ "counts_for":["default"],"carried_from":1,"question":null,"answers":[],"reviewer":null,
  "created_at":"2026-11-16T11:13:37Z"}
 ```
 
 `question` is `null` but for `needs_person`, and `answers` holds the ids of
-the questions the verdict answers.
+the questions the verdict answers. `reviewer` has the members `config`,
+`model` and `url`, `null` for one the agent did not give, and is `null` as a
+whole where it gave none. The hub stores what the agent says and cannot check
+it; nothing counts or refuses a verdict by it. It is what
+[the outcomes of the verdicts](#what-became-of-the-agents-verdicts) are
+compared by.
 
 `counts_for` lists the rules of the change's requirements this verdict
 counts toward, `[]` when it counts for none or is not on the current
@@ -6093,8 +6102,8 @@ a copy carried to a patch-equivalent version; else `null`.
 Errors: `404` `change_not_found`; `404` `not_found` for a version the
 change does not have; `409` `change_closed` for a landed or abandoned
 change; `409` `workspace_archived`; `400` `invalid_request` for a bad body,
-an unknown member included, for `answers` of an agent and for an id in
-`answers` that is no question on the version.
+an unknown member included, for `answers` of an agent, for `reviewer` of
+anyone else, and for an id in `answers` that is no question on the version.
 
 #### When an agent asks a person
 
@@ -6150,6 +6159,119 @@ workspace's owner and the admin token may withdraw it; anyone else gets
 `403` `forbidden`, a token bound to a task fork `403` `token_bound`. Copies
 carried to other versions are verdicts of their own and stay. Errors as for
 the `POST`, with `404` `not_found` for an unknown `{id}`.
+
+### What became of the agents' verdicts
+
+A review agent keeps its name while its instructions and its model change.
+So that you can tell whether a change of the reviewer was an improvement, the
+hub works out from what happened later whether each verdict of an agent held,
+and counts the results per agent, configuration and model.
+
+A verdict *covers* the version it was given on and every version that is
+patch-equivalent to it. Of the verdicts of a person on the covered versions
+the newest stands. The `outcome` is the first line that applies:
+
+| Verdict | `outcome` | When |
+|---|---|---|
+| `approve` | `reverted` | a covered version landed, and a change that reverts it landed |
+| `approve` | `overruled` | a person's `reject` stands on a covered version |
+| `approve` | `upheld` | a covered version landed |
+| `reject` | `overruled` | a covered version landed |
+| `reject` | `upheld` | a later version with other content exists, or the change was abandoned |
+| `needs_person` | `answered` | a person's approval answers the question |
+| `needs_person` | `upheld` | a person's `reject` stands on a covered version |
+| `needs_person` | `overruled` | a covered version landed |
+| any | `superseded` | a later version with other content exists, or the change was abandoned |
+| any | `open` | otherwise |
+
+Nothing of this is stored: a revert that lands weeks later shows in the next
+read. An outcome compares reviewers and blames nobody. A change may be
+reverted for a reason no reviewer could see, and the author who pushes other
+content after a rejection may have done so without reading it.
+
+An `overruled` verdict says in `overruled_by` who did it, as `kind`, `by` and
+`reason`; for every other outcome it is `null`:
+
+| `kind` | `by` and `reason` |
+|---|---|
+| `override` | who landed the version with an override, and the override's reason |
+| `policy` | both `null`: the version landed without an override: no rule waited for this agent, or it approved the same content later |
+| `rejection` | the person who rejected what the agent approved, and the comment of their verdict |
+
+The table is read literally in two cases. When a change gets other content and
+then returns to the first, an approval of the first version reads `superseded`
+and a rejection `upheld`. When a stack landed with an override, each of its
+changes landed with it, also one that needed none.
+
+A verdict that its agent replaced or withdrew on the version it was given on
+is gone and is not counted; replacing or withdrawing the copy on a later
+version leaves it. A verdict of an agent that was unassigned or deleted stays,
+under the username it had. Verdicts older than these reads, of a user who was
+deleted before the hub was upgraded, are left out, since the hub no longer
+knows whether an agent gave them.
+
+### `GET /api/v1/workspaces/{slug}/verdicts`
+
+Lists the verdicts agents gave in the workspace, newest first. An agent reads
+here where it was overruled, with the reason, and learns from it.
+
+**Who may call it:** everyone who reads the workspace, with the scope
+`changes:read`. A token bound to a task fork is refused on the fork's parent
+(`403` `token_bound`). A task fork holds no changes, so on its own slug the
+list is empty.
+
+```sh
+curl "$H/workspaces/demo/verdicts?agent=sec-review&outcome=overruled" \
+  -H "Authorization: Bearer $AGENT_TOKEN"
+```
+
+```json
+{"items":[{"id":"7192e863-b4a0-4a41-8357-49ca6ca19a64","change":12,"ref":"demo#12","version":1,
+ "agent":"sec-review","verdict":"reject","question":null,"comment":"deploy/x holds a key",
+ "reviewer":{"config":"4f1c","model":null,"url":null},"outcome":"overruled",
+ "overruled_by":{"kind":"override","by":{"actor_type":"api_key","actor_id":"u_7","username":"dana"},
+  "reason":"the key is a test key"},
+ "created_at":"2026-12-31T10:00:00Z"}],"next_cursor":null}
+```
+
+A verdict that was carried to a patch-equivalent version is one entry, at the
+version it was given on.
+
+| Parameter | Effect |
+|---|---|
+| `agent` | keep the verdicts given under this username |
+| `verdict`, `outcome` | keep those with this value; each repeatable |
+| `config`, `model` | keep those whose `reviewer` has exactly this value |
+| `since` | keep those given at or after this RFC 3339 time |
+| `limit`, `cursor` | the [page](#lists-and-paging) |
+
+Errors: `400` `invalid_request` for a `verdict` or `outcome` that is not
+listed above, a malformed `since`, and a bad `limit` or `cursor`.
+
+### `GET /api/v1/workspaces/{slug}/review-stats`
+
+Counts the same verdicts, one entry per agent, configuration and model. The
+callers and the errors are those of the list. It takes `agent`, `since`,
+`limit` and `cursor`.
+
+Here the agent changed its configuration from `4f1c` to `9ab2`:
+
+```json
+{"items":[
+ {"agent":"sec-review","config":"9ab2","model":"m-2",
+  "verdicts":{"approve":21,"reject":4,"needs_person":1},
+  "outcomes":{"upheld":22,"overruled":1,"reverted":0,"answered":1,"superseded":1,"open":1},
+  "first_at":"2026-12-15T08:12:40Z","last_at":"2026-12-31T10:00:00Z"},
+ {"agent":"sec-review","config":"4f1c","model":"m-2",
+  "verdicts":{"approve":30,"reject":9,"needs_person":0},
+  "outcomes":{"upheld":27,"overruled":7,"reverted":3,"answered":0,"superseded":2,"open":0},
+  "first_at":"2026-11-02T09:30:00Z","last_at":"2026-12-14T17:45:11Z"}],"next_cursor":null}
+```
+
+`config` and `model` are `null` where the agent did not say them. The entries
+are ordered by agent, then by `last_at`, the latest first. Both `verdicts` and
+`outcomes` add up to the number of verdicts the list answers for the same
+`agent` and `since`.
 
 ### `PUT /api/v1/workspaces/{slug}/changes/{number}/checks/{name}`
 
