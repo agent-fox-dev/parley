@@ -3,7 +3,7 @@
   "spec_id": "73",
   "spec_name": "branch_checks",
   "schema_version": 3,
-  "updated_at": "2027-01-01T10:36:29Z",
+  "updated_at": "2027-01-01T10:39:11Z",
   "activation": {
     "profile": "full",
     "intent_hash": "baa134a090d6da9caf34d3a924a91910c30b81db4619398adbbe6e4186d6c1b8",
@@ -936,7 +936,48 @@
     },
     {
       "id": 6,
-      "state": "pending"
+      "state": "done",
+      "started_from": "b78e01d3a65b232a7be66bd4ff64be09c8b74f68",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 5, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestBranchChecks_AFailedBuildNamesTheChangeThatBrokeTheBranch",
+              "passed": {
+                "at": "2027-01-01T10:39:07Z",
+                "tree": "e0e8b6abce62c4369bae304830e40464cf2e9335"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/branch_checks_test.go",
+              "red": "8c30c18c1acf35fcc9e14749b2fddafd9d547fcf66c22df7f457a46fd6fd61c9"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 5, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestBranchChecks_AResultInBetweenNarrowsTheSuspects",
+              "passed": {
+                "at": "2027-01-01T10:39:07Z",
+                "tree": "e0e8b6abce62c4369bae304830e40464cf2e9335"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/branch_checks_test.go",
+              "red": "8c30c18c1acf35fcc9e14749b2fddafd9d547fcf66c22df7f457a46fd6fd61c9"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
