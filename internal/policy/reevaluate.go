@@ -205,16 +205,30 @@ func (c *Component) EvaluateLanding(ctx context.Context, tx *sql.Tx, ch change.C
 // version against the current revision, with no structural cause, which
 // the change component measures at the current head only, and nothing is
 // stored. The target branch is judged as it is at that moment
-// (judgingBranch). A change that does not exist is ErrChangeNotFound and one that
+// (judgingBranch). The changes of landing land right before it, in the same
+// land: an obligation that comes from one of them counts as due, in the
+// answer alone, since the change does not owe it while they are not landed.
+// A change that does not exist is ErrChangeNotFound and one that
 // closed ErrChangeClosed, whatever the version.
-func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, version int64, base, head string) (Result, int64, error) {
+func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, version int64, base, head string, landing ...int64) (Result, int64, error) {
 	var (
 		res Result
 		rev int64
 	)
 	err := c.judgingBranch(ctx, workspace, number, func(tx *sql.Tx, ch change.Change, governing Revision) (err error) {
 		if ch.Version == version {
-			res, rev, err = c.reevaluate(ctx, tx, ch, governing)
+			if res, rev, err = c.reevaluate(ctx, tx, ch, governing); err != nil || len(landing) == 0 || !governing.Document.asksForObligations() {
+				return err
+			}
+			cause, err := c.deps.Changes.LandingCause(ctx, tx, ch)
+			if err != nil {
+				return err
+			}
+			files, err := c.filesOf(ctx, ch)
+			if err != nil {
+				return err
+			}
+			res, err = c.evaluate(ctx, tx, governing, ch, version, cause, listedFiles(files), landing...)
 			return err
 		}
 		files, err := c.filesBetween(ctx, ch.WorkspaceSlug, base, head)
@@ -222,7 +236,7 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, 
 			return err
 		}
 		rev = governing.Number
-		res, err = c.evaluate(ctx, tx, governing, ch, version, nil, listedFiles(files))
+		res, err = c.evaluate(ctx, tx, governing, ch, version, nil, listedFiles(files), landing...)
 		return err
 	})
 	if err != nil {
@@ -234,15 +248,16 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, 
 // evaluate evaluates, through q, the version of the change ch with cause
 // and the files files reads, against rev: the current revision of the
 // policy that governs changes into its target workspace, as governing reads
-// it through q.
-func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch change.Change, version int64, cause *string, files ChangeFiles) (Result, error) {
+// it through q. The changes of landing count as landed for what the change
+// owes.
+func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch change.Change, version int64, cause *string, files ChangeFiles, landing ...int64) (Result, error) {
 	facts := factsOf(ch, version, cause)
 	var err error
 	if facts.red, err = c.redRules(ctx, q, &rev.Document, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
 		return Result{}, err
 	}
 	if rev.Document.asksForObligations() {
-		if facts.obligations, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number); err != nil {
+		if facts.obligations, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number, landing...); err != nil {
 			return Result{}, err
 		}
 	}

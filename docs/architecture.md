@@ -1093,7 +1093,10 @@ every write of an obligation has the policy evaluate the change in its
 transaction.
 
 Whether an obligation is due is not stored. It is read from the source
-change each time, so a land is never judged without one. What has to happen
+change each time. The land component asks the policy before each try, after
+it read the head of the target, so a land that another one overtook is
+judged with what that one made due; and it names the changes that the same
+attempt lands below, which count as landed. What has to happen
 once the source moved is another matter: the event, the stored landings of
 the changes that wait, and the dismissal when the source is abandoned. The
 land of a change is the transaction of another component, which knows of no
@@ -1104,7 +1107,8 @@ from the changes as they are and is done once, each change in a transaction
 of its own; the position stays before the first event that failed.
 
 A version ends the confirmations of other code in its own transaction,
-through a version observer that runs before the policy's.
+through a version observer that runs before the policy's. A second one
+after it has the landing evaluated, once the verdicts are carried.
 
 ### Is the branch still good
 

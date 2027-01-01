@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
+	"github.com/agent-fox-dev/parley/internal/land"
 	"github.com/agent-fox-dev/parley/internal/obligation"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -21,10 +23,11 @@ import (
 func obligationsPath(number int64) string { return changePath("api", number) + "/obligations" }
 
 // oblige reports the obligation key on the change number of api, as dana
-// with her API key, from another change unless from is 0.
+// with her API key, from another change unless from is 0. Its paths are none
+// the change touches, which makes no difference to whether it counts.
 func (w *world) oblige(t *testing.T, number int64, key string, from int64) {
 	t.Helper()
-	body := map[string]any{"instruction": "use retries.max"}
+	body := map[string]any{"instruction": "use retries.max", "paths": []string{"elsewhere/**"}}
 	if from != 0 {
 		body["from"] = from
 	}
@@ -316,6 +319,84 @@ func TestObligations_AreJudgedByTheirSourceBeforeTheHubFollowsIt(t *testing.T) {
 	}
 }
 
+// guard is a target guard that lets every land go on after it ran.
+type guard func(in land.TargetInput)
+
+func (g guard) Check(_ context.Context, in land.TargetInput) (land.TargetAnswer, error) {
+	g(in)
+	return land.TargetAnswer{}, nil
+}
+
+func TestObligations_HoldBackALandThatTheirSourceOvertakes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
+	w.checked(t, "api", one)
+	w.checked(t, "api", two)
+	w.oblige(t, two, "k", one)
+	var overtaken atomic.Bool
+	w.lands.AddTargetGuard(guard(func(land.TargetInput) {
+		if overtaken.CompareAndSwap(false, true) {
+			if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK {
+				t.Errorf("land the source meanwhile = %d %v, want it landed", status, a)
+			}
+		}
+	}))
+
+	status, a := w.land(t, "api", two, w.danaKey, nil)
+
+	if got := w.readChange(t, "api", two).State; status != http.StatusConflict || got != change.StateOpen {
+		t.Errorf("a land whose source landed while it ran = %d %v and the change is %s, want 409 and it open", status, a, got)
+	}
+}
+
+func TestObligations_HoldBackAStackThatLandsTheirSourceToo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	one := w.openTouching(t, "one", "a")
+	commit(t, w.api, "two", w.readChange(t, "api", one).HeadSHA, map[string]string{"b": "two\n"})
+	two := w.open(t, "api", "two", func(in *change.OpenInput) { in.DependsOn = &one }).Number
+	w.checked(t, "api", one)
+	w.checked(t, "api", two)
+	w.oblige(t, two, "k", one)
+	stack := map[string]any{"stack": true}
+
+	status, a := w.land(t, "api", two, w.danaKey, stack)
+	e, _ := a["error"].(map[string]any)
+	attempt, _ := e["details"].(map[string]any)
+	blocked, _ := attempt["blocked"].(map[string]any)
+	if got, want := outstandingIn(blocked), []string{fmt.Sprint("k open ", one)}; status != http.StatusConflict || blocked["change"] != float64(two) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the land of the stack = %d %v, want 409 with %q outstanding on %d", status, a, want, two)
+	}
+	w.wantOutstanding(t, "while its source is open", two, change.LandingReady)
+
+	w.answers(t, two, "k")
+	if status, a := w.land(t, "api", two, w.danaKey, stack); status != http.StatusOK {
+		t.Errorf("the land of the stack once it is answered = %d %v, want 200", status, a)
+	}
+}
+
+func TestObligations_CountAgainAsSoonAsTheirSourceIsRestored(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
+	one, two := w.openTouching(t, "one", "a"), w.openTouching(t, "two", "b")
+	w.oblige(t, two, "k", one)
+	w.posts(t, one, "/abandon")
+	w.follows(t)
+	w.posts(t, one, "/restore")
+	w.checked(t, "api", one)
+	if status, a := w.land(t, "api", one, w.danaKey, nil); status != http.StatusOK {
+		t.Fatalf("land the restored source = %d %v, want it landed", status, a)
+	}
+	w.checked(t, "api", two)
+	if status, a := w.land(t, "api", two, w.danaKey, nil); status != http.StatusConflict {
+		t.Errorf("a land before the hub followed the restore = %d %v, want 409", status, a)
+	}
+}
+
 func TestObligations_AreDismissedWhileTheirSourceIsAbandoned(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -383,6 +464,47 @@ func TestObligations_LoseAConfirmationToOtherContent(t *testing.T) {
 		t.Errorf("the events are %q, want %q", got, want)
 	}
 	w.wantOutstanding(t, "after the version", number, change.LandingPending, "answered answered <nil>", "confirmed answered <nil>", "open open <nil>")
+}
+
+func TestObligations_ThatOtherContentUnconfirmsGoWithAnAbandonedSource(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source, number := w.openTouching(t, "source", "b"), w.openTouching(t, "one", "a")
+	w.oblige(t, number, "k", source)
+	w.answers(t, number, "k")
+	w.settles(t, number, "k", "confirm", nil)
+	w.posts(t, source, "/abandon")
+	w.follows(t)
+	w.edited(t, "one", "a")
+	if got := w.obligations(t, number); !reflect.DeepEqual(got, []string{"k dismissed"}) {
+		t.Errorf("after other content they are %q, want it dismissed with its source", got)
+	}
+	w.posts(t, source, "/restore")
+	w.follows(t)
+	if got := w.obligations(t, number); !reflect.DeepEqual(got, []string{"k answered"}) {
+		t.Errorf("once the source is restored they are %q, want it answered", got)
+	}
+}
+
+func TestObligations_ALostConfirmationAsksNoAgentWhoseVerdictIsCarried(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"], "obligations": "confirmed"}}`)
+	number := w.openTouching(t, "one", "a")
+	w.give(t, number, sec, approves)
+	w.edited(t, "one", "a")
+	w.oblige(t, number, "k", 0)
+	w.answers(t, number, "k")
+	w.settles(t, number, "k", "confirm", nil)
+	seq := w.seq(t)
+
+	w.record(t, "one", w.rebased(t, "one", map[string]string{"a": "one\n"}), change.KindPush, w.danaCaller())
+
+	w.wantOutstanding(t, "back at the content sec approved,", number, change.LandingPending, "k answered <nil>")
+	if got := w.asked(t, seq, number, 3, "sec"); got != 0 {
+		t.Errorf("sec was asked %d times for the version its verdict was carried to, want never", got)
+	}
 }
 
 func TestObligations_AFailureOnOneChangeLeavesTheOthersFollowed(t *testing.T) {

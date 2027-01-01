@@ -4536,7 +4536,7 @@ it from their own fork. One branch is the source of at most one draft or
 open change.
 
 ```json
-{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[]}],"paused":[]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
+{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[],"obligations":{"level":"none","outstanding":[]}}],"paused":[]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
 ```
 
 | Member | Meaning |
@@ -5892,7 +5892,7 @@ Under the document above, stored as revision 1:
 {"policy_revision":1,"status":"pending","requirements":[
  {"rule":"docs","paths":["docs/a.md"],
   "approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},
-  "checks":[],"block":false,"satisfied":true,"agents":[]},
+  "checks":[],"block":false,"satisfied":true,"agents":[],"obligations":{"level":"none","outstanding":[]}},
  {"rule":"billing","paths":["billing/a.go"],
   "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},
   "checks":[{"name":"test","status":"pending"},
@@ -6265,11 +6265,16 @@ current version or an earlier one is refused with `403` `forbidden`, as for
 a verdict.
 
 **When the source moves.** `due` is `true` as soon as the change in `from`
-has landed, and a land from then on is judged with it. The event, the stored
+has landed. A land is judged with it from then on, also one that was under
+way and has to start over because the target moved. When a stack lands
+together, an obligation from a change below counts as due, although the
+change reads `ready` while that one is open. The event, the stored
 landings and the inbox follow within moments, in a step of their own. When
 the source is abandoned, the hub dismisses what is `open` or `answered` from
 it, with `by` `null` and the reason `source_abandoned`; when it is restored,
-those come back as they were.
+those come back as they were, even if the change then has more than 50. A
+confirmed one stays when its source is abandoned, until the change gets a
+version with other content.
 
 **Holding a change back.** Obligations only inform until a rule asks for
 them with `obligations` in its [requirement](#how-policy-is-written-and-evaluated).

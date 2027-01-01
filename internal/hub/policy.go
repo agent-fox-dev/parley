@@ -86,7 +86,8 @@ func composePolicy(c *Composition) {
 // obligations, whose confirmations end with the code they saw, and the one that
 // carries a version's verdicts to a new version patch-equivalent to it; the
 // change component tells it after the version's landing is stored, and it
-// evaluates the landing again when it carried any. And it registers the
+// evaluates the landing again when it carried any. The obligations' second
+// one comes after both and evaluates what the first changed. And it registers the
 // expanders of the change read's include names approvals and checks: the
 // verdicts on the current version and the results that apply to it.
 //
@@ -108,6 +109,7 @@ func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.obligations.VersionObserver())
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
+	c.changes.AddVersionObserver(c.obligations.VersionEvaluator())
 	c.changes.RegisterExpander("approvals", c.policy.ExpandApprovals)
 	c.changes.RegisterExpander("checks", c.policy.ExpandChecks)
 	c.land.RegisterGate(policyGate{c.policy})
@@ -126,7 +128,7 @@ func composePolicyEvaluation(c *Composition) {
 type policyGate struct{ policy *policy.Component }
 
 func (g policyGate) Evaluate(ctx context.Context, in land.GateInput) (land.GateAnswer, error) {
-	res, rev, err := g.policy.JudgeVersion(ctx, in.Workspace, in.Change.Number, in.Version, in.Base, in.Head)
+	res, rev, err := g.policy.JudgeVersion(ctx, in.Workspace, in.Change.Number, in.Version, in.Base, in.Head, in.Below...)
 	if err != nil {
 		return land.GateAnswer{}, err
 	}

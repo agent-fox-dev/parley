@@ -135,8 +135,9 @@ type DueObligation struct {
 // (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
 type Obligations interface {
 	// DueObligations are those of the change number of the workspace slug
-	// that are not decided, by key, read through q.
-	DueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error)
+	// that are not decided, by key, read through q. The changes of landing
+	// count as landed.
+	DueObligations(ctx context.Context, q Querier, slug string, number int64, landing ...int64) ([]DueObligation, error)
 }
 
 // RegisterObligations makes o what the component reads the obligations of a
@@ -146,11 +147,11 @@ func (c *Component) RegisterObligations(o Obligations) { c.obligations = o }
 
 // dueObligations are the due obligations of the change, none when the hub
 // keeps none.
-func (c *Component) dueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error) {
+func (c *Component) dueObligations(ctx context.Context, q Querier, slug string, number int64, landing ...int64) ([]DueObligation, error) {
 	if c.obligations == nil {
 		return nil, nil
 	}
-	return c.obligations.DueObligations(ctx, q, slug, number)
+	return c.obligations.DueObligations(ctx, q, slug, number, landing...)
 }
 
 // ChangeFiles reads, through q, the files the current version of a change

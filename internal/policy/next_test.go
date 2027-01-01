@@ -52,7 +52,11 @@ func wantNext(t *testing.T, ch change.Change, below int64, want string, due ...D
 	if below != 0 {
 		under.Held = &below
 	}
-	next, err := nextMove(ch, under, due)
+	reqs, err := requirementsOf(ch.Landing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := nextMove(ch, reqs, under, due)
 	if err != nil {
 		t.Fatal(err)
 	}

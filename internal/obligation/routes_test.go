@@ -393,6 +393,7 @@ func TestMove_RefusesWhatIsNotValid(t *testing.T) {
 		{1, "/k/answer", map[string]any{"comment": ""}, "400 invalid_request"},
 		{1, "/k/answer", map[string]any{"comment": long}, "400 invalid_request"},
 		{1, "/k/dismiss", map[string]any{}, "400 invalid_request"},
+		{1, "/k/dismiss", map[string]any{"reason": ""}, "400 invalid_request"},
 		{1, "/k/dismiss", map[string]any{"reason": long}, "400 invalid_request"},
 		{1, "/k/dismiss", map[string]any{"comment": "x"}, "400 invalid_request"},
 		{2, "/k/answer", map[string]any{"comment": "x"}, "409 change_closed"},
@@ -408,6 +409,11 @@ func TestMove_RefusesWhatIsNotValid(t *testing.T) {
 	}
 	if got := w.obligation(t, 1, "k"); got["state"] != "open" {
 		t.Errorf("the refused requests left %v, want it open", got)
+	}
+	for _, move := range []struct{ path, member string }{{"/k/answer", "comment"}, {"/k/dismiss", "reason"}} {
+		if status, answer := w.send(t, http.MethodPost, 1, move.path, w.danaKey, map[string]any{move.member: long[1:]}); status != http.StatusOK {
+			t.Errorf("POST %s with a %s of 2000 characters = %d %v, want 200", move.path, move.member, status, answer)
+		}
 	}
 }
 

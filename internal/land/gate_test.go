@@ -44,17 +44,18 @@ func overridden(w *world, ch change.Change, reason string) land.Attempt {
 	return a
 }
 
-func TestRun_AsksTheGateOnceForEachChangeAndNotAgainOnARetry(t *testing.T) {
+func TestRun_AsksTheGateAboutEachChangeBeforeEveryTry(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	gate, rule := &stubGate{}, &stubRule{passes: []string{change.LandingPending, change.LandingBlocked}}
 	w.land.RegisterGate(gate)
 	w.land.RegisterOverrideRule(rule)
 	ch := w.open(t, "feature")
-	gate.answer(ch.Number, land.GateAnswer{Status: change.LandingReady, Revision: 7})
+	gate.answer(ch.Number, land.GateAnswer{Status: change.LandingReady, Revision: 6})
 	land.SetSeams(w.land, land.Seams{BeforeSwap: func(_ context.Context, _ string, try int) {
 		if try == 1 {
 			gitrepotest.CommitOn(t, w.api, "main", head(t, w.api, "main"), "moved", map[string]string{"m.txt": "m\n"})
+			gate.answer(ch.Number, land.GateAnswer{Status: change.LandingReady, Revision: 7})
 		}
 	}})
 
@@ -66,9 +67,10 @@ func TestRun_AsksTheGateOnceForEachChangeAndNotAgainOnARetry(t *testing.T) {
 	}
 	want := land.GateInput{Workspace: "api", Version: ch.Version, Caller: w.caller()}
 	calls := gate.asked()
-	if len(calls) != 1 || calls[0].Workspace != want.Workspace || calls[0].Change.Number != ch.Number ||
-		calls[0].Version != want.Version || !reflect.DeepEqual(calls[0].Caller, want.Caller) {
-		t.Errorf("the gate was asked %+v, want once about %s at version %d by %+v", calls, ch.Ref, ch.Version, want.Caller)
+	if len(calls) != 2 || slices.ContainsFunc(calls, func(in land.GateInput) bool {
+		return in.Workspace != want.Workspace || in.Change.Number != ch.Number || in.Version != want.Version || !reflect.DeepEqual(in.Caller, want.Caller)
+	}) {
+		t.Errorf("the gate was asked %+v, want once per try about %s at version %d by %+v", calls, ch.Ref, ch.Version, want.Caller)
 	}
 	if answers, _ := rule.asked(); len(answers) != 0 || a.Override != nil {
 		t.Errorf("the rule was asked %v and the attempt applied %v; want neither for a ready change", answers, a.Override)

@@ -168,7 +168,7 @@ WHERE source IS NOT NULL AND `+where+` ORDER BY workspace_slug, number`, args...
 // one moved. A closed change is left as it is, and settled when it is
 // restored.
 func (c *Component) settle(ctx context.Context, tx *sql.Tx, k change.Key) error {
-	return c.adjust(ctx, tx, k, func(o *stored, from *sources) (bool, error) {
+	changed, err := c.adjust(ctx, tx, k, func(o *stored, from *sources) (bool, error) {
 		if o.From == nil {
 			return false, nil
 		}
@@ -176,85 +176,117 @@ func (c *Component) settle(ctx context.Context, tx *sql.Tx, k change.Key) error 
 		if err != nil {
 			return false, err
 		}
-		byHub := o.State == stateDismissed && o.Decision.By == nil
 		switch {
 		case state == change.StateAbandoned && o.in(stateOpen, stateAnswered):
-			o.State, o.Decision = stateDismissed, &decision{Reason: new(reasonSourceAbandoned), At: c.deps.Now().UTC()}
+			c.orphan(o)
 			return true, nil
-		case state != change.StateAbandoned && byHub:
-			o.State, o.Decision = stateOpen, nil
-			if o.Answer != nil {
-				o.State = stateAnswered
-			}
+		case o.lift(state):
 		case state != change.StateLanded || o.DueTold:
 			return false, nil
 		}
 		o.DueTold = state == change.StateLanded
 		return true, nil
 	})
+	if err != nil || !changed {
+		return err
+	}
+	return c.deps.Reevaluate(ctx, tx, k.WorkspaceSlug, k.Number)
+}
+
+// orphan dismisses o for the hub, its source being abandoned.
+func (c *Component) orphan(o *stored) {
+	o.State, o.Decision = stateDismissed, &decision{Reason: new(reasonSourceAbandoned), At: c.deps.Now().UTC()}
 }
 
 // adjust gives move each obligation of the draft or open change k, stores
-// those it says it moved, each with an event of the hub, and then evaluates
-// the landing again, once.
-func (c *Component) adjust(ctx context.Context, tx *sql.Tx, k change.Key, move func(*stored, *sources) (bool, error)) error {
+// those it says it moved, each with an event of the hub, and reports whether
+// there was one. The caller has the landing evaluated again.
+func (c *Component) adjust(ctx context.Context, tx *sql.Tx, k change.Key, move func(*stored, *sources) (bool, error)) (changed bool, err error) {
 	ch, err := c.deps.Changes.ReadChange(ctx, tx, k.WorkspaceSlug, k.Number)
 	if errors.Is(err, change.ErrChangeNotFound) || err == nil && ch.State != change.StateDraft && ch.State != change.StateOpen {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	all, err := read(ctx, tx, k.WorkspaceSlug, k.Number)
 	if err != nil {
-		return err
+		return false, err
 	}
-	from, changed := c.sourcesOf(tx, k.WorkspaceSlug), false
+	from := c.sourcesOf(tx, k.WorkspaceSlug)
 	for _, o := range all {
 		moved, err := move(&o, from)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !moved {
 			continue
 		}
 		due, err := from.due(ctx, o)
 		if err != nil {
-			return err
+			return false, err
 		}
 		changed, o.UpdatedAt = true, c.deps.Now().UTC()
 		if err := c.store(ctx, tx, ch, o, due, nil); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if !changed {
-		return nil
-	}
-	return c.deps.Reevaluate(ctx, tx, k.WorkspaceSlug, k.Number)
+	return changed, nil
 }
 
 // VersionObserver is the change component's version observer that ends the
 // confirmations of other code. It reads the component's dependencies when
-// it is told, so it may be made before Bind.
-func (c *Component) VersionObserver() change.VersionObserver { return versions{c} }
+// it is told, so it may be made before Bind. VersionEvaluator has the landing
+// evaluated after it.
+func (c *Component) VersionObserver() change.VersionObserver { return unconfirm{c} }
 
-type versions struct{ c *Component }
+type unconfirm struct{ c *Component }
 
 // VersionRecorded makes the confirmed obligations of ch answered, in tx,
 // when v has other content than the version before it: the confirmation was
 // of the code before. An answer says what the author means to do and stays.
-func (o versions) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Change, v change.Version, _ change.Credential) error {
+// What is answered again and comes from an abandoned change is dismissed,
+// as it would have been when the change was abandoned.
+func (o unconfirm) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Change, v change.Version, _ change.Credential) error {
 	// The version as stored, not v: the stack linker may have measured it
 	// against a new base after v was built, and patch_equivalent_to with it.
 	now, found, err := o.c.deps.Changes.ReadVersion(ctx, tx, ch.WorkspaceSlug, ch.Number, v.Number)
 	if err != nil || !found || now.PatchEquivalentTo != nil && *now.PatchEquivalentTo == v.Number-1 {
 		return err
 	}
-	return o.c.adjust(ctx, tx, change.Key{WorkspaceSlug: ch.WorkspaceSlug, Number: ch.Number}, func(o *stored, _ *sources) (bool, error) {
-		if !o.in(stateConfirmed) {
+	_, err = o.c.adjust(ctx, tx, change.Key{WorkspaceSlug: ch.WorkspaceSlug, Number: ch.Number}, func(ob *stored, from *sources) (bool, error) {
+		if !ob.in(stateConfirmed) {
 			return false, nil
 		}
-		o.State, o.Decision = stateAnswered, nil
+		ob.State, ob.Decision = stateAnswered, nil
+		if ob.From != nil {
+			source, err := from.state(ctx, *ob.From)
+			if err != nil {
+				return false, err
+			}
+			if source == change.StateAbandoned {
+				o.c.orphan(ob)
+			}
+		}
 		return true, nil
 	})
+	return err
+}
+
+// VersionEvaluator is the version observer that has the landing of a new
+// version evaluated with what VersionObserver made of its obligations. It is
+// told after the observer that carries verdicts to the version: an
+// evaluation before it would ask agents for a verdict they have given.
+func (c *Component) VersionEvaluator() change.VersionObserver { return reevaluate{c} }
+
+type reevaluate struct{ c *Component }
+
+// VersionRecorded evaluates the landing of ch in tx when an answer waits for
+// a confirmation, as each does whose confirmation the version ended.
+func (o reevaluate) VersionRecorded(ctx context.Context, tx *sql.Tx, ch change.Change, _ change.Version, _ change.Credential) error {
+	all, err := read(ctx, tx, ch.WorkspaceSlug, ch.Number)
+	if err != nil || !slices.ContainsFunc(all, func(s stored) bool { return s.in(stateAnswered) }) {
+		return err
+	}
+	return o.c.deps.Reevaluate(ctx, tx, ch.WorkspaceSlug, ch.Number)
 }

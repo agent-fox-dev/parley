@@ -157,24 +157,30 @@ var reasonKinds = []reasonKind{
 func (s standing) lands() bool { return s.change.Landable() && s.below == (change.Below{}) }
 
 // NextMove is the next move of the change ch, for the change component
-// (change.NextMover). It is derived from what ch holds and from who reported
-// its due obligations, which it reads through q.
+// (change.NextMover). It is derived from what ch holds and, when an answer
+// has to be confirmed, from who reported the obligation, which it reads
+// through q.
 func (c *Component) NextMove(ctx context.Context, q change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
-	due, err := c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number)
-	if err != nil {
-		return nil, err
-	}
-	return nextMove(ch, below, due)
-}
-
-// nextMove derives who has to act next on the draft or open change ch and
-// why, from its stored members, what is below it and its due obligations. A
-// draft lists only what is its author's: nobody else is asked about a draft.
-func nextMove(ch change.Change, below change.Below, due []DueObligation) (*change.NextMove, error) {
 	reqs, err := requirementsOf(ch.Landing)
 	if err != nil {
 		return nil, err
 	}
+	var due []DueObligation
+	if slices.ContainsFunc(reqs, func(r Requirement) bool {
+		return slices.ContainsFunc(r.Obligations.Outstanding, func(o OutstandingObligation) bool { return o.State == ObligationAnswered })
+	}) {
+		if due, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number); err != nil {
+			return nil, err
+		}
+	}
+	return nextMove(ch, reqs, below, due)
+}
+
+// nextMove derives who has to act next on the draft or open change ch and
+// why, from its stored members, its landing's requirements reqs, what is
+// below it and its due obligations. A
+// draft lists only what is its author's: nobody else is asked about a draft.
+func nextMove(ch change.Change, reqs []Requirement, below change.Below, due []DueObligation) (*change.NextMove, error) {
 	s := standing{change: ch, reqs: reqs, below: below, due: due}
 	for _, raw := range ch.Landing.Paused {
 		// A Pause shows its time in a form that is written only, and no

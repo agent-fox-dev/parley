@@ -212,15 +212,40 @@ WHERE workspace_slug = ? AND number = ? AND state != 'dismissed'`, slug, number)
 	return n, err
 }
 
+// lift ends the hub's dismissal of o once the change it comes from is in a
+// state other than abandoned, and reports whether it did: o is then as it
+// was before.
+func (o *stored) lift(source string) bool {
+	if source == change.StateAbandoned || o.State != stateDismissed || o.Decision.By != nil {
+		return false
+	}
+	o.State, o.Decision = stateOpen, nil
+	if o.Answer != nil {
+		o.State = stateAnswered
+	}
+	return true
+}
+
 // DueObligations are the due obligations of the change that are not decided
-// (policy.Obligations).
-func (c *Component) DueObligations(ctx context.Context, q policy.Querier, slug string, number int64) ([]policy.DueObligation, error) {
+// (policy.Obligations). One that the hub dismissed counts again as soon as
+// its source is restored, and not only once the hub has followed that.
+func (c *Component) DueObligations(ctx context.Context, q policy.Querier, slug string, number int64, landing ...int64) ([]policy.DueObligation, error) {
 	all, err := read(ctx, q, slug, number)
 	if err != nil {
 		return nil, err
 	}
 	from, out := c.sourcesOf(q, slug), []policy.DueObligation{}
+	for _, n := range landing {
+		from.states[n] = change.StateLanded
+	}
 	for _, o := range all {
+		if o.From != nil {
+			source, err := from.state(ctx, *o.From)
+			if err != nil {
+				return nil, err
+			}
+			o.lift(source)
+		}
 		if !o.in(stateOpen, stateAnswered) {
 			continue
 		}
@@ -262,8 +287,9 @@ func (s *sources) state(ctx context.Context, number int64) (string, error) {
 }
 
 // due reports whether o is due: it comes from no change, or from one that
-// landed. It is read from the source and not from a copy, so that nothing
-// lands between the land of the source and a later step that notes it.
+// landed. It is read from the source and not from a copy, so that a landing
+// judged after the land of the source does not wait for a later step that
+// notes it.
 func (s *sources) due(ctx context.Context, o stored) (bool, error) {
 	if o.From == nil {
 		return true, nil
