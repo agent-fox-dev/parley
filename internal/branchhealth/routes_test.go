@@ -8,9 +8,12 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -190,6 +193,22 @@ func TestReport_KeepsTheResultsOfTheCommitsReportedLast(t *testing.T) {
 	}
 }
 
+func TestReport_KeepsTheResultsARedStateNames(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
+	w.reported(t, "c1 passed")
+	w.reported(t, "c2 failed")
+	w.fill(t, 199)
+	w.reported(t, "c4 failed")
+	if got := w.count(t, "branch_checks"); got != 202 {
+		t.Errorf("%d results are left, want the last 200 and the two the state names", got)
+	}
+	if c := check(t, w.main(t), "build"); c["last_green"] != w.c[1] || c["first_red"] != w.c[2] {
+		t.Errorf("the check is %v, want it good at %s and bad from %s", c, w.c[1], w.c[2])
+	}
+}
+
 func TestWorkspaceDelete_RemovesTheResults(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -254,4 +273,109 @@ func metadata(t *testing.T, e interface{ MarshalJSON() ([]byte, error) }) map[st
 		t.Fatal(err)
 	}
 	return out.Metadata
+}
+
+func TestReport_AnnouncesEachChangeOfAStateOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "a", "checks": ["build", "e2e"]}, {"name": "b", "targets": ["*"], "checks": ["build"]}, {"name": "c", "checks": ["lint"]}`)
+	w.landed(t, 1, w.c[2])
+	w.reported(t, "c1 passed")
+	w.reported(t, "c1 passed e2e")
+	w.wantAnnounced(t, "green for the first time")
+
+	w.reported(t, "c2 failed")
+	w.wantAnnounced(t, "once it failed", "a red", "b red")
+	red := w.written(t, branchRed)[0]
+	want := map[string]any{"branch": "main", "rule": "a", "checks": []any{"build"}, "sha": w.c[2], "last_green": w.c[1], "first_red": w.c[2], "suspects": []any{1.0}}
+	if got := metadata(t, red); !reflect.DeepEqual(got, want) || red.ActorType != "system" || red.ResourceType != "branch" || red.ResourceID != "main" {
+		t.Errorf("the event is %+v with %v, want the hub's about main with %v", red, got, want)
+	}
+	since := w.health(t, "")[0]["since"]
+
+	w.reported(t, "c3 failed")
+	w.reported(t, "c3 failed e2e")
+	w.reported(t, "c4 pending")
+	w.wantAnnounced(t, "while it stays red", "a red", "b red")
+	if got := w.health(t, "")[0]; got["since"] != since || since == nil {
+		t.Errorf("the state is red since %v, want %v as before the later reports", got["since"], since)
+	}
+
+	w.reported(t, "c4 passed")
+	w.wantAnnounced(t, "once one of two checks passed", "a red", "b red", "b green")
+	w.reported(t, "c4 passed e2e")
+	w.wantAnnounced(t, "once both passed", "a red", "b red", "b green", "a green")
+	green := w.written(t, branchGreen)[1]
+	want = map[string]any{"branch": "main", "rule": "a", "checks": []any{"build", "e2e"}, "sha": w.c[4]}
+	if got := metadata(t, green); !reflect.DeepEqual(got, want) || green.ActorType != "system" {
+		t.Errorf("the event is %+v with %v, want the hub's with %v", green, got, want)
+	}
+}
+
+func TestReport_AnnouncesAStateThatChangedWithoutOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.reported(t, "c3 failed")
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
+	if got := w.main(t); got["state"] != "red" {
+		t.Fatalf("main is %v under the new rule, want it red", got)
+	}
+	w.wantAnnounced(t, "after the rule was added")
+	w.reported(t, "c4 failed")
+	w.wantAnnounced(t, "after the next report", "r red")
+
+	gitrepotest.SetRef(t, w.api, "refs/heads/main", w.c[2])
+	w.reported(t, "c1 passed")
+	w.wantAnnounced(t, "after main was moved and a commit left on it passed", "r red", "r green")
+}
+
+func TestReport_AnnouncesOnceForReportsAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
+	w.reported(t, "c1 passed")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			status, answer := w.send(t, http.MethodPut, "api/commits/"+w.c[3+i%2]+"/checks/build", w.ci, map[string]any{"status": "failed"})
+			if status != http.StatusOK {
+				t.Errorf("a report at the same time as others = %d %v, want 200", status, answer)
+			}
+		})
+	}
+	wg.Wait()
+	w.wantAnnounced(t, "after eight failed reports at once", "r red")
+}
+
+func TestReport_StoresNothingWhenAStateCannotBeAnnounced(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
+	w.gate.fail.Store(branchRed)
+	status, answer := w.send(t, http.MethodPut, "api/commits/"+w.c[4]+"/checks/build", w.ci, map[string]any{"status": "failed"})
+	if typ, _ := errorOf(answer); status != http.StatusInternalServerError || typ != "internal" {
+		t.Errorf("without a log the report = %d %v, want 500 internal", status, answer)
+	}
+	if n := w.count(t, "branch_checks") + w.count(t, "branch_states") + len(w.written(t, branchCheck)); n != 0 {
+		t.Errorf("%d results, states and events are left, want none", n)
+	}
+}
+
+// The types of the events of a state.
+const (
+	branchRed   = "parley.branch.red"
+	branchGreen = "parley.branch.green"
+)
+
+// wantAnnounced checks that the states announced so far are want, each a
+// rule and its state, in the order of the events.
+func (w *world) wantAnnounced(t *testing.T, when string, want ...string) {
+	t.Helper()
+	var got []string
+	for _, e := range w.written(t, branchRed, branchGreen) {
+		got = append(got, fmt.Sprint(metadata(t, e)["rule"], " ", strings.TrimPrefix(e.Type, "parley.branch.")))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s, the states announced are %v, want %v", when, got, want)
+	}
 }

@@ -2,7 +2,6 @@ package branchhealth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"sort"
 
 	"github.com/agent-fox-dev/parley/internal/access"
-	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/identity"
 	"github.com/agent-fox-dev/parley/internal/policy"
@@ -18,7 +16,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
-// eventCheck is the type of the event a report writes.
+// eventCheck is the type of the event every report writes.
 const eventCheck = "parley.branch.check"
 
 // Routes are the component's routes. Reporting needs the scope a runner's
@@ -115,11 +113,8 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
 	if branch == "" {
 		branch = ws.DefaultBranch
 	}
-	if err := c.onBranch(ctx, slug, branch, sha); err != nil {
-		return err
-	}
 	s := stored{Workspace: slug, Branch: branch, Name: name, SHA: sha, CheckReport: report, By: policy.WriterOf(p), UpdatedAt: c.deps.Now()}
-	if err := c.report(ctx, s); err != nil {
+	if err := c.report(ctx, s, ws.DefaultBranch); err != nil {
 		return err
 	}
 	server.WriteJSON(w, http.StatusOK, resultOf(s))
@@ -139,20 +134,20 @@ func (c *Component) ready(ctx context.Context, q policy.Querier, slug string) (W
 	return ws, ws.Ready
 }
 
-// onBranch refuses with 404 ref_not_found a branch that does not exist, a
-// commit the repository does not have and one that is neither the branch's
-// head nor one of its ancestors.
-func (c *Component) onBranch(ctx context.Context, slug, branch, sha string) error {
-	absent := func(format string, args ...any) error {
-		return server.NewError("ref_not_found", http.StatusNotFound, fmt.Sprintf(format, args...))
+// onBranch opens the repository of slug and reads the head of branch. It
+// refuses with 404 ref_not_found a branch that does not exist, a commit the
+// repository does not have and one that is neither the head nor one of its
+// ancestors.
+func (c *Component) onBranch(ctx context.Context, slug, branch, sha string) (repo *gitrepo.Repo, head string, err error) {
+	absent := func(format string, args ...any) (*gitrepo.Repo, string, error) {
+		return nil, "", server.NewError("ref_not_found", http.StatusNotFound, fmt.Sprintf(format, args...))
 	}
-	repo, err := c.deps.Repos(ctx, slug)
-	if err != nil {
-		return err
+	if repo, err = c.deps.Repos(ctx, slug); err != nil {
+		return nil, "", err
 	}
 	head, found, err := repo.ResolveBranch(ctx, branch)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	if !found {
 		return absent("%s has no branch %q", slug, branch)
@@ -161,39 +156,16 @@ func (c *Component) onBranch(ctx context.Context, slug, branch, sha string) erro
 	case errors.Is(err, gitrepo.ErrNotFound), err == nil && object.Type != gitrepo.ObjectCommit:
 		return absent("%s has no commit %s", slug, sha)
 	case err != nil:
-		return err
+		return nil, "", err
 	}
 	on, err := repo.IsAncestor(ctx, sha, head)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	if !on {
 		return absent("the commit %s is not on the branch %q", sha, branch)
 	}
-	return nil
-}
-
-// report stores s with its event in one transaction.
-func (c *Component) report(ctx context.Context, s stored) error {
-	return c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
-		// The workspace may have been archived or deleted since git was
-		// asked.
-		if _, err := c.ready(ctx, tx, s.Workspace); err != nil {
-			return err
-		}
-		if err := put(ctx, tx, s); err != nil {
-			return err
-		}
-		if err := prune(ctx, tx, s.Workspace, s.Branch, s.Name, nil); err != nil {
-			return err
-		}
-		_, err := c.deps.Events.Emit(ctx, tx, event.Input{
-			Type: eventCheck, Workspace: &s.Workspace, ActorType: s.By.ActorType, ActorID: s.By.ActorID,
-			ResourceType: "branch", ResourceID: s.Branch,
-			Metadata: map[string]any{"branch": s.Branch, "sha": s.SHA, "name": s.Name, "status": s.Status},
-		})
-		return err
-	})
+	return repo, head, nil
 }
 
 // checkPosition is a result's place in the list of a commit.

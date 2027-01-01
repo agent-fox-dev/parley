@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -146,6 +147,46 @@ func prune(ctx context.Context, tx *sql.Tx, workspace, branch, name string, keep
 AND sha NOT IN (SELECT value FROM json_each(?4))
 AND sha NOT IN (SELECT sha FROM branch_checks WHERE workspace_slug = ?1 AND branch = ?2 AND name = ?3 ORDER BY report DESC LIMIT ?5)`,
 		workspace, branch, name, string(kept), maxReported)
+	return err
+}
+
+// announced is a state as the last report about it found it. Checks are
+// the failed ones, LastGreen and FirstRed those of the first of them, and
+// Suspects the numbers of the changes that can have broken any.
+type announced struct {
+	state               string
+	since               time.Time
+	checks              []string
+	lastGreen, firstRed *string
+	suspects            []int64
+}
+
+// readAnnounced is the state last announced of branch under the rule, read
+// through q; found is false when a report never decided it.
+func readAnnounced(ctx context.Context, q policy.Querier, workspace, branch, rule string) (a announced, found bool, err error) {
+	var since int64
+	err = q.QueryRowContext(ctx, `SELECT state, since FROM branch_states
+WHERE workspace_slug = ? AND branch = ? AND rule = ?`, workspace, branch, rule).Scan(&a.state, &since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return announced{}, false, nil
+	}
+	a.since = time.Unix(0, since).UTC()
+	return a, err == nil, err
+}
+
+// writeAnnounced stores a in tx as the state last announced.
+func writeAnnounced(ctx context.Context, tx *sql.Tx, workspace, branch, rule string, a announced) error {
+	checks, err := json.Marshal(a.checks)
+	if err != nil {
+		return err
+	}
+	suspects, err := json.Marshal(a.suspects)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO branch_states
+(workspace_slug, branch, rule, state, since, checks, last_green, first_red, suspects) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		workspace, branch, rule, a.state, a.since.UnixNano(), string(checks), a.lastGreen, a.firstRed, string(suspects))
 	return err
 }
 

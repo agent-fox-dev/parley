@@ -2,12 +2,15 @@ package branchhealth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/event"
 	"github.com/agent-fox-dev/parley/internal/gitrepo"
 	"github.com/agent-fox-dev/parley/internal/policy"
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
@@ -406,6 +409,13 @@ func (c *Component) answer(ctx context.Context, q policy.Querier, slug, branch s
 	out := State{Branch: branch, Rule: s.rule.Name, State: s.state, Checks: []CheckState{}}
 	if s.state != Unknown {
 		since := s.began()
+		last, found, err := readAnnounced(ctx, q, slug, branch, s.rule.Name)
+		if err != nil {
+			return State{}, err
+		}
+		if found && last.state == s.state {
+			since = last.since
+		}
 		out.Since = timefmt.Optional(&since)
 	}
 	for _, j := range s.checks {
@@ -475,4 +485,164 @@ func (c *Component) suspectsOf(ctx context.Context, q policy.Querier, slug strin
 		out.Changes = append(out.Changes, s)
 	}
 	return out, nil
+}
+
+// The events that tell whoever has to react that a branch broke under a
+// rule, and that it is good again.
+const (
+	eventRed   = "parley.branch.red"
+	eventGreen = "parley.branch.green"
+)
+
+// errOvertaken says that a result was stored on a commit git was not asked
+// about since a report asked it.
+var errOvertaken = errors.New("another commit was reported in between")
+
+// report stores s, prunes the results of its check and announces the
+// states that the report finds changed, all in one transaction. Git is
+// asked for the order of the reported commits before it, and the states
+// are judged in it from the results it sees; a report on another commit in
+// between has git asked again, so that of two reports at once the second
+// judges with the result of the first.
+func (c *Component) report(ctx context.Context, s stored, defaultBranch string) error {
+	for {
+		repo, head, err := c.onBranch(ctx, s.Workspace, s.Branch, s.SHA)
+		if err != nil {
+			return err
+		}
+		_, results, err := c.ruling(ctx, c.deps.Store.Main(), s, defaultBranch)
+		if err != nil {
+			return err
+		}
+		l, err := lineOf(ctx, repo, head, append(commitsOf(results), s.SHA))
+		if err != nil {
+			return err
+		}
+		err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error { return c.reportIn(ctx, tx, s, defaultBranch, l) })
+		if !errors.Is(err, errOvertaken) {
+			return err
+		}
+	}
+}
+
+// ruling reads, through q, the rules for after landing that name the check
+// of s and are about its branch, and the results of all their checks.
+func (c *Component) ruling(ctx context.Context, q policy.Querier, s stored, defaultBranch string) ([]policy.AfterLandingRule, map[string][]result, error) {
+	rev, err := policy.CurrentRevision(ctx, q, s.Workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rules []policy.AfterLandingRule
+	for _, r := range rev.Document.AfterLanding {
+		if r.Matches(s.Branch, defaultBranch) && slices.Contains(r.Checks, s.Name) {
+			rules = append(rules, r)
+		}
+	}
+	results, err := decided(ctx, q, s.Workspace, s.Branch, checksOf(rules))
+	return rules, results, err
+}
+
+// reportIn is report in its transaction tx, with the line l read before
+// it. It fails with errOvertaken when l does not answer for a result.
+func (c *Component) reportIn(ctx context.Context, tx *sql.Tx, s stored, defaultBranch string, l line) error {
+	// The workspace may have been archived or deleted since git was asked.
+	if _, err := c.ready(ctx, tx, s.Workspace); err != nil {
+		return err
+	}
+	if err := put(ctx, tx, s); err != nil {
+		return err
+	}
+	rules, results, err := c.ruling(ctx, tx, s, defaultBranch)
+	if err != nil {
+		return err
+	}
+	for _, sha := range commitsOf(results) {
+		if !l.asked[sha] {
+			return errOvertaken
+		}
+	}
+	if _, err := c.deps.Events.Emit(ctx, tx, event.Input{
+		Type: eventCheck, Workspace: &s.Workspace, ActorType: s.By.ActorType, ActorID: s.By.ActorID,
+		ResourceType: "branch", ResourceID: s.Branch,
+		Metadata: map[string]any{"branch": s.Branch, "sha": s.SHA, "name": s.Name, "status": s.Status},
+	}); err != nil {
+		return err
+	}
+	var keep []string
+	for _, rule := range rules {
+		now := l.judgeRule(rule, results)
+		if err := c.announce(ctx, tx, s, now); err != nil {
+			return err
+		}
+		for _, j := range now.checks {
+			if j.name == s.Name && j.failed() {
+				keep = []string{j.lastGreen, j.firstRed}
+			}
+		}
+	}
+	return prune(ctx, tx, s.Workspace, s.Branch, s.Name, keep)
+}
+
+// announce stores the state now that the report s finds the branch in, and
+// writes its event when it is red and was not announced so, or green after
+// it was announced red. An unknown state is not stored, so that a branch
+// whose state was unknown for a while is not announced twice.
+func (c *Component) announce(ctx context.Context, tx *sql.Tx, s stored, now standing) error {
+	if now.state == Unknown {
+		return nil
+	}
+	last, found, err := readAnnounced(ctx, tx, s.Workspace, s.Branch, now.rule.Name)
+	if err != nil {
+		return err
+	}
+	a := announced{state: now.state, since: now.began(), checks: now.rule.Checks, suspects: []int64{}}
+	if found && last.state == now.state {
+		a.since = last.since
+	}
+	if now.state == Red {
+		if err := c.broken(ctx, tx, s.Workspace, now, &a); err != nil {
+			return err
+		}
+	}
+	if err := writeAnnounced(ctx, tx, s.Workspace, s.Branch, now.rule.Name, a); err != nil {
+		return err
+	}
+	in := event.Input{Workspace: &s.Workspace, ActorType: event.ActorSystem, ResourceType: "branch", ResourceID: s.Branch}
+	meta := map[string]any{"branch": s.Branch, "rule": now.rule.Name, "checks": a.checks, "sha": s.SHA}
+	switch {
+	case now.state == Red && last.state != Red:
+		in.Type = eventRed
+		meta["last_green"], meta["first_red"], meta["suspects"] = a.lastGreen, a.firstRed, a.suspects
+	case now.state == Green && last.state == Red:
+		in.Type = eventGreen
+	default:
+		return nil
+	}
+	in.Metadata = meta
+	_, err = c.deps.Events.Emit(ctx, tx, in)
+	return err
+}
+
+// broken fills in what the red state now is red for.
+func (c *Component) broken(ctx context.Context, tx *sql.Tx, slug string, now standing, a *announced) error {
+	a.checks = nil
+	for _, j := range now.checks {
+		if !j.failed() {
+			continue
+		}
+		if a.checks == nil {
+			a.lastGreen, a.firstRed = named(j.lastGreen), named(j.firstRed)
+		}
+		a.checks = append(a.checks, j.name)
+		numbers, _, err := c.landedIn(ctx, tx, slug, j.suspects)
+		if err != nil {
+			return err
+		}
+		for _, n := range numbers {
+			if len(a.suspects) < maxSuspects && !slices.Contains(a.suspects, n) {
+				a.suspects = append(a.suspects, n)
+			}
+		}
+	}
+	return nil
 }
