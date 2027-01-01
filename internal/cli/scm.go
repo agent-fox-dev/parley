@@ -295,7 +295,9 @@ func (f queryFlag) add(fs *pflag.FlagSet) {
 func (f queryFlag) addTo(query url.Values, fs *pflag.FlagSet, commandPath string) error {
 	switch f.kind {
 	case listFlag:
-		values, _ := fs.GetStringArray(f.name)
+		// GetStringArray reads the values back from their text, which loses a
+		// single empty one.
+		values := fs.Lookup(f.name).Value.(pflag.SliceValue).GetSlice()
 		for _, value := range values {
 			if err := f.takes(value, commandPath); err != nil {
 				return err

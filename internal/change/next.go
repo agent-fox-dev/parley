@@ -38,11 +38,16 @@ type NextMove struct {
 // Reason is one thing a change waits for, addressed to one party. Which of
 // the members after Who it has depends on its kind.
 type Reason struct {
-	Kind      string   `json:"kind"`
-	Who       string   `json:"who"`
-	Cause     string   `json:"cause,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Agent     string   `json:"agent,omitempty"`
+	Kind  string `json:"kind"`
+	Who   string `json:"who"`
+	Cause string `json:"cause,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	// Key is the key of an obligation, From the number of the change it
+	// comes from, and Reporter the username of who reported it.
+	Key       string   `json:"key,omitempty"`
+	From      *int64   `json:"from,omitempty"`
+	Reporter  string   `json:"reporter,omitempty"`
 	Rules     []string `json:"rules,omitempty"`
 	Rule      string   `json:"rule,omitempty"`
 	Missing   int      `json:"missing,omitempty"`

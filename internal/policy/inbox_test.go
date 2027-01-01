@@ -410,3 +410,34 @@ func TestInbox_AnswersABoundTokenWhatItsBindingReaches(t *testing.T) {
 	w.wantInbox(t, "bound to the fork", w.danaF1, "as=approver", map[int64]string{})
 	w.wantInbox(t, "bound to the fork", w.danaF1, "workspace=web", map[int64]string{})
 }
+
+func TestInbox_AddressesAnAnswerToWhoReportedTheObligation(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, rev := w.agent(t, w.dana, "rev")
+	w.putPolicy(t, `{"default": {"obligations": "confirmed"}}`)
+	agents, owners := w.openChecked(t, "agents", w.byMel), w.openChecked(t, "owners", w.byMel)
+	report := func(number int64, credential string) {
+		t.Helper()
+		if r := w.send(t, http.MethodPut, obligationsPath(number)+"/k", credential, map[string]any{"instruction": "do it"}, nil); r.status != http.StatusCreated {
+			t.Fatalf("report on %d = %d %s, want 201", number, r.status, r.body)
+		}
+	}
+	report(agents, rev)
+	report(owners, w.danaKey)
+	w.wantInbox(t, "open, for the author", w.melKey, "", map[int64]string{agents: "api author now obligation", owners: "api author now obligation"})
+	w.wantInbox(t, "open, for the owner", w.danaKey, "", map[int64]string{})
+	w.wantInbox(t, "open, for the agent", rev, "", map[int64]string{})
+
+	w.answers(t, agents, "k")
+	w.answers(t, owners, "k")
+	w.wantInbox(t, "answered, for the author", w.melKey, "", map[int64]string{})
+	w.wantInbox(t, "answered, for the owner", w.danaKey, "", map[int64]string{owners: "api owner,reporter now obligation_confirm"})
+	w.wantInbox(t, "answered, for the agent", rev, "as=reporter", map[int64]string{agents: "api reporter now obligation_confirm"})
+	w.wantInbox(t, "answered, for the agent as a reviewer", rev, "as=reviewer", map[int64]string{})
+
+	if r := w.send(t, http.MethodPost, obligationsPath(agents)+"/k/confirm", rev, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("confirm = %d %s, want 200", r.status, r.body)
+	}
+	w.wantInbox(t, "confirmed, for the agent", rev, "", map[int64]string{})
+}

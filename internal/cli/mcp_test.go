@@ -201,7 +201,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 	opts.stdin = untouchable{t}
 	tools := mcpList(t, opts, onHub(hub.URL, "--no-code-mode")...)
 
-	defaults := []string{"activity", "change", "claim", "fork", "inbox", "land", "sandbox", "scm"}
+	defaults := []string{"activity", "change", "claim", "fork", "inbox", "land", "obligation", "sandbox", "scm"}
 	want := commandsOf(cmds, func(group string, c commandHelp) bool {
 		if c.Name == "sandbox shell" || c.Name == "fork clone" {
 			return false
@@ -211,14 +211,14 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 	if got := toolNames(tools); !slices.Equal(got, want) {
 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
 	}
-	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
 		toolNamed(t, tools, name)
 	}
 	if slices.Contains(toolNames(tools), "workspace_delete") {
 		t.Error("the default selection holds workspace_delete")
 	}
-	if len(tools) > 80 {
-		t.Errorf("the default selection has %d tools, want at most 80", len(tools))
+	if len(tools) > 85 {
+		t.Errorf("the default selection has %d tools, want at most 85", len(tools))
 	}
 	if n := hub.requestCount(); n != 0 {
 		t.Errorf("mcp --list sent %d requests, want none", n)
@@ -323,6 +323,7 @@ func TestMCPList_ServesTheGroupsNamed(t *testing.T) {
 	}{
 		{"scm", commandsOf(cmds, in("scm"))},
 		{"scm:read", commandsOf(cmds, func(g string, c commandHelp) bool { return g == "scm" && reads(c) })},
+		{"obligation:read", []string{"obligation_list"}},
 		{"issue,pr:read", commandsOf(cmds, func(g string, c commandHelp) bool { return g == "issue" || g == "pr" && reads(c) })},
 		{"workspace", commandsOf(cmds, in("workspace"))},
 		{" claim , land ", commandsOf(cmds, in("claim", "land"))},
@@ -1228,8 +1229,8 @@ func TestMCPList_ListsCodeModeAfterTheOtherTools(t *testing.T) {
 	if slices.Contains(toolNames(without), "code_mode") {
 		t.Error("--no-code-mode lists code_mode")
 	}
-	if len(tools) > 81 {
-		t.Errorf("the default selection has %d tools, want at most 80 and code_mode", len(tools))
+	if len(tools) > 86 {
+		t.Errorf("the default selection has %d tools, want at most 85 and code_mode", len(tools))
 	}
 }
 

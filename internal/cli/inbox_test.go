@@ -41,7 +41,7 @@ func TestInbox_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
 		// says is what the message names.
 		says string
 	}{
-		{[]string{"--as", "author", "--as", "boss"}, "author or reviewer or approver or owner"},
+		{[]string{"--as", "author", "--as", "boss"}, "author or reviewer or approver or owner or reporter"},
 		{[]string{"demo"}, "inbox"},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {

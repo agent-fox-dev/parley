@@ -25,10 +25,11 @@ const (
 	roleReviewer = "reviewer"
 	roleApprover = "approver"
 	roleOwner    = "owner"
+	roleReporter = "reporter"
 )
 
 // inboxRoles are the roles in the order an entry names them.
-var inboxRoles = []string{roleAuthor, roleReviewer, roleApprover, roleOwner}
+var inboxRoles = []string{roleAuthor, roleReviewer, roleApprover, roleOwner, roleReporter}
 
 // inboxItem is an entry of GET /user/inbox: a change with the reasons
 // addressed to the caller and the roles they are addressed in. Who is the
@@ -390,7 +391,10 @@ func (i inboxReader) addressed(ctx context.Context, ch change.Change, authorLand
 		}
 		return false, nil
 	case roleOwner:
-		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonBrokeBranch || reason.Kind == reasonLand && !authorLands), nil
+		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonBrokeBranch || reason.Kind == reasonLand && !authorLands ||
+			reason.Kind == reasonConfirm && reason.Who == change.WhoPerson), nil
+	case roleReporter:
+		return reason.Kind == reasonConfirm && reason.Reporter == i.user.Username, nil
 	}
 	return false, nil
 }

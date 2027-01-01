@@ -46,13 +46,13 @@ func unsatisfied(rule string, edit func(*Requirement)) Requirement {
 
 // wantNext reports an error unless the next move of ch, above the change
 // below (0 for none), is want as JSON.
-func wantNext(t *testing.T, ch change.Change, below int64, want string) {
+func wantNext(t *testing.T, ch change.Change, below int64, want string, due ...DueObligation) {
 	t.Helper()
 	var under change.Below
 	if below != 0 {
 		under.Held = &below
 	}
-	next, err := nextMove(ch, under)
+	next, err := nextMove(ch, under, due)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,4 +204,35 @@ func TestNextMove_AsksOnlyTheAuthorOfADraft(t *testing.T) {
 		ch.Landing.Status, ch.Landing.Reason = change.LandingBlocked, new(reasonDraft)
 	})
 	wantNext(t, draft, 3, `{"who":"author","reasons":[{"kind":"draft","who":"author"},{"kind":"conflict","who":"author"}]}`)
+}
+
+func TestNextMove_AsksForWhatItsObligationsWaitFor(t *testing.T) {
+	waits := func(rule string, out ...OutstandingObligation) Requirement {
+		return unsatisfied(rule, func(r *Requirement) {
+			r.Obligations = RequiredObligations{Level: ObligationsConfirmed, Outstanding: out}
+		})
+	}
+	open := OutstandingObligation{Key: "rename", State: ObligationOpen, From: new(int64(12))}
+	byAgent, byPerson := OutstandingObligation{Key: "a", State: ObligationAnswered}, OutstandingObligation{Key: "p", State: ObligationAnswered}
+	due := []DueObligation{{Key: "a", State: ObligationAnswered, Reporter: "rev", ByAgent: true}, {Key: "p", State: ObligationAnswered, Reporter: "dana"}}
+	const author = `{"kind":"obligation","who":"author","key":"rename","from":12,"rules":["x","y"]}`
+	const reviewer = `{"kind":"obligation_confirm","who":"reviewer","key":"a","reporter":"rev","rules":["x"]}`
+	const person = `{"kind":"obligation_confirm","who":"person","key":"p","reporter":"dana","rules":["x"]}`
+	for _, tc := range []struct {
+		name string
+		ch   change.Change
+		want string
+	}{
+		{"an open one in two rules", landable(requiring(t, waits("x", open), waits("y", open))), `{"who":"author","reasons":[` + author + `]}`},
+		{"one without a source", landable(requiring(t, waits("x", OutstandingObligation{Key: "k", State: ObligationOpen}))),
+			`{"who":"author","reasons":[{"kind":"obligation","who":"author","key":"k","rules":["x"]}]}`},
+		{"an answer to an agent", landable(requiring(t, waits("x", byAgent))), `{"who":"reviewer","reasons":[` + reviewer + `]}`},
+		{"an answer to a person", landable(requiring(t, waits("x", byPerson))), `{"who":"person","reasons":[` + person + `]}`},
+		{"one of each", landable(requiring(t, waits("x", byPerson, byAgent, open), waits("y", open))),
+			`{"who":"author","reasons":[` + author + `,` + reviewer + `,` + person + `]}`},
+		{"a draft asks its author alone", landable(requiring(t, waits("x", byPerson, byAgent, open), waits("y", open)), func(ch *change.Change) { ch.State = change.StateDraft }),
+			`{"who":"author","reasons":[{"kind":"draft","who":"author"},` + author + `]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) { wantNext(t, tc.ch, 0, tc.want, due...) })
+	}
 }
