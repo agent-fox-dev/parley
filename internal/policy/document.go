@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -66,21 +67,58 @@ type Rule struct {
 	Require Require  `json:"require"`
 }
 
-// Document is a policy document in its normal form: Default always present,
-// every requirement member filled, every Exclude a list, and Targets kept
-// only where the author gave it. Its JSON encoding validates to an equal
-// Document.
+// AfterLandingRule is a rule for after landing: the branches its Targets
+// match, or the workspace's default branch when Targets is nil, are good
+// while every check of Checks, reported on their commits, passed. It
+// selects no change and asks nothing of one.
+type AfterLandingRule struct {
+	Name    string   `json:"name"`
+	Targets []string `json:"targets,omitempty"`
+	Checks  []string `json:"checks"`
+}
+
+// Matches reports whether the rule is about branch in a workspace whose
+// default branch is defaultBranch.
+func (r AfterLandingRule) Matches(branch, defaultBranch string) bool {
+	if r.Targets == nil {
+		return branch == defaultBranch
+	}
+	return workspace.MatchAnyBranchGlob(r.Targets, branch)
+}
+
+// Document is a policy document in its normal form: Default and
+// AfterLanding always present, every requirement member filled, every
+// Exclude a list, and Targets kept only where the author gave it. Its JSON
+// encoding validates to an equal Document.
 type Document struct {
-	Default Require `json:"default"`
-	Rules   []Rule  `json:"rules"`
+	Default      Require            `json:"default"`
+	Rules        []Rule             `json:"rules"`
+	AfterLanding []AfterLandingRule `json:"after_landing"`
+}
+
+// UnmarshalJSON reads a stored document. One stored before a document could
+// hold rules for after landing is read as one that holds none, so that it
+// is answered in the normal form without being written again.
+func (d *Document) UnmarshalJSON(raw []byte) error {
+	type plain Document
+	var p plain
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if p.AfterLanding == nil {
+		p.AfterLanding = []AfterLandingRule{}
+	}
+	*d = Document(p)
+	return nil
 }
 
 // NeverSet is the document of a workspace that never set a policy, revision
 // 0, and of every task fork: no rules, and a default that requires nothing,
 // so every change may land. Callers must not modify it.
 var NeverSet = Document{
-	Default: Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
-	Rules:   []Rule{},
+	Default:      Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
+	Rules:        []Rule{},
+	AfterLanding: []AfterLandingRule{},
 }
 
 // The limits of a document. The size is the byte length of the JSON text as
@@ -91,6 +129,9 @@ const (
 	maxGlobRunes     = 255
 	maxApprovals     = 10
 	maxAgents        = 10
+
+	maxAfterLandingRules  = 20
+	maxAfterLandingChecks = 20
 )
 
 var (
@@ -105,9 +146,11 @@ const defaultRule = "default"
 // InvalidPolicyError is a document that breaks a rule of the format. It
 // names the first violation only: Rule is the rule's name ("default" for
 // the default requirement, nil for the document as a whole or a rule
-// without a usable name), Index the rule's zero-based position (nil outside
-// a rule), and Field the member at fault, prefixed "require." inside a
-// rule's requirement and followed by "[i]" when one entry of a list is.
+// without a usable name), Index the rule's zero-based position in its list
+// (nil outside a rule), and Field the member at fault, prefixed "require."
+// inside a rule's requirement and "after_landing." inside a rule for after
+// landing, which a rule of the other list may share its name and position
+// with, and followed by "[i]" when one entry of a list is.
 type InvalidPolicyError struct {
 	Rule   *string
 	Index  *int
@@ -142,8 +185,8 @@ func (e *InvalidPolicyError) APIError() *server.Error {
 // Validate checks the JSON text raw against the format of a policy document
 // and returns its normal form. A document that breaks the format is refused
 // with an *InvalidPolicyError naming the first violation, in a fixed order:
-// size, top-level member types, rule count, default, then each rule in
-// document order. The agents a requirement names are checked against the
+// size, the types of rules and default, rule count, default, then each rule
+// in document order, and last the rules for after landing. The agents a requirement names are checked against the
 // assignments of the workspace slug, the one the document is for. A failure
 // of a lookup of users or assignments is returned as it is.
 func Validate(ctx context.Context, raw []byte, slug string, users Users) (*Document, error) {
@@ -184,7 +227,94 @@ func Validate(ctx context.Context, raw []byte, slug string, users Users) (*Docum
 		}
 		doc.Rules = append(doc.Rules, r)
 	}
+	if doc.AfterLanding, err = afterLandingRules(top); err != nil {
+		return nil, err
+	}
 	return doc, nil
+}
+
+// afterLandingRules reads the rules for after landing of the document top,
+// an empty list for one without them.
+func afterLandingRules(top map[string]any) ([]AfterLandingRule, error) {
+	const member = "after_landing"
+	out := []AfterLandingRule{}
+	v, present := top[member]
+	if !present {
+		return out, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, invalid(nil, nil, member, "is not a list")
+	}
+	if len(list) > maxAfterLandingRules {
+		return nil, invalid(nil, nil, member, fmt.Sprintf("holds more than %d rules", maxAfterLandingRules))
+	}
+	seen := make(map[string]bool, len(list))
+	for i, item := range list {
+		r, err := afterLandingRule(item, i, seen)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// afterLandingRule checks the rule for after landing at index i, in the
+// order name, targets, checks, members it does not know by name. Unlike a
+// rule's, an unknown member is refused: one that seems to ask something of
+// a change would be taken for a requirement. seen holds the names of the
+// earlier rules and gets this one's.
+func afterLandingRule(item any, i int, seen map[string]bool) (AfterLandingRule, error) {
+	const prefix = "after_landing."
+	obj, ok := item.(map[string]any)
+	if !ok {
+		return AfterLandingRule{}, invalid(nil, &i, entry("after_landing", i), "is not an object")
+	}
+	name, ok := obj["name"].(string)
+	if !ok {
+		return AfterLandingRule{}, invalid(nil, &i, prefix+"name", "is missing or not a string")
+	}
+	fail := func(field, reason string) (AfterLandingRule, error) {
+		return AfterLandingRule{}, invalid(&name, &i, prefix+field, reason)
+	}
+	switch {
+	case !ruleName.MatchString(name):
+		return fail("name", "must match "+ruleName.String())
+	case seen[name]:
+		return fail("name", "an earlier rule for after landing has the same name")
+	}
+	seen[name] = true
+
+	r := AfterLandingRule{Name: name}
+	var field, reason string
+	if r.Targets, field, reason = targets(obj); field != "" {
+		return fail(field, reason)
+	}
+	checks, present, field, reason := stringList(obj, "checks")
+	switch {
+	case field != "":
+		return fail(field, reason)
+	case !present || len(checks) == 0:
+		return fail("checks", "must name at least one check")
+	case len(checks) > maxAfterLandingChecks:
+		return fail("checks", fmt.Sprintf("holds more than %d checks", maxAfterLandingChecks))
+	}
+	for k, c := range checks {
+		switch {
+		case !checkName.MatchString(c):
+			return fail(entry("checks", k), "must match "+checkName.String())
+		case slices.Contains(checks[:k], c):
+			return fail(entry("checks", k), "an earlier entry names the same check")
+		}
+	}
+	r.Checks = checks
+	for _, member := range slices.Sorted(maps.Keys(obj)) {
+		if !slices.Contains([]string{"name", "targets", "checks"}, member) {
+			return fail(member, "is no member of a rule for after landing")
+		}
+	}
+	return r, nil
 }
 
 // decodeObject decodes raw as one JSON object, numbers kept as written so

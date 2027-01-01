@@ -168,6 +168,25 @@ func TestPutPolicy_ReevaluatesEveryDraftAndOpenChangeAndLeavesClosedOnes(t *test
 	}
 }
 
+func TestPutPolicy_LeavesEveryLandingAsItWasWithRulesForAfterLanding(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const rules = `"rules": [{"name": "free", "paths": ["free/**"], "require": {"approvals": 0}}]`
+	w.putPolicy(t, `{`+rules+`}`)
+	landings := map[int64]map[string]any{}
+	for branch, path := range map[string]string{"free": "free/x", "held": "x"} {
+		n := w.openTouching(t, branch, path)
+		w.checked(t, "api", n)
+		landings[n] = w.landing(t, n)
+	}
+	w.putPolicy(t, `{`+rules+`, "after_landing": [{"name": "free", "checks": ["test"]}]}`)
+	for n, before := range landings {
+		if got := w.landing(t, n); !reflect.DeepEqual(got, before) {
+			t.Errorf("with a rule for after landing the landing of %d is %v, want %v as without", n, got, before)
+		}
+	}
+}
+
 func TestPutPolicy_AnnouncesEveryChangeItMakesLandableOnce(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

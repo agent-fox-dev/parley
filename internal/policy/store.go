@@ -60,16 +60,17 @@ type Revision struct {
 var revisionZero = Revision{Document: NeverSet}
 
 // MarshalJSON writes the revision as the policy routes answer it:
-// revision, default, rules, updated_at (whole seconds in UTC) and
+// revision, default, rules, after_landing, updated_at (whole seconds in UTC) and
 // updated_by, the last two null for revision 0.
 func (r Revision) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Revision  int64         `json:"revision"`
-		Default   Require       `json:"default"`
-		Rules     []Rule        `json:"rules"`
-		UpdatedAt *timefmt.Time `json:"updated_at"`
-		UpdatedBy *Writer       `json:"updated_by"`
-	}{r.Number, r.Document.Default, r.Document.Rules, timefmt.Optional(r.UpdatedAt), r.UpdatedBy})
+		Revision     int64              `json:"revision"`
+		Default      Require            `json:"default"`
+		Rules        []Rule             `json:"rules"`
+		AfterLanding []AfterLandingRule `json:"after_landing"`
+		UpdatedAt    *timefmt.Time      `json:"updated_at"`
+		UpdatedBy    *Writer            `json:"updated_by"`
+	}{r.Number, r.Document.Default, r.Document.Rules, r.Document.AfterLanding, timefmt.Optional(r.UpdatedAt), r.UpdatedBy})
 }
 
 // selectRevision reads the columns scanRevision reads.
