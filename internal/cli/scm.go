@@ -44,7 +44,8 @@ type queryFlag struct {
 	param string
 	// sends is the value a switch sends.
 	sends string
-	// oneOf, when not empty, are the only values a text flag takes.
+	// oneOf, when not empty, are the only values a text flag takes, or each
+	// value of a list flag.
 	oneOf []string
 }
 
@@ -295,6 +296,11 @@ func (f queryFlag) addTo(query url.Values, fs *pflag.FlagSet, commandPath string
 	switch f.kind {
 	case listFlag:
 		values, _ := fs.GetStringArray(f.name)
+		for _, value := range values {
+			if err := f.takes(value, commandPath); err != nil {
+				return err
+			}
+		}
 		query[f.param] = append(query[f.param], values...)
 	case switchFlag:
 		if on, _ := fs.GetBool(f.name); on {
@@ -310,10 +316,18 @@ func (f queryFlag) addTo(query url.Values, fs *pflag.FlagSet, commandPath string
 		query.Set("end_line", strconv.Itoa(end))
 	case textFlag, intFlag:
 		value := fs.Lookup(f.name).Value.String()
-		if len(f.oneOf) > 0 && !slices.Contains(f.oneOf, value) {
-			return usageError("%s takes --%s %s, got %q", commandPath, f.name, strings.Join(f.oneOf, " or "), value)
+		if err := f.takes(value, commandPath); err != nil {
+			return err
 		}
 		query.Set(f.param, value)
+	}
+	return nil
+}
+
+// takes refuses, as a usage error, a value that is none of oneOf.
+func (f queryFlag) takes(value, commandPath string) error {
+	if len(f.oneOf) > 0 && !slices.Contains(f.oneOf, value) {
+		return usageError("%s takes --%s %s, got %q", commandPath, f.name, strings.Join(f.oneOf, " or "), value)
 	}
 	return nil
 }

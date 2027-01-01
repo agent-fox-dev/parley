@@ -3,7 +3,7 @@
   "spec_id": "71",
   "spec_name": "next_move",
   "schema_version": 3,
-  "updated_at": "2027-01-01T09:13:03Z",
+  "updated_at": "2027-01-01T09:15:55Z",
   "activation": {
     "profile": "full",
     "intent_hash": "f70b8828e32cb7763bc647a53afad18442d07c34ada27b5f76dba57097f690f3",
@@ -322,7 +322,112 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "started_from": "4705d4e5b5a92157df7c658b56a795d2559bbe2c",
+      "evidence": [
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestChangeList_KeepsTheChangesThatWaitForAParty",
+              "failed": {
+                "at": "2027-01-01T09:13:16Z",
+                "tree": "2946fe77c3ad39b9caf4a19d1a39be8f5b2f63e6",
+                "commit": "4705d4e5b5a92157df7c658b56a795d2559bbe2c",
+                "patch": "88af0f8717eb551e5b0bee776995584d23608ba754af109d6b5d22ba5d5b12e9"
+              },
+              "passed": {
+                "at": "2027-01-01T09:15:52Z",
+                "tree": "ffc97799b5d7b2a49632ac4f6e9851a536cfec86"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/next_routes_test.go",
+              "red": "89055b1d9c2b7d94888aa8cef11e014d5c001a3e616872fa1b802492935ded5f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestChangeList_KeepsTheChangesThatWaitForAParty",
+              "failed": {
+                "at": "2027-01-01T09:13:16Z",
+                "tree": "2946fe77c3ad39b9caf4a19d1a39be8f5b2f63e6",
+                "commit": "4705d4e5b5a92157df7c658b56a795d2559bbe2c",
+                "patch": "88af0f8717eb551e5b0bee776995584d23608ba754af109d6b5d22ba5d5b12e9"
+              },
+              "passed": {
+                "at": "2027-01-01T09:15:52Z",
+                "tree": "ffc97799b5d7b2a49632ac4f6e9851a536cfec86"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/next_routes_test.go",
+              "red": "89055b1d9c2b7d94888aa8cef11e014d5c001a3e616872fa1b802492935ded5f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeList_SendsAParameterForEachFlagGiven",
+              "failed": {
+                "at": "2027-01-01T09:13:16Z",
+                "tree": "2946fe77c3ad39b9caf4a19d1a39be8f5b2f63e6",
+                "commit": "4705d4e5b5a92157df7c658b56a795d2559bbe2c",
+                "patch": "88af0f8717eb551e5b0bee776995584d23608ba754af109d6b5d22ba5d5b12e9"
+              },
+              "passed": {
+                "at": "2027-01-01T09:15:52Z",
+                "tree": "ffc97799b5d7b2a49632ac4f6e9851a536cfec86"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_test.go",
+              "red": "5e897b0f702c46cc94ef83cda66e881e1026b25172c34b10d2ef96290bfb0936"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "500e51b0f95e470d707ddc6a60ea8c05abb1370da0b85e8780a97678eff8c7a7"
+        },
+        {
+          "path": "docs/cli.md",
+          "sha256": "b284d54e8b76f72df374f2c44801c1331f95bf9e9aaccfbbf7400059eb9c56c9"
+        },
+        {
+          "path": "internal/change/list.go",
+          "sha256": "4f2a653830fe48c4d9dd8db507c91646451e519b3c00917451ce8a9e10120669"
+        },
+        {
+          "path": "internal/change/list_test.go",
+          "sha256": "e3d2647b48697c230d93e1c3c4df91ef51bdb0740dab552fc8830c3431fa7677"
+        },
+        {
+          "path": "internal/cli/change.go",
+          "sha256": "50e68b56a4ac45eadf3b382f954b9db327edbde222f44c0b01f21d04e1b85949"
+        },
+        {
+          "path": "internal/cli/change_test.go",
+          "sha256": "5e897b0f702c46cc94ef83cda66e881e1026b25172c34b10d2ef96290bfb0936"
+        },
+        {
+          "path": "internal/policy/next_routes_test.go",
+          "sha256": "89055b1d9c2b7d94888aa8cef11e014d5c001a3e616872fa1b802492935ded5f"
+        }
+      ]
     },
     {
       "id": 3,

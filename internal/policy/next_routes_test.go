@@ -2,8 +2,11 @@ package policy_test
 
 import (
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
@@ -127,5 +130,80 @@ func TestNext_IsAnsweredWithTheChangeOnEveryRoute(t *testing.T) {
 				t.Errorf("next = %q %v, want the runner asked for the pending check", who, kinds)
 			}
 		})
+	}
+}
+
+func TestChangeList_KeepsTheChangesThatWaitForAParty(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"rules": [{"name": "asked", "paths": ["asked/**"], "require": {"approvals": 1}}]}`)
+	draft := func(in *change.OpenInput) { in.Draft = true }
+	// The author and a person are asked in turn, so that no page of the
+	// store's rows is a page of the answer.
+	var author, person []float64
+	for i, name := range []string{"p1", "a1", "p2", "a2", "p3"} {
+		if i%2 == 1 {
+			author = append(author, float64(w.openTouching(t, name, "own/"+name, draft)))
+			continue
+		}
+		person = append(person, float64(w.openTouching(t, name, "asked/"+name)))
+	}
+	all := slices.Concat(author, person)
+	slices.Sort(all)
+	// A landed change waits for nobody.
+	landed := w.openTouching(t, "landed", "own/landed")
+	w.checked(t, "api", landed)
+	if status, body := w.land(t, "api", landed, w.danaKey, nil); status != http.StatusOK {
+		t.Fatalf("land = %d %v, want 200", status, body)
+	}
+	// Two changes on top of one another, both of their author.
+	head := commit(t, w.api, "s1", w.base, map[string]string{"own/s1": "1\n"})
+	s1 := w.open(t, "api", "s1", draft).Number
+	commit(t, w.api, "s2", head, map[string]string{"asked/s2": "2\n"})
+	s2 := w.open(t, "api", "s2").Number
+	stack := "stack_of=" + strconv.FormatInt(s1, 10)
+
+	for _, tc := range []struct {
+		query string
+		pages [][]float64
+	}{
+		{"target_branch=main&next=author&limit=1", [][]float64{{author[0]}, {author[1]}, {float64(s1)}}},
+		{"next=author&next=person", [][]float64{slices.Concat(all, []float64{float64(s1), float64(s2)})}},
+		{"next=person&limit=2", [][]float64{person[:2], {person[2], float64(s2)}}},
+		{"next=person&path=asked/p*&limit=2", [][]float64{person[:2], person[2:]}},
+		{"next=author&state=landed", [][]float64{{}}},
+		{"next=ready", [][]float64{{}}},
+		{stack + "&next=person", [][]float64{{float64(s2)}}},
+		{stack + "&next=author&next=person&limit=1", [][]float64{{float64(s1)}, {float64(s2)}}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			var pages [][]float64
+			for cursor := ""; len(pages) <= len(tc.pages); {
+				r := w.get(t, "/api/v1/workspaces/api/changes?sort=number&"+tc.query+cursor, w.danaKey)
+				if r.status != http.StatusOK {
+					t.Fatalf("list = %d %s, want 200", r.status, r.body)
+				}
+				page := []float64{}
+				for _, item := range r.json["items"].([]any) {
+					page = append(page, item.(map[string]any)["number"].(float64))
+				}
+				pages = append(pages, page)
+				next, _ := r.json["next_cursor"].(string)
+				if next == "" {
+					break
+				}
+				cursor = "&cursor=" + url.QueryEscape(next)
+			}
+			if !reflect.DeepEqual(pages, tc.pages) {
+				t.Errorf("pages = %v, want %v", pages, tc.pages)
+			}
+		})
+	}
+
+	r := w.get(t, "/api/v1/workspaces/api/changes?next=author&next=nobody", w.danaKey)
+	e, _ := r.json["error"].(map[string]any)
+	if message, _ := e["message"].(string); r.status != http.StatusBadRequest || r.errorType() != "invalid_request" ||
+		!strings.Contains(message, "author, runner, reviewer, person, hub, ready") {
+		t.Errorf("next=nobody = %d %s, want 400 invalid_request with the values taken", r.status, r.body)
 	}
 }

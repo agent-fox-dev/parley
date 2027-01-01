@@ -178,8 +178,9 @@ func TestChangeList_SendsAParameterForEachFlagGiven(t *testing.T) {
 		{
 			[]string{"list", "demo", "--state", "draft", "--state", "landed", "--target", "main", "--author", "me", "--session", "s1",
 				"--label", "perf", "--path", "docs/**", "--mergeable", "clean", "--landing-status", "ready", "--stack-of", "4",
-				"--limit", "10", "--cursor", "abc"},
+				"--next", "author", "--next", "person", "--limit", "10", "--cursor", "abc"},
 			url.Values{
+				"next":  {"author", "person"},
 				"state": {"draft", "landed"}, "target_branch": {"main"}, "author": {"me"}, "session_id": {"s1"}, "label": {"perf"},
 				"path": {"docs/**"}, "mergeable": {"clean"}, "landing_status": {"ready"}, "stack_of": {"4"}, "limit": {"10"}, "cursor": {"abc"},
 			},
@@ -668,6 +669,7 @@ func TestChange_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
 		{"diff", "demo", "+1"},
 		{"list", "demo", "--stack-of", "-1"},
 		{"list", "demo", "--stack-of", "1.5"},
+		{"list", "demo", "--next", "author", "--next", "nobody"},
 		{"edit", "demo", "12"},
 		{"edit", "demo", "12", "--auto-land", "--no-auto-land"},
 		{"edit", "demo", "x", "--title", "T"},
