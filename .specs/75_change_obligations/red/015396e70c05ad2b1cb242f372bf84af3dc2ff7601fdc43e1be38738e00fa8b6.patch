@@ -1,0 +1,1358 @@
+diff --git a/internal/hub/hub.go b/internal/hub/hub.go
+index fb356bf6..e4108aae 100644
+--- a/internal/hub/hub.go
++++ b/internal/hub/hub.go
+@@ -44,6 +44,7 @@ import (
+ 	"github.com/agent-fox-dev/parley/internal/land"
+ 	"github.com/agent-fox-dev/parley/internal/maintenance"
+ 	"github.com/agent-fox-dev/parley/internal/metrics"
++	"github.com/agent-fox-dev/parley/internal/obligation"
+ 	"github.com/agent-fox-dev/parley/internal/policy"
+ 	"github.com/agent-fox-dev/parley/internal/sandbox"
+ 	"github.com/agent-fox-dev/parley/internal/scm"
+@@ -86,6 +87,7 @@ var parts = []func(*Composition){
+ 	composeGitServer,
+ 	composeSCM,
+ 	composePolicy,
++	composeObligations,
+ 	composeChanges,
+ 	composeLand,
+ 	composePolicyEvaluation,
+@@ -293,6 +295,12 @@ type Composition struct {
+ 	branchHealth          *branchhealth.Component
+ 	branchHealthAdjusters []func(*branchhealth.Deps)
+ 
++	// obligations is the component of what a change must account for,
++	// composed empty and bound by its start hook, after obligationAdjusters
++	// have changed its dependencies (AdjustObligations).
++	obligations         *obligation.Component
++	obligationAdjusters []func(*obligation.Deps)
++
+ 	// refWriter is the ref writer every surface that writes refs writes
+ 	// through (RefWriter). It exists from the composition on, so that a
+ 	// part composed before the git server, such as the forks, registers
+diff --git a/internal/hub/obligation.go b/internal/hub/obligation.go
+new file mode 100644
+index 00000000..92d97fbc
+--- /dev/null
++++ b/internal/hub/obligation.go
+@@ -0,0 +1,44 @@
++package hub
++
++import (
++	"context"
++
++	"github.com/agent-fox-dev/parley/internal/obligation"
++)
++
++// obligationsHook is the name of the start hook that binds the component of
++// the obligations.
++const obligationsHook = "obligations"
++
++// composeObligations adds what a change must account for before it lands:
++// the schema, the routes, whose scope, binding and access the shared checks
++// decide, and the component, bound in a start hook to the store, to the
++// change component and to the hub's clock. The teardown of a workspace
++// deletes its obligations in the delete's transaction
++// (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++//
++// Tests change the component's dependencies with AdjustObligations.
++func composeObligations(c *Composition) {
++	comp := &obligation.Component{}
++	c.obligations = comp
++	c.AddSchemaStep(obligation.SchemaStep)
++	for _, r := range comp.Routes() {
++		c.AddRoute(r)
++	}
++	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
++	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
++		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Now: rt.Now}
++		for _, adjust := range c.obligationAdjusters {
++			adjust(&d)
++		}
++		comp.Bind(d)
++		return nil
++	})
++}
++
++// AdjustObligations adds fn to the functions that change the component's
++// dependencies after the start hook has built them and before it binds
++// them, in the order they were added.
++func (c *Composition) AdjustObligations(fn func(*obligation.Deps)) {
++	c.obligationAdjusters = append(c.obligationAdjusters, fn)
++}
+diff --git a/internal/obligation/component.go b/internal/obligation/component.go
+new file mode 100644
+index 00000000..e64df92d
+--- /dev/null
++++ b/internal/obligation/component.go
+@@ -0,0 +1,58 @@
++// Package obligation keeps what a change must account for before it lands.
++// Whoever notices that two changes do not fit together writes an
++// instruction on the change it concerns. Its author answers it, and the
++// reporter or the workspace's owner decides whether that is enough. The
++// landing policy says whether an outstanding obligation holds the change
++// back.
++package obligation
++
++import (
++	"context"
++	"database/sql"
++	"net/http"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/store"
++)
++
++// Changes reads the changes the obligations are on and come from.
++type Changes interface {
++	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
++	// RequestedChange is the change a request names, confined to what its
++	// token may see.
++	RequestedChange(r *http.Request) (change.Change, error)
++}
++
++// Deps are what the component works with.
++type Deps struct {
++	// Store is the hub's store, which holds the obligations.
++	Store *store.Store
++	// Changes reads the changes.
++	Changes Changes
++	// Now is the hub's clock; nil is time.Now.
++	Now func() time.Time
++}
++
++// Component keeps the obligations and serves their routes. Its zero value
++// is composed into the hub, and Bind gives it its dependencies before the
++// hub serves.
++type Component struct{ deps Deps }
++
++// Bind gives the component its dependencies. It is called once, before the
++// hub serves.
++func (c *Component) Bind(d Deps) {
++	if d.Now == nil {
++		d.Now = time.Now
++	}
++	c.deps = d
++}
++
++// WorkspaceDeleted deletes every obligation of the workspace slug in tx,
++// the teardown's transaction, so that a change numbered again under the
++// same slug starts with none
++// (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++func (c *Component) WorkspaceDeleted(ctx context.Context, tx *sql.Tx, slug string) error {
++	_, err := tx.ExecContext(ctx, `DELETE FROM change_obligations WHERE workspace_slug = ?`, slug)
++	return err
++}
+diff --git a/internal/obligation/helpers_test.go b/internal/obligation/helpers_test.go
+new file mode 100644
+index 00000000..c837e479
+--- /dev/null
++++ b/internal/obligation/helpers_test.go
+@@ -0,0 +1,230 @@
++package obligation_test
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"os"
++	"testing"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++	"github.com/agent-fox-dev/parley/internal/hub"
++	"github.com/agent-fox-dev/parley/internal/hubtest"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// TestMain runs the package's tests at most hubtest.HubParallel at a time:
++// they start many hubs, which contend for one lock past that (see
++// hubtest.HubParallel).
++func TestMain(m *testing.M) {
++	hubtest.LimitParallel(hubtest.HubParallel)
++	os.Exit(m.Run())
++}
++
++// world is a hub with dana's ready workspace api of the org o1, whose
++// member mel reads it and to which the agents rev and sec are assigned,
++// and with dana's task fork api--f1 of it. Changes 1 and 2 of api are open,
++// by dana from api, and change 3 from the fork.
++type world struct {
++	*hubtest.Hub
++	events             *event.Component
++	workspaces         *workspace.Service
++	changes            *change.Component
++	org, dana          string
++	danaKey, melKey    string
++	revID              string
++	rev, sec           string
++	api, apiFork, base string
++}
++
++// newWorld starts the world.
++func newWorld(t *testing.T) *world {
++	t.Helper()
++	w := &world{}
++	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
++		w.events, w.workspaces, w.changes = c.Events(), c.Workspaces(), c.Changes()
++	}})
++	w.org = w.CreateOrg(t, "o1")
++	w.dana = w.CreateUser(t, "dana")
++	w.danaKey = w.IssueKey(t, w.dana)
++	w.AddMember(t, w.org, w.dana)
++	mel := w.CreateUser(t, "mel")
++	w.melKey = w.IssueKey(t, mel)
++	w.AddMember(t, w.org, mel)
++	w.addAPI(t)
++	w.revID, w.rev = w.agent(t, "rev")
++	_, w.sec = w.agent(t, "sec")
++	w.open(t, "api", "one")
++	w.open(t, "api", "two")
++	w.open(t, "api--f1", "three")
++	return w
++}
++
++// addAPI stores the workspace api and its task fork with their
++// repositories.
++func (w *world) addAPI(t *testing.T) {
++	t.Helper()
++	now := time.Now().UTC()
++	w.api, w.apiFork = w.workspaces.RepoPath("api"), w.workspaces.RepoPath("api--f1")
++	gitrepotest.InitBare(t, w.api, "main")
++	w.base = gitrepotest.CommitOn(t, w.api, "main", "", "base", map[string]string{"a": "a"})
++	rec := workspace.Workspace{
++		Slug: "api", Kind: access.KindRepository, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
++		GitURL: new("https://origin.test/api.git"), OwnerID: w.dana, OrgID: w.org, Status: workspace.StatusReady,
++		DisplayName: "api", HeadSHA: new(w.base),
++		Settings:  map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")},
++		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
++	}
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) })
++	if err := (gitrepo.Git{}).CreateFork(context.Background(), w.api, w.apiFork); err != nil {
++		t.Fatal(err)
++	}
++	w.AddWorkspace(t, access.Record{Slug: "api--f1", Kind: access.KindFork, OwnerID: w.dana, OrgID: w.org, ParentSlug: "api", Status: access.StatusReady})
++}
++
++// agent creates the agent username, assigns it to api, and returns its id
++// and a token of it with the scopes a review agent has.
++func (w *world) agent(t *testing.T, username string) (id, token string) {
++	t.Helper()
++	id = w.CreateAgent(t, w.dana, username)
++	w.AssignAgent(t, "api", id, w.dana)
++	return id, w.IssuePAT(t, identity.PATSpec{UserID: id, Permissions: []string{"changes:read", "changes:approve"}})
++}
++
++// open opens the next change of api, by dana with an API key, from a new
++// branch of the workspace source.
++func (w *world) open(t *testing.T, source, branch string) {
++	t.Helper()
++	gitrepotest.CommitOn(t, w.workspaces.RepoPath(source), branch, w.base, branch, map[string]string{branch: branch})
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		_, err := w.changes.Open(ctx, tx, change.OpenInput{
++			Workspace: "api", SourceWorkspace: source, SourceBranch: branch, TargetBranch: new("main"), Intent: new("why"), Kind: change.KindRef,
++			Caller: w.caller(change.Credential{Type: change.CredentialAPIKey, ID: "opened-with"}),
++		})
++		return err
++	})
++}
++
++// caller is dana with the credential.
++func (w *world) caller(cred change.Credential) change.Caller {
++	return change.Caller{UserID: w.dana, Username: "dana", Credential: cred}
++}
++
++// landed stores that the change number landed, without a land.
++func (w *world) landed(t *testing.T, number int64) {
++	t.Helper()
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		return w.changes.SetLanded(ctx, tx, "api", number, change.Landed{SHA: w.base, At: time.Now(), LandID: "l", By: change.Actor{ActorType: change.ActorSystem}})
++	})
++}
++
++// abandoned abandons the change number.
++func (w *world) abandoned(t *testing.T, number int64) {
++	t.Helper()
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		return w.changes.Abandon(ctx, tx, "api", number, "", w.caller(change.Credential{Type: change.CredentialAPIKey}))
++	})
++}
++
++// inTx runs fn in a store transaction and fails the test on its error.
++func (w *world) inTx(t *testing.T, fn func(ctx context.Context, tx *sql.Tx) error) {
++	t.Helper()
++	ctx := context.Background()
++	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return fn(ctx, tx) }); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// send sends the request about the obligations of the change number of api,
++// path after them, and returns the status and the decoded answer.
++func (w *world) send(t *testing.T, method string, number int64, path, credential string, body any) (int, map[string]any) {
++	t.Helper()
++	status, raw := w.Call(t, method, fmt.Sprint("/api/v1/workspaces/api/changes/", number, "/obligations", path), credential, body)
++	return status, hubtest.Decode(t, raw)
++}
++
++// report puts the obligation key on the change number with credential and
++// fails the test unless it is stored.
++func (w *world) report(t *testing.T, number int64, key, credential string, body map[string]any) map[string]any {
++	t.Helper()
++	if body["instruction"] == nil {
++		body["instruction"] = "use retries.max"
++	}
++	status, answer := w.send(t, http.MethodPut, number, "/"+key, credential, body)
++	if status != http.StatusCreated && status != http.StatusOK {
++		t.Fatalf("report %s on %d = %d %v, want it stored", key, number, status, answer)
++	}
++	return answer
++}
++
++// obligation is the obligation key on the change number as the list shows
++// it to dana.
++func (w *world) obligation(t *testing.T, number int64, key string) map[string]any {
++	t.Helper()
++	for _, o := range w.list(t, number, "") {
++		if o["key"] == key {
++			return o
++		}
++	}
++	t.Fatalf("change %d has no obligation %s", number, key)
++	return nil
++}
++
++// list are the obligations on the change number that the list with query
++// shows to dana.
++func (w *world) list(t *testing.T, number int64, query string) []map[string]any {
++	t.Helper()
++	status, answer := w.send(t, http.MethodGet, number, query, w.danaKey, nil)
++	items, ok := answer["items"].([]any)
++	if status != http.StatusOK || !ok {
++		t.Fatalf("list the obligations of %d%s = %d %v, want a list", number, query, status, answer)
++	}
++	out := []map[string]any{}
++	for _, item := range items {
++		out = append(out, item.(map[string]any))
++	}
++	return out
++}
++
++// inState puts the obligation key of change 1 into state, with the answer
++// and the decision that one in it has, as of 1970: an answer shows whole
++// seconds, and what is written next has another time.
++func (w *world) inState(t *testing.T, key, state string) {
++	t.Helper()
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `UPDATE change_obligations SET state = ?1, created_at = 1, updated_at = 1,
++	answer = IIF(?1 = 'open', NULL, 'done'), answer_version = IIF(?1 = 'open', NULL, 1), answered_at = IIF(?1 = 'open', NULL, 1),
++	answered_by = IIF(?1 = 'open', NULL, reported_by), reason = IIF(?1 = 'dismissed', 'no', NULL),
++	decided_by = IIF(?1 IN ('confirmed', 'dismissed'), reported_by, NULL), decided_at = IIF(?1 IN ('confirmed', 'dismissed'), 1, NULL)
++WHERE key = ?2 AND number = 1`, state, key)
++		return err
++	})
++}
++
++// lastEvent is the sequence number of the last event of the log.
++func (w *world) lastEvent(t *testing.T) int64 {
++	t.Helper()
++	b, err := w.events.Bounds(context.Background())
++	if err != nil {
++		t.Fatal(err)
++	}
++	return b.LastSeq
++}
++
++// wantRefusal reports an error unless status and answer are the refusal
++// want, a status and an error_type such as "409 change_closed".
++func wantRefusal(t *testing.T, what string, status int, answer map[string]any, want string) {
++	t.Helper()
++	e, _ := answer["error"].(map[string]any)
++	if got := fmt.Sprint(status, " ", e["error_type"]); got != want {
++		t.Errorf("%s = %s (%v), want %s", what, got, e["message"], want)
++	}
++}
+diff --git a/internal/obligation/routes.go b/internal/obligation/routes.go
+new file mode 100644
+index 00000000..9a7ed2a0
+--- /dev/null
++++ b/internal/obligation/routes.go
+@@ -0,0 +1,334 @@
++package obligation
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"slices"
++	"sort"
++	"strings"
++	"unicode/utf8"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/server"
++	"github.com/agent-fox-dev/parley/internal/server/timefmt"
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// The limits of an obligation and of how many a change takes.
++const (
++	maxTextChars = 2000
++	maxPaths     = 50
++	maxPerChange = 50
++)
++
++// hubPrefix starts the keys that are kept for the hub.
++const hubPrefix = "parley."
++
++// Routes are the component's routes. Reporting is a judgement about the
++// change, so it needs the scope of a verdict, and read access: a review
++// agent cannot write the workspace.
++func (c *Component) Routes() []server.Route {
++	const pattern = "/workspaces/:slug/changes/:number/obligations"
++	read := map[string]string{access.MarkNeed: string(access.NeedRead)}
++	_ = []server.Route{{
++		Method: http.MethodPut, Pattern: pattern + "/:key", Scope: "changes:approve", Marks: read, Handler: c.putObligation,
++	}, {
++		Method: http.MethodGet, Pattern: pattern, Scope: "changes:read", Marks: read, Handler: c.listObligations,
++	}}
++	return nil
++}
++
++// object is an obligation as the routes answer it.
++type object struct {
++	Change      int64           `json:"change"`
++	Key         string          `json:"key"`
++	Instruction string          `json:"instruction"`
++	From        *int64          `json:"from"`
++	Paths       []string        `json:"paths"`
++	State       string          `json:"state"`
++	Due         bool            `json:"due"`
++	ReportedBy  policy.Writer   `json:"reported_by"`
++	Answer      *answerObject   `json:"answer"`
++	Decision    *decisionObject `json:"decision"`
++	CreatedAt   timefmt.Time    `json:"created_at"`
++	UpdatedAt   timefmt.Time    `json:"updated_at"`
++}
++
++type answerObject struct {
++	Comment string        `json:"comment"`
++	Version int64         `json:"version"`
++	By      policy.Writer `json:"by"`
++	At      timefmt.Time  `json:"at"`
++}
++
++type decisionObject struct {
++	By     *policy.Writer `json:"by"`
++	Reason *string        `json:"reason"`
++	At     timefmt.Time   `json:"at"`
++}
++
++// objectOf is o as the routes answer it.
++func objectOf(o stored, due bool) object {
++	out := object{
++		Change: o.Number, Key: o.Key, Instruction: o.Instruction, From: o.From, Paths: o.Paths, State: o.State, Due: due,
++		ReportedBy: o.ReportedBy, CreatedAt: timefmt.Time(o.CreatedAt), UpdatedAt: timefmt.Time(o.UpdatedAt),
++	}
++	if a := o.Answer; a != nil {
++		out.Answer = &answerObject{a.Comment, a.Version, a.By, timefmt.Time(a.At)}
++	}
++	if d := o.Decision; d != nil {
++		out.Decision = &decisionObject{d.By, d.Reason, timefmt.Time(d.At)}
++	}
++	return out
++}
++
++// putObligation stores the obligation :key on the change and answers it,
++// 201 when the key is new. The refusals come in this order: a change the
++// workspace does not have, a caller who may not report, a key or a body
++// that is not valid, a source that is none, an archived workspace, a closed
++// change, a key of another reporter, and a change that has enough. All of
++// it is read and written in one store transaction, so that the limit holds
++// for reports at the same time.
++func (c *Component) putObligation(w http.ResponseWriter, r *http.Request) error {
++	ctx, key := r.Context(), server.Param(r, "key")
++	p, _ := identity.PrincipalOf(ctx)
++	found, err := c.deps.Changes.RequestedChange(r)
++	if err != nil {
++		return err
++	}
++	if err := c.mayReport(r, p); err != nil {
++		return err
++	}
++	report, reopen, err := readReport(r, key)
++	if err != nil {
++		return err
++	}
++	status, answered := http.StatusOK, object{}
++	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++		from := c.sourcesOf(tx, found.WorkspaceSlug)
++		if err := validSource(ctx, from, report.From, found.Number); err != nil {
++			return err
++		}
++		ch, err := c.writable(ctx, tx, found.WorkspaceSlug, found.Number)
++		if err != nil {
++			return err
++		}
++		o, exists, err := readKey(ctx, tx, ch.WorkspaceSlug, ch.Number, key)
++		if err != nil {
++			return err
++		}
++		if exists && *o.ReportedBy.ActorID != p.User.ID {
++			return server.NewError("obligation_exists", http.StatusConflict, fmt.Sprintf("%s has an obligation %q of another reporter", ch.Ref, key))
++		}
++		if !exists {
++			n, err := undismissed(ctx, tx, ch.WorkspaceSlug, ch.Number)
++			if err != nil {
++				return err
++			}
++			if n >= maxPerChange {
++				return server.NewError("too_many_obligations", http.StatusConflict,
++					fmt.Sprintf("%s has %d obligations that are not dismissed and takes no more", ch.Ref, n))
++			}
++			status = http.StatusCreated
++		}
++		due, err := from.due(ctx, report)
++		if err != nil {
++			return err
++		}
++		if !exists || reopen || !sameContent(o, report) {
++			now := c.deps.Now().UTC()
++			if !exists {
++				o.CreatedAt = now
++			}
++			o.Workspace, o.Number, o.Key = ch.WorkspaceSlug, ch.Number, key
++			o.Instruction, o.From, o.Paths = report.Instruction, report.From, report.Paths
++			o.State, o.Answer, o.Decision, o.DueTold, o.UpdatedAt = stateOpen, nil, nil, due, now
++			o.ReportedBy, o.ByAgent = policy.WriterOf(p), p.User.Kind == identity.KindAgent
++			if err := write(ctx, tx, o); err != nil {
++				return err
++			}
++		}
++		answered = objectOf(o, due)
++		return nil
++	})
++	if err != nil {
++		return err
++	}
++	server.WriteJSON(w, status, answered)
++	return nil
++}
++
++// mayReport refuses the caller p of r unless they own the workspace or are
++// an agent assigned to it. The admin token is neither: an obligation has a
++// reporter, who decides on the answer.
++func (c *Component) mayReport(r *http.Request, p identity.Principal) error {
++	if d, _ := access.DecisionOf(r); p.User != nil && d.Level == access.LevelOwner {
++		return nil
++	}
++	if p.User != nil && p.User.Kind == identity.KindAgent {
++		assigned, err := access.StoreAssignments(c.deps.Store.Main()).Assigned(r.Context(), p.User.ID, server.Param(r, "slug"))
++		if err != nil || assigned {
++			return err
++		}
++	}
++	return server.Forbidden("only the workspace's owner and the agents assigned to it report an obligation")
++}
++
++// readReport reads the body of a report under key.
++func readReport(r *http.Request, key string) (o stored, reopen bool, err error) {
++	if policy.ValidCheckName(key) != nil {
++		return o, false, server.InvalidRequest(fmt.Sprintf("key %q must have the form of a check name: 1 to 63 of a-z, 0-9, '_', '.' and '-', starting with a letter or digit", key))
++	}
++	if strings.HasPrefix(key, hubPrefix) {
++		return o, false, server.InvalidRequest(fmt.Sprintf("key %q starts with %s, which is kept for the hub", key, hubPrefix))
++	}
++	body, err := readBody(r, "instruction", "from", "paths", "reopen")
++	if err != nil {
++		return o, false, err
++	}
++	if o.Instruction, err = text(body, "instruction"); err != nil {
++		return o, false, err
++	}
++	if raw, given := body["from"]; given && !server.IsNull(raw) {
++		if json.Unmarshal(raw, &o.From) != nil || *o.From <= 0 {
++			return o, false, server.InvalidRequest("from must be the number of a change")
++		}
++	}
++	o.Paths = []string{}
++	if raw, given := body["paths"]; given {
++		if json.Unmarshal(raw, &o.Paths) != nil || o.Paths == nil || len(o.Paths) > maxPaths {
++			return o, false, server.InvalidRequest(fmt.Sprintf("paths must be a list of at most %d globs", maxPaths))
++		}
++		for i, glob := range o.Paths {
++			if fault := policy.GlobFault(glob); fault != "" {
++				return o, false, server.InvalidRequest(fmt.Sprintf("paths[%d] %s", i, fault))
++			}
++		}
++	}
++	if raw, given := body["reopen"]; given && (server.IsNull(raw) || json.Unmarshal(raw, &reopen) != nil) {
++		return o, false, server.InvalidRequest("reopen must be true or false")
++	}
++	return o, reopen, nil
++}
++
++// readBody decodes the body of r and refuses a member that is none of
++// names, so that a mistyped one is not taken for an absent one.
++func readBody(r *http.Request, names ...string) (map[string]json.RawMessage, error) {
++	var body map[string]json.RawMessage
++	if err := server.DecodeJSON(r, &body); err != nil {
++		return nil, err
++	}
++	for name := range body {
++		if !slices.Contains(names, name) {
++			return nil, server.InvalidRequest(fmt.Sprintf("unknown member %q; the body has %s", name, strings.Join(names, ", ")))
++		}
++	}
++	return body, nil
++}
++
++// text is the member name of body, which must be a string of 1 to
++// maxTextChars characters.
++func text(body map[string]json.RawMessage, name string) (string, error) {
++	s, ok := server.JSONString(body[name])
++	if n := utf8.RuneCountInString(s); !ok || n == 0 || n > maxTextChars {
++		return "", server.InvalidRequest(fmt.Sprintf("%s must be a string of 1 to %d characters", name, maxTextChars))
++	}
++	return s, nil
++}
++
++// validSource refuses a source from, nil for none, of an obligation on the
++// change number that is that change, no change of the workspace or an
++// abandoned one.
++func validSource(ctx context.Context, s *sources, from *int64, number int64) error {
++	switch {
++	case from == nil:
++		return nil
++	case *from == number:
++		return server.InvalidRequest("from names the change itself")
++	}
++	state, err := s.state(ctx, *from)
++	if errors.Is(err, change.ErrChangeNotFound) {
++		return server.InvalidRequest(fmt.Sprintf("from names %d, which is no change of the workspace", *from))
++	}
++	if err == nil && state == change.StateAbandoned {
++		return server.InvalidRequest(fmt.Sprintf("from names %s, which is abandoned", change.Ref(s.slug, *from)))
++	}
++	return err
++}
++
++// writable is the change number of the workspace slug, read in tx, which
++// must be a draft or open in a workspace that is not archived.
++func (c *Component) writable(ctx context.Context, tx *sql.Tx, slug string, number int64) (change.Change, error) {
++	ws, found, err := workspace.BySlug(ctx, tx, slug)
++	switch {
++	case err != nil:
++		return change.Change{}, err
++	case !found:
++		return change.Change{}, change.ErrChangeNotFound
++	case ws.Status == workspace.StatusArchived:
++		return change.Change{}, server.WorkspaceArchived(fmt.Sprintf("workspace %q is archived", slug))
++	}
++	ch, err := c.deps.Changes.ReadChange(ctx, tx, slug, number)
++	if err != nil {
++		return change.Change{}, err
++	}
++	if ch.State != change.StateDraft && ch.State != change.StateOpen {
++		return change.Change{}, server.NewError("change_closed", http.StatusConflict, fmt.Sprintf("%s is %s and its obligations stay as they are", ch.Ref, ch.State))
++	}
++	return ch, nil
++}
++
++// listObligations answers the obligations of the change by key, those in
++// one of the states of the parameter state, and those that are due or are
++// not, with the parameter due.
++func (c *Component) listObligations(w http.ResponseWriter, r *http.Request) error {
++	page, err := server.ReadPage(r)
++	if err != nil {
++		return err
++	}
++	ctx, query := r.Context(), r.URL.Query()
++	ch, err := c.deps.Changes.RequestedChange(r)
++	if err != nil {
++		return err
++	}
++	wanted := query["state"]
++	for _, state := range wanted {
++		if !slices.Contains(states, state) {
++			return server.InvalidRequest(fmt.Sprintf("state takes %s; %q is none of them", strings.Join(states, ", "), state))
++		}
++	}
++	wantDue, err := server.BoolParam(query, "due", false)
++	if err != nil {
++		return err
++	}
++	var after string
++	if _, err := page.After(&after); err != nil {
++		return err
++	}
++	q := c.deps.Store.Main()
++	all, err := read(ctx, q, ch.WorkspaceSlug, ch.Number)
++	if err != nil {
++		return err
++	}
++	from, items := c.sourcesOf(q, ch.WorkspaceSlug), []object{}
++	for _, o := range all[sort.Search(len(all), func(i int) bool { return all[i].Key > after }):] {
++		if len(wanted) > 0 && !slices.Contains(wanted, o.State) {
++			continue
++		}
++		due, err := from.due(ctx, o)
++		if err != nil {
++			return err
++		}
++		if !query.Has("due") || due == wantDue {
++			items = append(items, objectOf(o, due))
++		}
++	}
++	return server.WritePage(w, page, items, func(o object) any { return o.Key })
++}
+diff --git a/internal/obligation/routes_test.go b/internal/obligation/routes_test.go
+new file mode 100644
+index 00000000..7b13e833
+--- /dev/null
++++ b/internal/obligation/routes_test.go
+@@ -0,0 +1,274 @@
++package obligation_test
++
++import (
++	"fmt"
++	"maps"
++	"net/http"
++	"reflect"
++	"strings"
++	"sync"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/identity"
++)
++
++func TestReport_StoresAnOpenObligation(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for _, tc := range []struct {
++		key, credential, by string
++		body                map[string]any
++		from                any
++		paths               []any
++		due                 bool
++	}{
++		{"by-the-owner", w.danaKey, "dana", map[string]any{"instruction": "rename it"}, nil, []any{}, true},
++		{"by-an-agent", w.rev, "rev", map[string]any{"instruction": "rename it", "from": 2, "paths": []string{"cmd/**", "a"}}, 2.0, []any{"cmd/**", "a"}, false},
++	} {
++		status, got := w.send(t, http.MethodPut, 1, "/"+tc.key, tc.credential, tc.body)
++		by, _ := got["reported_by"].(map[string]any)
++		if status != http.StatusCreated || by["username"] != tc.by || got["created_at"] == nil || got["created_at"] != got["updated_at"] {
++			t.Errorf("report %s = %d %v, want 201 by %s", tc.key, status, got, tc.by)
++		}
++		for _, m := range []string{"reported_by", "created_at", "updated_at"} {
++			delete(got, m)
++		}
++		want := map[string]any{"change": 1.0, "key": tc.key, "instruction": "rename it", "from": tc.from, "paths": tc.paths,
++			"state": "open", "due": tc.due, "answer": nil, "decision": nil}
++		if !reflect.DeepEqual(got, want) {
++			t.Errorf("report %s answers %v, want %v", tc.key, got, want)
++		}
++	}
++}
++
++func TestReport_AgainByItsReporter(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	first := map[string]any{"instruction": "rename it", "from": 2, "paths": []string{"a"}}
++	for i, state := range []string{"open", "answered", "confirmed", "dismissed"} {
++		for _, tc := range []struct {
++			name   string
++			edit   map[string]any
++			opened bool
++		}{
++			{"same", nil, false},
++			{"not reopened", map[string]any{"reopen": false}, false},
++			{"reopened", map[string]any{"reopen": true}, true},
++			{"other instruction", map[string]any{"instruction": "rename that"}, true},
++			{"other paths", map[string]any{"paths": []string{"a", "b"}}, true},
++			{"no source", map[string]any{"from": nil}, true},
++		} {
++			key := fmt.Sprint(strings.ReplaceAll(tc.name, " ", "-"), i)
++			w.report(t, 1, key, w.rev, maps.Clone(first))
++			w.inState(t, key, state)
++			before, seq := w.obligation(t, 1, key), w.lastEvent(t)
++			body := maps.Clone(first)
++			maps.Copy(body, tc.edit)
++			status, got := w.send(t, http.MethodPut, 1, "/"+key, w.rev, body)
++			if status != http.StatusOK {
++				t.Fatalf("%s, %s = %d %v, want 200", state, tc.name, status, got)
++			}
++			if !tc.opened {
++				if !reflect.DeepEqual(got, before) || w.lastEvent(t) != seq {
++					t.Errorf("%s, %s answers %v, want %v and no event", state, tc.name, got, before)
++				}
++				continue
++			}
++			if got["state"] != "open" || got["answer"] != nil || got["decision"] != nil || got["created_at"] != before["created_at"] || got["updated_at"] == before["updated_at"] {
++				t.Errorf("%s, %s answers %v, want it open again without answer and decision, updated", state, tc.name, got)
++			}
++		}
++	}
++}
++
++func TestReport_LeavesTheKeyOfAnotherReporter(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, 1, "k", w.rev, map[string]any{})
++	before := w.obligation(t, 1, "k")
++	for name, credential := range map[string]string{"another agent": w.sec, "the owner": w.danaKey} {
++		status, answer := w.send(t, http.MethodPut, 1, "/k", credential, map[string]any{"instruction": "other"})
++		wantRefusal(t, "a report of rev's key by "+name, status, answer, "409 obligation_exists")
++	}
++	if got := w.obligation(t, 1, "k"); !reflect.DeepEqual(got, before) {
++		t.Errorf("the obligation is %v, want %v", got, before)
++	}
++}
++
++func TestReport_LimitsWhatAChangeTakes(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for i := range 49 {
++		w.report(t, 1, fmt.Sprint("k", i), w.rev, map[string]any{})
++	}
++	var wg sync.WaitGroup
++	got := make([]int, 2)
++	for i := range got {
++		wg.Go(func() {
++			got[i], _ = w.Call(t, http.MethodPut, fmt.Sprint("/api/v1/workspaces/api/changes/1/obligations/last", i), w.rev, map[string]any{"instruction": "x"})
++		})
++	}
++	wg.Wait()
++	if got[0]+got[1] != http.StatusCreated+http.StatusConflict || len(w.list(t, 1, "?limit=100")) != 50 {
++		t.Errorf("two reports at once at 49 = %v, want one stored", got)
++	}
++	status, answer := w.send(t, http.MethodPut, 1, "/more", w.danaKey, map[string]any{"instruction": "x"})
++	wantRefusal(t, "a report past the limit", status, answer, "409 too_many_obligations")
++	if got := w.report(t, 1, "k0", w.rev, map[string]any{"instruction": "other"}); got["instruction"] != "other" {
++		t.Errorf("a report of a known key at the limit answers %v, want it stored", got)
++	}
++}
++
++func TestReport_RefusesWhatIsNotValid(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.abandoned(t, 2)
++	long, globs := strings.Repeat("é", 2000), make([]string, 50)
++	for i := range globs {
++		globs[i] = "a"
++	}
++	w.report(t, 1, "at-the-limits", w.rev, map[string]any{"instruction": long, "paths": globs})
++	for _, tc := range []struct {
++		key, member string
++		body        any
++	}{
++		{"No", "key", map[string]any{"instruction": "x"}},
++		{"parley.x", "key", map[string]any{"instruction": "x"}},
++		{"k", "instruction", map[string]any{}},
++		{"k", "instruction", map[string]any{"instruction": ""}},
++		{"k", "instruction", map[string]any{"instruction": long + "x"}},
++		{"k", "instruction", map[string]any{"instruction": 7}},
++		{"k", "paths", map[string]any{"instruction": "x", "paths": append(globs, "a")}},
++		{"k", "paths", map[string]any{"instruction": "x", "paths": nil}},
++		{"k", "paths[1]", map[string]any{"instruction": "x", "paths": []string{"a", "/b"}}},
++		{"k", "from", map[string]any{"instruction": "x", "from": 1}},
++		{"k", "from", map[string]any{"instruction": "x", "from": 99}},
++		{"k", "from", map[string]any{"instruction": "x", "from": 2}},
++		{"k", "from", map[string]any{"instruction": "x", "from": -1}},
++		{"k", "from", map[string]any{"instruction": "x", "from": "3"}},
++		{"k", "reopen", map[string]any{"instruction": "x", "reopen": "yes"}},
++		{"k", "form", map[string]any{"instruction": "x", "form": 3}},
++	} {
++		status, answer := w.send(t, http.MethodPut, 1, "/"+tc.key, w.rev, tc.body)
++		what := fmt.Sprintf("report %s with a wrong %s", tc.key, tc.member)
++		wantRefusal(t, what, status, answer, "400 invalid_request")
++		if message := fmt.Sprint(answer["error"]); !strings.Contains(message, tc.member) {
++			t.Errorf("%s says %s, want the member named", what, message)
++		}
++	}
++	if got := w.list(t, 1, ""); len(got) != 1 {
++		t.Errorf("the refused reports left %v, want the one before them", got)
++	}
++}
++
++func TestReport_IsForTheOwnerAndTheAssignedAgents(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	stranger := w.CreateAgent(t, w.dana, "stranger")
++	elsewhere := w.IssueKey(t, w.CreateUser(t, "oz"))
++	for _, tc := range []struct{ name, credential, want string }{
++		{"a member", w.melKey, "403 forbidden"},
++		{"the admin token", w.Token, "403 forbidden"},
++		{"an agent of the owner that is not assigned", w.IssuePAT(t, identity.PATSpec{UserID: stranger, Permissions: []string{"changes:read", "changes:approve"}}), "404 not_found"},
++		{"a token without the scope", w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:read"}}), "403 insufficient_scope"},
++		{"a caller who cannot read the workspace", elsewhere, "404 not_found"},
++	} {
++		status, answer := w.send(t, http.MethodPut, 1, "/k", tc.credential, map[string]any{"instruction": "x"})
++		wantRefusal(t, "a report by "+tc.name, status, answer, tc.want)
++	}
++	if got := w.list(t, 1, ""); len(got) != 0 {
++		t.Errorf("the refused reports left %v, want none", got)
++	}
++}
++
++func TestReport_NeedsAChangeThatTakesIt(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.landed(t, 1)
++	w.abandoned(t, 2)
++	report := func(number int64, want string) {
++		t.Helper()
++		status, answer := w.send(t, http.MethodPut, number, "/k", w.rev, map[string]any{"instruction": "x"})
++		wantRefusal(t, fmt.Sprint("a report on change ", number), status, answer, want)
++	}
++	report(1, "409 change_closed")
++	report(2, "409 change_closed")
++	report(99, "404 change_not_found")
++	if _, err := w.Store.Main().Exec(`UPDATE workspaces SET status = 'archived' WHERE slug = 'api'`); err != nil {
++		t.Fatal(err)
++	}
++	report(3, "409 workspace_archived")
++}
++
++func TestReport_IsDueOnceItsSourceLanded(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	due := func(when string, answer map[string]any, want bool) {
++		t.Helper()
++		if answer["due"] != want {
++			t.Errorf("an obligation %s is %v, want due %v", when, answer, want)
++		}
++	}
++	due("without a source", w.report(t, 1, "none", w.rev, map[string]any{}), true)
++	due("from an open change", w.report(t, 1, "before", w.rev, map[string]any{"from": 2}), false)
++	w.landed(t, 2)
++	due("whose source landed since", w.obligation(t, 1, "before"), true)
++	due("reported after its source landed", w.report(t, 1, "after", w.rev, map[string]any{"from": 2}), true)
++}
++
++func TestList_ShowsTheObligationsByKey(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for _, key := range []string{"e", "c", "a", "d", "b"} {
++		from := map[string]any{}
++		if key > "c" {
++			from["from"] = 2
++		}
++		w.report(t, 1, key, w.rev, from)
++	}
++	if _, err := w.Store.Main().Exec(`UPDATE change_obligations SET state = CASE key WHEN 'a' THEN 'answered' ELSE 'dismissed' END WHERE key IN ('a', 'e')`); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct{ query, want string }{
++		{"?limit=10", "a b c d e"},
++		{"?state=open", "b c d"},
++		{"?state=answered&state=dismissed", "a e"},
++		{"?state=confirmed", ""},
++		{"?due=true", "a b c"},
++		{"?due=false&state=open", "d"},
++	} {
++		if got := keysOf(w.list(t, 1, tc.query)); got != tc.want {
++			t.Errorf("the list with %s is %q, want %q", tc.query, got, tc.want)
++		}
++	}
++	var pages []string
++	for cursor := ""; ; {
++		_, answer := w.send(t, http.MethodGet, 1, "?limit=2"+cursor, w.melKey, nil)
++		var page []map[string]any
++		for _, item := range answer["items"].([]any) {
++			page = append(page, item.(map[string]any))
++		}
++		pages = append(pages, keysOf(page))
++		next, ok := answer["next_cursor"].(string)
++		if !ok || next == "" {
++			break
++		}
++		cursor = "&cursor=" + next
++	}
++	if want := []string{"a b", "c d", "e"}; !reflect.DeepEqual(pages, want) {
++		t.Errorf("the pages of two are %q, want %q", pages, want)
++	}
++	for _, query := range []string{"?state=closed", "?due=maybe"} {
++		status, answer := w.send(t, http.MethodGet, 1, query, w.danaKey, nil)
++		wantRefusal(t, "the list with "+query, status, answer, "400 invalid_request")
++	}
++}
++
++// keysOf are the keys of the obligations, with spaces between them.
++func keysOf(items []map[string]any) string {
++	var keys []string
++	for _, o := range items {
++		keys = append(keys, o["key"].(string))
++	}
++	return strings.Join(keys, " ")
++}
+diff --git a/internal/obligation/store.go b/internal/obligation/store.go
+new file mode 100644
+index 00000000..c002c482
+--- /dev/null
++++ b/internal/obligation/store.go
+@@ -0,0 +1,253 @@
++package obligation
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"slices"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/store"
++)
++
++// The states of an obligation.
++const (
++	stateOpen      = "open"
++	stateAnswered  = "answered"
++	stateConfirmed = "confirmed"
++	stateDismissed = "dismissed"
++)
++
++var states = []string{stateOpen, stateAnswered, stateConfirmed, stateDismissed}
++
++// SchemaStep creates the table of the obligations. due_told says that the
++// obligation was told to be due, or never was not: whether it is due is
++// read from its source and kept nowhere. A dismissed obligation without
++// decided_by was dismissed by the hub, whose dismissal ends when the source
++// is restored.
++var SchemaStep = store.Step{
++	Name:   "change_obligations",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		for _, stmt := range []string{
++			`CREATE TABLE change_obligations (
++	workspace_slug TEXT NOT NULL,
++	number         INTEGER NOT NULL,
++	key            TEXT NOT NULL,
++	instruction    TEXT NOT NULL,
++	source         INTEGER,
++	paths          TEXT NOT NULL,
++	state          TEXT NOT NULL CHECK (state IN ('open', 'answered', 'confirmed', 'dismissed')),
++	due_told       INTEGER NOT NULL,
++	reported_by    TEXT NOT NULL,
++	by_agent       INTEGER NOT NULL,
++	answer         TEXT,
++	answer_version INTEGER,
++	answered_by    TEXT,
++	answered_at    INTEGER,
++	decided_by     TEXT,
++	reason         TEXT,
++	decided_at     INTEGER,
++	created_at     INTEGER NOT NULL,
++	updated_at     INTEGER NOT NULL,
++	PRIMARY KEY (workspace_slug, number, key)
++)`,
++			`CREATE INDEX change_obligations_source ON change_obligations (workspace_slug, source) WHERE source IS NOT NULL`,
++		} {
++			if _, err := tx.ExecContext(ctx, stmt); err != nil {
++				return err
++			}
++		}
++		return nil
++	},
++}
++
++// stored is an obligation on the change Number of Workspace.
++type stored struct {
++	Workspace   string
++	Number      int64
++	Key         string
++	Instruction string
++	// From is the change it comes from, nil for none.
++	From  *int64
++	Paths []string
++	State string
++	// DueTold is whether nobody has to be told any more that it is due.
++	DueTold    bool
++	ReportedBy policy.Writer
++	// ByAgent is whether its reporter is an agent.
++	ByAgent  bool
++	Answer   *answer
++	Decision *decision
++
++	CreatedAt, UpdatedAt time.Time
++}
++
++// answer is what the author's side said was done, and the version that was
++// current then.
++type answer struct {
++	Comment string
++	Version int64
++	By      policy.Writer
++	At      time.Time
++}
++
++// decision is a confirmation, without a reason, or a dismissal. By is nil
++// for one of the hub's.
++type decision struct {
++	By     *policy.Writer
++	Reason *string
++	At     time.Time
++}
++
++// columns are the columns scan reads, in its order.
++const columns = `number, key, instruction, source, paths, state, due_told, reported_by, by_agent,
++	answer, answer_version, answered_by, answered_at, decided_by, reason, decided_at, created_at, updated_at`
++
++// read are the obligations on the change number of the workspace slug by
++// key, read through q.
++func read(ctx context.Context, q policy.Querier, slug string, number int64) ([]stored, error) {
++	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM change_obligations
++WHERE workspace_slug = ? AND number = ? ORDER BY key`, slug, number)
++	if err != nil {
++		return nil, fmt.Errorf("read the obligations of %s: %w", change.Ref(slug, number), err)
++	}
++	defer rows.Close()
++	var out []stored
++	for rows.Next() {
++		o, err := scan(rows, slug)
++		if err != nil {
++			return nil, err
++		}
++		out = append(out, o)
++	}
++	return out, rows.Err()
++}
++
++// readKey is the obligation key on the change, and whether there is one.
++func readKey(ctx context.Context, q policy.Querier, slug string, number int64, key string) (stored, bool, error) {
++	o, err := scan(q.QueryRowContext(ctx, `SELECT `+columns+` FROM change_obligations
++WHERE workspace_slug = ? AND number = ? AND key = ?`, slug, number, key), slug)
++	if errors.Is(err, sql.ErrNoRows) {
++		return stored{}, false, nil
++	}
++	return o, err == nil, err
++}
++
++// scan reads one row of columns.
++func scan(row interface{ Scan(...any) error }, slug string) (stored, error) {
++	o := stored{Workspace: slug}
++	var paths, reportedBy string
++	var comment, answeredBy, decidedBy, reason sql.NullString
++	var version, answeredAt, decidedAt sql.NullInt64
++	var created, updated int64
++	if err := row.Scan(&o.Number, &o.Key, &o.Instruction, &o.From, &paths, &o.State, &o.DueTold, &reportedBy, &o.ByAgent,
++		&comment, &version, &answeredBy, &answeredAt, &decidedBy, &reason, &decidedAt, &created, &updated); err != nil {
++		return stored{}, err
++	}
++	o.CreatedAt, o.UpdatedAt = instant(created), instant(updated)
++	if err := errors.Join(json.Unmarshal([]byte(paths), &o.Paths), json.Unmarshal([]byte(reportedBy), &o.ReportedBy)); err != nil {
++		return stored{}, err
++	}
++	if answeredAt.Valid {
++		o.Answer = &answer{Comment: comment.String, Version: version.Int64, At: instant(answeredAt.Int64)}
++		if err := json.Unmarshal([]byte(answeredBy.String), &o.Answer.By); err != nil {
++			return stored{}, err
++		}
++	}
++	if decidedAt.Valid {
++		o.Decision = &decision{At: instant(decidedAt.Int64)}
++		if reason.Valid {
++			o.Decision.Reason = &reason.String
++		}
++		if decidedBy.Valid {
++			if err := json.Unmarshal([]byte(decidedBy.String), &o.Decision.By); err != nil {
++				return stored{}, err
++			}
++		}
++	}
++	return o, nil
++}
++
++func instant(ns int64) time.Time { return time.Unix(0, ns).UTC() }
++
++// write stores o in tx in place of what was stored under its key.
++func write(ctx context.Context, tx *sql.Tx, o stored) error {
++	encode := func(v any) string {
++		// A list of strings and a writer always encode.
++		b, _ := json.Marshal(v)
++		return string(b)
++	}
++	var comment, version, answeredBy, answeredAt, decidedBy, reason, decidedAt any
++	if a := o.Answer; a != nil {
++		comment, version, answeredBy, answeredAt = a.Comment, a.Version, encode(a.By), a.At.UnixNano()
++	}
++	if d := o.Decision; d != nil {
++		reason, decidedAt = d.Reason, d.At.UnixNano()
++		if d.By != nil {
++			decidedBy = encode(d.By)
++		}
++	}
++	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO change_obligations (workspace_slug, `+columns+`)
++VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
++		o.Workspace, o.Number, o.Key, o.Instruction, o.From, encode(o.Paths), o.State, o.DueTold, encode(o.ReportedBy), o.ByAgent,
++		comment, version, answeredBy, answeredAt, decidedBy, reason, decidedAt, o.CreatedAt.UnixNano(), o.UpdatedAt.UnixNano())
++	if err != nil {
++		return fmt.Errorf("store the obligation %s of %s: %w", o.Key, change.Ref(o.Workspace, o.Number), err)
++	}
++	return nil
++}
++
++// undismissed is how many obligations of the change are not dismissed.
++func undismissed(ctx context.Context, tx *sql.Tx, slug string, number int64) (n int, err error) {
++	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM change_obligations
++WHERE workspace_slug = ? AND number = ? AND state != 'dismissed'`, slug, number).Scan(&n)
++	return n, err
++}
++
++// sources reads the states of the changes that obligations come from, each
++// once.
++type sources struct {
++	changes Changes
++	q       policy.Querier
++	slug    string
++	states  map[int64]string
++}
++
++func (c *Component) sourcesOf(q policy.Querier, slug string) *sources {
++	return &sources{changes: c.deps.Changes, q: q, slug: slug, states: map[int64]string{}}
++}
++
++// state is the state of the change number.
++func (s *sources) state(ctx context.Context, number int64) (string, error) {
++	if state, ok := s.states[number]; ok {
++		return state, nil
++	}
++	ch, err := s.changes.ReadChange(ctx, s.q, s.slug, number)
++	if err != nil {
++		return "", fmt.Errorf("read the source of an obligation: %w", err)
++	}
++	s.states[number] = ch.State
++	return ch.State, nil
++}
++
++// due reports whether o is due: it comes from no change, or from one that
++// landed. It is read from the source and not from a copy, so that nothing
++// lands between the land of the source and a later step that notes it.
++func (s *sources) due(ctx context.Context, o stored) (bool, error) {
++	if o.From == nil {
++		return true, nil
++	}
++	state, err := s.state(ctx, *o.From)
++	return state == change.StateLanded, err
++}
++
++// sameContent reports whether a and b ask the same.
++func sameContent(a, b stored) bool {
++	return a.Instruction == b.Instruction && slices.Equal(a.Paths, b.Paths) &&
++		(a.From == nil) == (b.From == nil) && (a.From == nil || *a.From == *b.From)
++}
+diff --git a/internal/policy/document.go b/internal/policy/document.go
+index c9489fc2..626e8b7f 100644
+--- a/internal/policy/document.go
++++ b/internal/policy/document.go
+@@ -468,13 +468,21 @@ func globs(obj map[string]any, member string, required bool) ([]string, string,
+ 		return nil, member, "is empty"
+ 	}
+ 	for i, g := range entries {
+-		if n := utf8.RuneCountInString(g); n < 1 || n > maxGlobRunes || strings.HasPrefix(g, "/") {
+-			return nil, entry(member, i), fmt.Sprintf("must be 1 to %d characters and not start with /", maxGlobRunes)
++		if fault := GlobFault(g); fault != "" {
++			return nil, entry(member, i), fault
+ 		}
+ 	}
+ 	return entries, "", ""
+ }
+ 
++// GlobFault is what is wrong with the path glob g, "" for nothing.
++func GlobFault(g string) string {
++	if n := utf8.RuneCountInString(g); n < 1 || n > maxGlobRunes || strings.HasPrefix(g, "/") {
++		return fmt.Sprintf("must be 1 to %d characters and not start with /", maxGlobRunes)
++	}
++	return ""
++}
++
+ // targets reads the branch globs of a rule, checked by the hub's one
+ // validator of branch globs so that a target means what a protected branch
+ // glob means.
+diff --git a/internal/policy/obligations_test.go b/internal/policy/obligations_test.go
+new file mode 100644
+index 00000000..9192fc0d
+--- /dev/null
++++ b/internal/policy/obligations_test.go
+@@ -0,0 +1,62 @@
++package policy_test
++
++import (
++	"fmt"
++	"net/http"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// obligationsPath is the route of the obligations of the change number of
++// api.
++func obligationsPath(number int64) string { return changePath("api", number) + "/obligations" }
++
++// oblige reports the obligation key on the change number of api, as dana
++// with her API key, from another change unless from is 0.
++func (w *world) oblige(t *testing.T, number int64, key string, from int64) {
++	t.Helper()
++	body := map[string]any{"instruction": "use retries.max"}
++	if from != 0 {
++		body["from"] = from
++	}
++	if status, answer := w.Call(t, http.MethodPut, obligationsPath(number)+"/"+key, w.danaKey, body); status != http.StatusCreated {
++		t.Fatalf("report %s on %d = %d %s, want 201", key, number, status, answer)
++	}
++}
++
++// obligations are the obligations of the change number of api, by key,
++// each as "<key> <state>", with " due" after it when it is.
++func (w *world) obligations(t *testing.T, number int64) []string {
++	t.Helper()
++	r := w.get(t, obligationsPath(number), w.danaKey)
++	items, ok := r.json["items"].([]any)
++	if !ok {
++		t.Fatalf("list the obligations of %d = %d %s, want a list", number, r.status, r.body)
++	}
++	out := []string{}
++	for _, item := range items {
++		o := item.(map[string]any)
++		s := fmt.Sprint(o["key"], " ", o["state"])
++		if o["due"] == true {
++			s += " due"
++		}
++		out = append(out, s)
++	}
++	return out
++}
++
++func TestObligations_GoWithTheirWorkspace(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.oblige(t, w.openTouching(t, "one", "a"), "k", 0)
++	w.remove(t, "/api/v1/workspaces/api--f1", w.danaKey)
++	w.remove(t, "/api/v1/workspaces/api--m1", w.melKey)
++	w.setStatus(t, "api", workspace.StatusArchived)
++	w.remove(t, "/api/v1/workspaces/api", w.danaKey)
++	w.addRepository(t, "api", w.dana, w.org)
++	number := w.openTouching(t, "two", "a")
++	if got := w.obligations(t, number); number != 1 || len(got) != 0 {
++		t.Errorf("change %d of the workspace created again has the obligations %v, want the first change without any", number, got)
++	}
++}

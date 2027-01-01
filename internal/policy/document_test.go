@@ -82,7 +82,14 @@ const threeRules = `{
 
 // owner is the requirement every absent member leaves.
 func owner() policy.Require {
-	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
+	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: "none"}
+}
+
+// obliging is owner with what it asks of obligations.
+func obliging(level string) policy.Require {
+	r := owner()
+	r.Obligations = level
+	return r
 }
 
 // validate validates raw as a document for the workspace api.
@@ -111,8 +118,8 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
 		{"three rules", threeRules, policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{
 			{Name: "docs", Paths: []string{"docs/**", "**/*.md"}, Exclude: []string{"docs/internal/**"}, Require: owner()},
 			{Name: "billing", Paths: []string{"billing/**"}, Exclude: []string{}, Targets: []string{"main", "release/*"},
-				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}}},
-			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}}},
+				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}, Obligations: "none"}},
+			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}, Obligations: "none"}},
 		}}},
 		{"rule of name, paths and an empty require", `{"rules": [{"name": "a", "paths": ["a/**"], "require": {}}]}`,
 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a/**"}, Exclude: []string{}, Require: owner()}}}},
@@ -120,22 +127,26 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
 		{"ten approvals and a name of 63 characters", `{"rules": [{"name": "` + long + `", "paths": ["a"], "require": {"approvals": 10, "approvers": ["member"]}}]}`,
 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: long, Paths: []string{"a"}, Exclude: []string{},
-				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}}}}}},
+				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}, Obligations: "none"}}}}},
 		{"path glob of 255 characters", `{"rules": [{"name": "a", "paths": ["` + glob + `"], "require": {}}]}`,
 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{glob}, Exclude: []string{}, Require: owner()}}}},
 		{"a requirement that names no agent", `{"default": {"approvals": 1}, "rules": [{"name": "a", "paths": ["a"], "require": {"checks": ["test"]}}]}`,
-			policy.Document{AfterLanding: none, Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
+			policy.Document{AfterLanding: none, Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: "none"},
 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
-					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}}}}}},
+					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}, Obligations: "none"}}}}},
 		{"no agents and fresh_agents false, as written", `{"default": {"agents": [], "fresh_agents": false}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": [], "fresh_agents": false}}]}`,
 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
 		{"agents in the order given, and fresh_agents", `{"default": {"agents": ["rev"]}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": ["sec", "rev"], "fresh_agents": true}}]}`,
-			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}, Obligations: "none"},
 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
-					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}}}},
+					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true, Obligations: "none"}}}}},
 		{"ten agents", `{"default": {"agents": ` + agentList(10) + `}}`,
 			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{},
-				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}}, Rules: []policy.Rule{}}},
+				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}, Obligations: "none"}, Rules: []policy.Rule{}}},
+		{"what a rule asks of obligations", `{"default": {"obligations": "confirmed"}, "rules": [{"name": "a", "paths": ["a"], "require": {"obligations": "answered"}}, {"name": "b", "paths": ["b"], "require": {"obligations": "none"}}]}`,
+			policy.Document{AfterLanding: none, Default: obliging("confirmed"), Rules: []policy.Rule{
+				{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: obliging("answered")},
+				{Name: "b", Paths: []string{"b"}, Exclude: []string{}, Require: owner()}}}},
 		{"rules for after landing", `{"after_landing": [{"name": "build", "checks": ["build", "e2e"]}, {"name": "default", "targets": ["release/*", "main"], "checks": ["build"]}]}`,
 			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{
 				{Name: "build", Checks: []string{"build", "e2e"}, Paths: all, Exclude: []string{}},
@@ -319,6 +330,9 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
 		{"agent with the user: prefix", `"agents": ["user:rev"]`, "agents[0]"},
 		{"fresh_agents a string", `"fresh_agents": "yes"`, "fresh_agents"},
 		{"fresh_agents null", `"fresh_agents": null`, "fresh_agents"},
+		{"obligations of another level", `"obligations": "met"`, "obligations"},
+		{"obligations null", `"obligations": null`, "obligations"},
+		{"obligations true", `"obligations": true`, "obligations"},
 		{"approver that is an agent", `"approvers": ["owner", "user:rev"]`, "approvers[1]"},
 		{"approver that is an agent of no workspace", `"approvers": ["user:loose"]`, "approvers[0]"},
 	}

@@ -1,0 +1,799 @@
+diff --git a/internal/hub/obligation.go b/internal/hub/obligation.go
+index eac5b90a..3f17d7d2 100644
+--- a/internal/hub/obligation.go
++++ b/internal/hub/obligation.go
+@@ -2,6 +2,7 @@ package hub
+ 
+ import (
+ 	"context"
++	"database/sql"
+ 
+ 	"github.com/agent-fox-dev/parley/internal/obligation"
+ )
+@@ -16,18 +17,26 @@ const obligationsHook = "obligations"
+ // change component, to the event log and to the hub's clock. The teardown of a workspace
+ // deletes its obligations in the delete's transaction
+ // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++// The policy reads from it what is outstanding
++// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md), and
++// every write of an obligation evaluates the landing of its change again.
+ //
+ // Tests change the component's dependencies with AdjustObligations.
+ func composeObligations(c *Composition) {
+ 	comp := &obligation.Component{}
+ 	c.obligations = comp
++	c.policy.RegisterObligations(comp)
+ 	c.AddSchemaStep(obligation.SchemaStep)
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+ 	}
+ 	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
+ 	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
+-		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now}
++		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now,
++			Reevaluate: func(ctx context.Context, tx *sql.Tx, slug string, number int64) error {
++				_, _, err := c.policy.ReevaluateIn(ctx, tx, slug, number)
++				return err
++			}}
+ 		for _, adjust := range c.obligationAdjusters {
+ 			adjust(&d)
+ 		}
+diff --git a/internal/obligation/component.go b/internal/obligation/component.go
+index 782a17b0..c9dfbcd2 100644
+--- a/internal/obligation/component.go
++++ b/internal/obligation/component.go
+@@ -40,6 +40,9 @@ type Deps struct {
+ 	Changes Changes
+ 	// Events takes the events.
+ 	Events Events
++	// Reevaluate evaluates the landing of a draft or open change again in
++	// tx: the policy's function for its other triggers.
++	Reevaluate func(ctx context.Context, tx *sql.Tx, slug string, number int64) error
+ 	// Now is the hub's clock; nil is time.Now.
+ 	Now func() time.Time
+ }
+diff --git a/internal/obligation/decide.go b/internal/obligation/decide.go
+index dfc01f04..a008e19d 100644
+--- a/internal/obligation/decide.go
++++ b/internal/obligation/decide.go
+@@ -64,7 +64,8 @@ func (c *Component) dismissObligation(w http.ResponseWriter, r *http.Request) er
+ // answer a caller who may not edit it, a body that is not valid, an
+ // archived workspace, a closed change, a key that names no obligation, for
+ // a decision a caller who may not decide, and a state s does not move. What
+-// is stored and its event are written in one store transaction.
++// is stored, its event and the landing evaluated again are written in one
++// store transaction.
+ func (c *Component) move(w http.ResponseWriter, r *http.Request, s step) error {
+ 	ctx, key := r.Context(), server.Param(r, "key")
+ 	p, _ := identity.PrincipalOf(ctx)
+@@ -117,6 +118,9 @@ func (c *Component) move(w http.ResponseWriter, r *http.Request, s step) error {
+ 		if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
+ 			return err
+ 		}
++		if err := c.deps.Reevaluate(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
++			return err
++		}
+ 		answered = objectOf(o, due)
+ 		return nil
+ 	})
+diff --git a/internal/obligation/routes.go b/internal/obligation/routes.go
+index 7a94eb88..b53bedf1 100644
+--- a/internal/obligation/routes.go
++++ b/internal/obligation/routes.go
+@@ -161,6 +161,9 @@ func (c *Component) putObligation(w http.ResponseWriter, r *http.Request) error
+ 			if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
+ 				return err
+ 			}
++			if err := c.deps.Reevaluate(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
++				return err
++			}
+ 		}
+ 		answered = objectOf(o, due)
+ 		return nil
+diff --git a/internal/obligation/store.go b/internal/obligation/store.go
+index f71303ba..b70e9865 100644
+--- a/internal/obligation/store.go
++++ b/internal/obligation/store.go
+@@ -16,8 +16,8 @@ import (
+ 
+ // The states of an obligation.
+ const (
+-	stateOpen      = "open"
+-	stateAnswered  = "answered"
++	stateOpen      = policy.ObligationOpen
++	stateAnswered  = policy.ObligationAnswered
+ 	stateConfirmed = "confirmed"
+ 	stateDismissed = "dismissed"
+ )
+@@ -212,6 +212,29 @@ WHERE workspace_slug = ? AND number = ? AND state != 'dismissed'`, slug, number)
+ 	return n, err
+ }
+ 
++// DueObligations are the due obligations of the change that are not decided
++// (policy.Obligations).
++func (c *Component) DueObligations(ctx context.Context, q policy.Querier, slug string, number int64) ([]policy.DueObligation, error) {
++	all, err := read(ctx, q, slug, number)
++	if err != nil {
++		return nil, err
++	}
++	from, out := c.sourcesOf(q, slug), []policy.DueObligation{}
++	for _, o := range all {
++		if !o.in(stateOpen, stateAnswered) {
++			continue
++		}
++		due, err := from.due(ctx, o)
++		if err != nil {
++			return nil, err
++		}
++		if due {
++			out = append(out, policy.DueObligation{Key: o.Key, State: o.State, From: o.From, Reporter: *o.ReportedBy.Username, ByAgent: o.ByAgent})
++		}
++	}
++	return out, nil
++}
++
+ // sources reads the states of the changes that obligations come from, each
+ // once.
+ type sources struct {
+diff --git a/internal/policy/document.go b/internal/policy/document.go
+index 626e8b7f..16db7573 100644
+--- a/internal/policy/document.go
++++ b/internal/policy/document.go
+@@ -9,6 +9,7 @@ package policy
+ 
+ import (
+ 	"bytes"
++	"cmp"
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
+@@ -28,7 +29,8 @@ import (
+ // Require is what a rule, or the default, demands of a change: a number of
+ // approvals from the approvers, named checks (on the current version only
+ // when FreshChecks is set), the approval of every agent of Agents (given on
+-// the current version only when FreshAgents is set), or a block.
++// the current version only when FreshAgents is set), a block, or that the
++// change's due obligations are answered or confirmed (Obligations).
+ type Require struct {
+ 	Approvals   int      `json:"approvals"`
+ 	Approvers   []string `json:"approvers"`
+@@ -37,12 +39,23 @@ type Require struct {
+ 	Block       bool     `json:"block"`
+ 	Agents      []string `json:"agents"`
+ 	FreshAgents bool     `json:"fresh_agents"`
++	// Obligations is ObligationsNone, ObligationsAnswered or
++	// ObligationsConfirmed.
++	Obligations string `json:"obligations"`
+ }
+ 
++// What a requirement asks of the due obligations of a change: nothing, that
++// none is open, or that none is open or only answered.
++const (
++	ObligationsNone      = "none"
++	ObligationsAnswered  = "answered"
++	ObligationsConfirmed = "confirmed"
++)
++
+ // UnmarshalJSON reads a requirement of a stored document. A document stored
+-// before a requirement could name agents has no agents member; it is read
+-// as one that names none, so that it is answered in the normal form without
+-// being written again.
++// before a requirement could name agents, or ask for obligations, has no
++// such member; it is read as one that names none, so that it is answered in
++// the normal form without being written again.
+ func (r *Require) UnmarshalJSON(raw []byte) error {
+ 	type plain Require
+ 	var p plain
+@@ -52,6 +65,7 @@ func (r *Require) UnmarshalJSON(raw []byte) error {
+ 	if p.Agents == nil {
+ 		p.Agents = []string{}
+ 	}
++	p.Obligations = cmp.Or(p.Obligations, ObligationsNone)
+ 	*r = Require(p)
+ 	return nil
+ }
+@@ -132,11 +146,20 @@ func (d *Document) UnmarshalJSON(raw []byte) error {
+ 	return nil
+ }
+ 
++// asksForObligations reports whether a requirement of the document depends
++// on the obligations of a change.
++func (d *Document) asksForObligations() bool {
++	asks := func(r Require) bool {
++		return r.Obligations == ObligationsAnswered || r.Obligations == ObligationsConfirmed
++	}
++	return asks(d.Default) || slices.ContainsFunc(d.Rules, func(r Rule) bool { return asks(r.Require) })
++}
++
+ // NeverSet is the document of a workspace that never set a policy, revision
+ // 0, and of every task fork: no rules, and a default that requires nothing,
+ // so every change may land. Callers must not modify it.
+ var NeverSet = Document{
+-	Default:      Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
++	Default:      Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: ObligationsNone},
+ 	Rules:        []Rule{},
+ 	AfterLanding: []AfterLandingRule{},
+ }
+@@ -529,12 +552,12 @@ func entry(member string, i int) string { return fmt.Sprintf("%s[%d]", member, i
+ 
+ // require checks a requirement, the default (obj nil when absent) or a
+ // rule's, in the order approvals, approvers, checks, fresh_checks, block,
+-// agents, fresh_agents; prefix is put before each field it names.
++// agents, fresh_agents, obligations; prefix is put before each field it names.
+ func (v validator) require(obj map[string]any, rule *string, index *int, prefix string) (Require, error) {
+ 	fail := func(field, reason string) (Require, error) {
+ 		return Require{}, invalid(rule, index, prefix+field, reason)
+ 	}
+-	r := Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
++	r := Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: ObligationsNone}
+ 
+ 	if raw, present := obj["approvals"]; present {
+ 		n, ok := raw.(json.Number)
+@@ -625,6 +648,13 @@ func (v validator) require(obj map[string]any, rule *string, index *int, prefix
+ 	if !flag("fresh_agents", &r.FreshAgents) {
+ 		return fail("fresh_agents", "is not a boolean")
+ 	}
++	if raw, present := obj["obligations"]; present {
++		level, _ := raw.(string)
++		if false {
++			return fail("obligations", fmt.Sprintf("must be %q, %q or %q", ObligationsNone, ObligationsAnswered, ObligationsConfirmed))
++		}
++		_ = level
++	}
+ 	return r, nil
+ }
+ 
+diff --git a/internal/policy/document_test.go b/internal/policy/document_test.go
+index 2a08b350..e60ab716 100644
+--- a/internal/policy/document_test.go
++++ b/internal/policy/document_test.go
+@@ -82,7 +82,14 @@ const threeRules = `{
+ 
+ // owner is the requirement every absent member leaves.
+ func owner() policy.Require {
+-	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
++	return policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: "none"}
++}
++
++// obliging is owner with what it asks of obligations.
++func obliging(level string) policy.Require {
++	r := owner()
++	r.Obligations = level
++	return r
+ }
+ 
+ // validate validates raw as a document for the workspace api.
+@@ -111,8 +118,8 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
+ 		{"three rules", threeRules, policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{
+ 			{Name: "docs", Paths: []string{"docs/**", "**/*.md"}, Exclude: []string{"docs/internal/**"}, Require: owner()},
+ 			{Name: "billing", Paths: []string{"billing/**"}, Exclude: []string{}, Targets: []string{"main", "release/*"},
+-				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}}},
+-			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}}},
++				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}, Obligations: "none"}},
++			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}, Obligations: "none"}},
+ 		}}},
+ 		{"rule of name, paths and an empty require", `{"rules": [{"name": "a", "paths": ["a/**"], "require": {}}]}`,
+ 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a/**"}, Exclude: []string{}, Require: owner()}}}},
+@@ -120,22 +127,26 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
+ 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"ten approvals and a name of 63 characters", `{"rules": [{"name": "` + long + `", "paths": ["a"], "require": {"approvals": 10, "approvers": ["member"]}}]}`,
+ 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: long, Paths: []string{"a"}, Exclude: []string{},
+-				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}}}}}},
++				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}, Obligations: "none"}}}}},
+ 		{"path glob of 255 characters", `{"rules": [{"name": "a", "paths": ["` + glob + `"], "require": {}}]}`,
+ 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{glob}, Exclude: []string{}, Require: owner()}}}},
+ 		{"a requirement that names no agent", `{"default": {"approvals": 1}, "rules": [{"name": "a", "paths": ["a"], "require": {"checks": ["test"]}}]}`,
+-			policy.Document{AfterLanding: none, Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
++			policy.Document{AfterLanding: none, Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: "none"},
+ 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+-					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}}}}}},
++					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}, Obligations: "none"}}}}},
+ 		{"no agents and fresh_agents false, as written", `{"default": {"agents": [], "fresh_agents": false}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": [], "fresh_agents": false}}]}`,
+ 			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"agents in the order given, and fresh_agents", `{"default": {"agents": ["rev"]}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": ["sec", "rev"], "fresh_agents": true}}]}`,
+-			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
++			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}, Obligations: "none"},
+ 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+-					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}}}},
++					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true, Obligations: "none"}}}}},
+ 		{"ten agents", `{"default": {"agents": ` + agentList(10) + `}}`,
+ 			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{},
+-				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}}, Rules: []policy.Rule{}}},
++				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}, Obligations: "none"}, Rules: []policy.Rule{}}},
++		{"what a rule asks of obligations", `{"default": {"obligations": "confirmed"}, "rules": [{"name": "a", "paths": ["a"], "require": {"obligations": "answered"}}, {"name": "b", "paths": ["b"], "require": {"obligations": "none"}}]}`,
++			policy.Document{AfterLanding: none, Default: obliging("confirmed"), Rules: []policy.Rule{
++				{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: obliging("answered")},
++				{Name: "b", Paths: []string{"b"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"rules for after landing", `{"after_landing": [{"name": "build", "checks": ["build", "e2e"]}, {"name": "default", "targets": ["release/*", "main"], "checks": ["build"]}]}`,
+ 			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{
+ 				{Name: "build", Checks: []string{"build", "e2e"}, Paths: all, Exclude: []string{}},
+@@ -319,6 +330,9 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
+ 		{"agent with the user: prefix", `"agents": ["user:rev"]`, "agents[0]"},
+ 		{"fresh_agents a string", `"fresh_agents": "yes"`, "fresh_agents"},
+ 		{"fresh_agents null", `"fresh_agents": null`, "fresh_agents"},
++		{"obligations of another level", `"obligations": "met"`, "obligations"},
++		{"obligations null", `"obligations": null`, "obligations"},
++		{"obligations true", `"obligations": true`, "obligations"},
+ 		{"approver that is an agent", `"approvers": ["owner", "user:rev"]`, "approvers[1]"},
+ 		{"approver that is an agent of no workspace", `"approvers": ["user:loose"]`, "approvers[0]"},
+ 	}
+diff --git a/internal/policy/evaluate.go b/internal/policy/evaluate.go
+index e25565bc..9c5bdc07 100644
+--- a/internal/policy/evaluate.go
++++ b/internal/policy/evaluate.go
+@@ -1,6 +1,7 @@
+ package policy
+ 
+ import (
++	"cmp"
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
+@@ -84,15 +85,39 @@ type Requirement struct {
+ 	Block     bool          `json:"block"`
+ 	Satisfied bool          `json:"satisfied"`
+ 	Agents    []AgentStatus `json:"agents"`
++	// Obligations is what the rule asks of the due obligations of the
++	// change, and those that do not have it yet.
++	Obligations RequiredObligations `json:"obligations"`
+ }
+ 
+-// MarshalJSON writes the requirement with agents never null, also for one
+-// decoded from a landing stored before a requirement had agents.
++// RequiredObligations is the level a rule asks for, one of ObligationsNone,
++// ObligationsAnswered and ObligationsConfirmed, with the due obligations
++// that hold the change back, by key.
++type RequiredObligations struct {
++	Level       string                  `json:"level"`
++	Outstanding []OutstandingObligation `json:"outstanding"`
++}
++
++// OutstandingObligation is a due obligation that is not yet in the state a
++// rule asks for, with the change it comes from, nil for none.
++type OutstandingObligation struct {
++	Key   string `json:"key"`
++	State string `json:"state"`
++	From  *int64 `json:"from"`
++}
++
++// MarshalJSON writes the requirement with agents and obligations never
++// null, also for one decoded from a landing stored before a requirement had
++// them.
+ func (r Requirement) MarshalJSON() ([]byte, error) {
+ 	type plain Requirement
+ 	if r.Agents == nil {
+ 		r.Agents = []AgentStatus{}
+ 	}
++	r.Obligations.Level = cmp.Or(r.Obligations.Level, ObligationsNone)
++	if r.Obligations.Outstanding == nil {
++		r.Obligations.Outstanding = []OutstandingObligation{}
++	}
+ 	return json.Marshal(plain(r))
+ }
+ 
+@@ -157,7 +182,7 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
+ 		if err != nil {
+ 			return Result{}, fmt.Errorf("evidence for rule %q of change %d: %w", g.rule, ch.Number, err)
+ 		}
+-		reqs = append(reqs, requirement(g, a))
++		reqs = append(reqs, requirement(g, a, ch.obligations))
+ 	}
+ 	cause := ch.Cause
+ 	if ch.State == change.StateDraft {
+@@ -179,7 +204,7 @@ func Preview(ctx context.Context, doc *Document, target string, files []string)
+ 	}
+ 	reqs := make([]Requirement, 0)
+ 	for _, g := range groups {
+-		reqs = append(reqs, requirement(g, EvidenceAnswer{}))
++		reqs = append(reqs, requirement(g, EvidenceAnswer{}, nil))
+ 	}
+ 	return result(reqs, nil, []Pause{}), nil
+ }
+@@ -259,12 +284,15 @@ func group(ctx context.Context, doc *Document, target string, files []string) ([
+ 	return out, nil
+ }
+ 
+-// requirement is the requirement of a selection given its evidence. A named
++// requirement is the requirement of a selection given its evidence and the
++// due obligations of the change that are open or answered. A named
+ // check with no result is pending, and so is a named agent with no status.
+ // It is satisfied only when every agent approved as well: an agent that is
+ // pending, rejected or needs a person holds the requirement back as a missing approval
+-// does, so that the landing is pending and never blocked for it.
+-func requirement(g selection, a EvidenceAnswer) Requirement {
++// does, so that the landing is pending and never blocked for it. So does an
++// outstanding obligation, whatever its paths are: they tell the author
++// where to look.
++func requirement(g selection, a EvidenceAnswer, due []DueObligation) Requirement {
+ 	r := Requirement{
+ 		Rule:  g.rule,
+ 		Paths: g.files,
+@@ -277,6 +305,9 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
+ 		Checks: []Check{},
+ 		Block:  g.require.Block,
+ 		Agents: make([]AgentStatus, 0, len(g.require.Agents)),
++		Obligations: RequiredObligations{
++			Level: cmp.Or(g.require.Obligations, ObligationsNone), Outstanding: outstanding(g.require.Obligations, due),
++		},
+ 	}
+ 	passed := true
+ 	for _, name := range distinct(g.require.Checks) {
+@@ -296,10 +327,21 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
+ 		asked := a.Questions[name]
+ 		r.Agents = append(r.Agents, AgentStatus{Username: name, Status: status, ApprovalID: asked.ApprovalID, Question: asked.Question})
+ 	}
+-	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed
++	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed && len(r.Obligations.Outstanding) == 0
+ 	return r
+ }
+ 
++// outstanding are the obligations of due that do not have the level yet.
++func outstanding(level string, due []DueObligation) []OutstandingObligation {
++	out := []OutstandingObligation{}
++	for _, o := range due {
++		if false {
++			out = append(out, OutstandingObligation{Key: o.Key, State: o.State, From: o.From})
++		}
++	}
++	return out
++}
++
+ // reasonDraft is the reason a draft is blocked for, which wins over any
+ // structural cause: a draft is not measured for landing at all.
+ const reasonDraft = "draft"
+diff --git a/internal/policy/evaluate_test.go b/internal/policy/evaluate_test.go
+index 69409bbe..ea935560 100644
+--- a/internal/policy/evaluate_test.go
++++ b/internal/policy/evaluate_test.go
+@@ -143,13 +143,16 @@ func rules(res Result) []string {
+ 	return names
+ }
+ 
++// noObligations are those of a requirement whose rule asks for none.
++var noObligations = RequiredObligations{Level: ObligationsNone, Outstanding: []OutstandingObligation{}}
++
+ func TestEvaluate_ListsOneRequirementPerSelectedRule(t *testing.T) {
+ 	res := evaluate(t, example("test"), openChange, []string{"src/a.go", "billing/b.go", "billing/a.go", "docs/x.md"}, NoEvidence)
+ 	want := []Requirement{
+-		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}},
++		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations},
+ 		{Rule: "billing", Paths: []string{"billing/a.go", "billing/b.go"}, Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}},
+-			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}, Agents: []AgentStatus{}},
+-		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}, Agents: []AgentStatus{}},
++			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}, Agents: []AgentStatus{}, Obligations: noObligations},
++		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}, Agents: []AgentStatus{}, Obligations: noObligations},
+ 	}
+ 	if !reflect.DeepEqual(res.Requirements, want) {
+ 		t.Errorf("requirements = %+v\nwant %+v", res.Requirements, want)
+@@ -294,7 +297,7 @@ func TestEvaluate_DerivesTheStatusFromTheRequirements(t *testing.T) {
+ }
+ 
+ func TestEvaluate_BlocksForADraftOrAStructuralCauseAndStillListsTheRequirements(t *testing.T) {
+-	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}
++	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations}}
+ 	for _, tc := range []struct {
+ 		state      string
+ 		cause      *string
+@@ -328,7 +331,7 @@ func TestEvaluate_IsReadyWithNoFileOrUnderTheNeverSetDocument(t *testing.T) {
+ 	}{
+ 		{"never set, no file", &NeverSet, nil, []Requirement{}},
+ 		{"never set, two files", &NeverSet, []string{"b/c", "a"},
+-			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}},
++			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations}}},
+ 		{"three rules, no file", example("test"), []string{}, []Requirement{}},
+ 	} {
+ 		res := evaluate(t, tc.doc, openChange, tc.files, NoEvidence)
+@@ -489,7 +492,7 @@ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
+ 	res := Result{Status: change.LandingPending, Requirements: []Requirement{{Rule: "billing", Paths: []string{"billing/a.go"},
+ 		Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}}, Checks: []Check{{"test", "pending"}}}}}
+ 	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},` +
+-		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[]}`
++		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[],"obligations":{"level":"none","outstanding":[]}}`
+ 	for _, tc := range []struct {
+ 		res  Result
+ 		want string
+diff --git a/internal/policy/handlers_test.go b/internal/policy/handlers_test.go
+index fa9a900d..90b2a55d 100644
+--- a/internal/policy/handlers_test.go
++++ b/internal/policy/handlers_test.go
+@@ -47,7 +47,7 @@ func TestGetPolicy(t *testing.T) {
+ 			"revision": 0.0,
+ 			"default": map[string]any{
+ 				"approvals": 0.0, "approvers": []any{"owner"}, "checks": []any{}, "fresh_checks": false, "block": false,
+-				"agents": []any{}, "fresh_agents": false,
++				"agents": []any{}, "fresh_agents": false, "obligations": "none",
+ 			},
+ 			"rules": []any{}, "after_landing": []any{}, "updated_at": nil, "updated_by": nil,
+ 		}
+@@ -229,9 +229,9 @@ func TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven(t *testing.T) {
+ 	}
+ 	want := policy.Document{
+ 		AfterLanding: []policy.AfterLandingRule{},
+-		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
++		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}, Obligations: "none"},
+ 		Rules: []policy.Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
+-			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}},
++			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true, Obligations: "none"}}},
+ 	}
+ 	wantJSON := asJSON(t, want).(map[string]any)
+ 	if !reflect.DeepEqual(r.json["default"], wantJSON["default"]) || !reflect.DeepEqual(r.json["rules"], wantJSON["rules"]) {
+diff --git a/internal/policy/next.go b/internal/policy/next.go
+index b0be4aea..f23b2000 100644
+--- a/internal/policy/next.go
++++ b/internal/policy/next.go
+@@ -248,7 +248,7 @@ func rejected(r Requirement) bool {
+ 	if r.Approvals.Rejected {
+ 		return true
+ 	}
+-	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
++	return !r.Satisfied && !r.Block && len(r.Obligations.Outstanding) == 0 && r.Approvals.Counted >= r.Approvals.Required &&
+ 		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != CheckPassed }) &&
+ 		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
+ }
+diff --git a/internal/policy/obligations_test.go b/internal/policy/obligations_test.go
+index 9192fc0d..e65dfa3f 100644
+--- a/internal/policy/obligations_test.go
++++ b/internal/policy/obligations_test.go
+@@ -3,8 +3,10 @@ package policy_test
+ import (
+ 	"fmt"
+ 	"net/http"
++	"reflect"
+ 	"testing"
+ 
++	"github.com/agent-fox-dev/parley/internal/change"
+ 	"github.com/agent-fox-dev/parley/internal/workspace"
+ )
+ 
+@@ -60,3 +62,153 @@ func TestObligations_GoWithTheirWorkspace(t *testing.T) {
+ 		t.Errorf("change %d of the workspace created again has the obligations %v, want the first change without any", number, got)
+ 	}
+ }
++
++// answers answers the obligation key of the change number of api, as dana.
++func (w *world) answers(t *testing.T, number int64, key string) map[string]any {
++	t.Helper()
++	return w.settles(t, number, key, "answer", map[string]any{"comment": "done"})
++}
++
++// settles posts action on the obligation key of the change number of api,
++// as dana with her API key, which created no version, and returns the
++// obligation.
++func (w *world) settles(t *testing.T, number int64, key, action string, body any) map[string]any {
++	t.Helper()
++	r := w.send(t, http.MethodPost, obligationsPath(number)+"/"+key+"/"+action, w.danaKey, body, nil)
++	if r.status != http.StatusOK {
++		t.Fatalf("%s %s on %d = %d %s, want 200", action, key, number, r.status, r.body)
++	}
++	return r.json
++}
++
++// outstandingIn are the keys outstanding in the landing l, each once per
++// requirement, as "<key> <state> <from>".
++func outstandingIn(l map[string]any) []string {
++	out := []string{}
++	reqs, _ := l["requirements"].([]any)
++	for _, r := range reqs {
++		for _, o := range r.(map[string]any)["obligations"].(map[string]any)["outstanding"].([]any) {
++			o := o.(map[string]any)
++			out = append(out, fmt.Sprint(o["key"], " ", o["state"], " ", o["from"]))
++		}
++	}
++	return out
++}
++
++// wantOutstanding reports an error unless the landing of the change number
++// of api has status and the keys of want outstanding.
++func (w *world) wantOutstanding(t *testing.T, when string, number int64, status string, want ...string) {
++	t.Helper()
++	l := w.landing(t, number)
++	if got := outstandingIn(l); l["status"] != status || !reflect.DeepEqual(got, append([]string{}, want...)) {
++		t.Errorf("%s the landing is %v with %q outstanding, want %s with %q", when, l["status"], got, status, want)
++	}
++}
++
++// levels is a policy with a path per level of obligations.
++const levels = `{"rules": [
++	{"name": "answered", "paths": ["answered/**"], "require": {"obligations": "answered"}},
++	{"name": "confirmed", "paths": ["confirmed/**"], "require": {"obligations": "confirmed"}}]}`
++
++func TestObligations_HoldAChangeBackAtTheLevelOfItsRule(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, levels)
++	source := w.openTouching(t, "source", "src")
++	changes := map[string]int64{"none": w.openTouching(t, "none", "x"), "answered": w.openTouching(t, "answered", "answered/x"),
++		"confirmed": w.openTouching(t, "confirmed", "confirmed/x")}
++	for _, tc := range []struct {
++		state string
++		// answered and confirmed are whether it is outstanding there.
++		answered, confirmed bool
++	}{{"open", true, true}, {"answered", false, true}, {"confirmed", false, false}, {"dismissed", false, false}} {
++		for _, from := range []int64{0, source} {
++			key := fmt.Sprint(tc.state, "-", from)
++			for level, number := range changes {
++				w.oblige(t, number, key, from)
++				if tc.state == "answered" || tc.state == "confirmed" {
++					w.answers(t, number, key)
++				}
++				switch tc.state {
++				case "confirmed":
++					w.settles(t, number, key, "confirm", nil)
++				case "dismissed":
++					w.settles(t, number, key, "dismiss", map[string]any{"reason": "no"})
++				}
++				when := fmt.Sprintf("with one that is %s from %d, at the level %s,", tc.state, from, level)
++				if from == 0 && (level == "answered" && tc.answered || level == "confirmed" && tc.confirmed) {
++					w.wantOutstanding(t, when, number, change.LandingPending, key+" "+tc.state+" <nil>")
++				} else {
++					w.wantOutstanding(t, when, number, change.LandingReady)
++				}
++				if got := requirementFor(w.landing(t, number), level); level != "none" && got["obligations"].(map[string]any)["level"] != level {
++					t.Errorf("the requirement is %v, want the level %s", got, level)
++				}
++				if tc.state == "open" || tc.state == "answered" {
++					w.settles(t, number, key, "dismiss", map[string]any{"reason": "the next case"})
++				}
++			}
++		}
++	}
++
++	number := changes["confirmed"]
++	for _, key := range []string{"b", "a"} {
++		w.oblige(t, number, key, 0)
++	}
++	w.answers(t, number, "b")
++	w.wantOutstanding(t, "with two,", number, change.LandingPending, "a open <nil>", "b answered <nil>")
++}
++
++func TestObligations_AreJudgedInTheTransactionThatWritesThem(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "confirmed"}}`)
++	number := w.openTouching(t, "one", "a")
++	w.checked(t, "api", number)
++	w.oblige(t, number, "k", 0)
++	w.wantOutstanding(t, "after the report", number, change.LandingPending, "k open <nil>")
++	w.answers(t, number, "k")
++	w.wantOutstanding(t, "after the answer", number, change.LandingPending, "k answered <nil>")
++
++	seq := w.seq(t)
++	w.readyGate.fail.Store(true)
++	dismiss := func() answer {
++		return w.send(t, http.MethodPost, obligationsPath(number)+"/k/dismiss", w.danaKey, map[string]any{"reason": "no"}, nil)
++	}
++	if r := dismiss(); r.status != http.StatusInternalServerError {
++		t.Errorf("a dismissal whose parley.change.ready is not written = %d %s, want 500", r.status, r.body)
++	}
++	if got := w.obligations(t, number); !reflect.DeepEqual(got, []string{"k answered due"}) || w.seq(t) != seq {
++		t.Errorf("it left %q and events after %d, want the obligation answered and none", got, seq)
++	}
++	w.readyGate.fail.Store(false)
++	if r := dismiss(); r.status != http.StatusOK {
++		t.Fatalf("the dismissal = %d %s, want 200", r.status, r.body)
++	}
++	w.wantOutstanding(t, "after the dismissal", number, change.LandingReady)
++	if got := w.readyEvents(t, seq, number); len(got) != 1 {
++		t.Errorf("the dismissal of the only one wrote %d parley.change.ready, want one", len(got))
++	}
++}
++
++func TestObligations_AnOverrideLandsPastThem(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"default": {"obligations": "answered"}}`)
++	number := w.openTouching(t, "one", "a")
++	w.checked(t, "api", number)
++	w.oblige(t, number, "k", 0)
++	status, a := w.land(t, "api", number, w.danaKey, nil)
++	e, _ := a["error"].(map[string]any)
++	attempt, _ := e["details"].(map[string]any)
++	if status != http.StatusConflict || e["error_type"] != "policy_blocked" {
++		t.Fatalf("the land = %d %v, want 409 policy_blocked", status, a)
++	}
++	if got := outstandingIn(attempt["blocked"].(map[string]any)); !reflect.DeepEqual(got, []string{"k open <nil>"}) {
++		t.Errorf("the land is blocked by %q, want the open obligation", got)
++	}
++	override := map[string]any{"override": map[string]any{"reason": "it is for later"}}
++	if status, a := w.land(t, "api", number, w.danaKey, override); status != http.StatusOK || a["status"] != "landed" || !reflect.DeepEqual(a["override"], override["override"]) {
++		t.Errorf("the land with an override = %d %v, want it landed with it", status, a)
++	}
++}
+diff --git a/internal/policy/policy.go b/internal/policy/policy.go
+index 81bb17c3..d0c07b34 100644
+--- a/internal/policy/policy.go
++++ b/internal/policy/policy.go
+@@ -45,6 +45,9 @@ type Component struct {
+ 	// states is where the states of the branches are read from
+ 	// (RegisterBranchStates), nil for nowhere.
+ 	states BranchStates
++	// obligations is what a change must account for, nil for a hub that
++	// keeps nothing of it.
++	obligations Obligations
+ }
+ 
+ // Bind gives the component its dependencies. It is called once, before the
+diff --git a/internal/policy/ports.go b/internal/policy/ports.go
+index 7e518596..475d50db 100644
+--- a/internal/policy/ports.go
++++ b/internal/policy/ports.go
+@@ -107,6 +107,50 @@ type ChangeFacts struct {
+ 	// red are the rules for after landing under which the target branch is
+ 	// broken.
+ 	red []redRule
++	// obligations are the due obligations of the change that are not
++	// decided, read only when a rule asks for them.
++	obligations []DueObligation
++}
++
++// The states of an obligation that is not decided.
++const (
++	ObligationOpen     = "open"
++	ObligationAnswered = "answered"
++)
++
++// DueObligation is a due obligation of a change that is not decided: open,
++// or answered and not confirmed.
++type DueObligation struct {
++	Key, State string
++	// From is the change it comes from, nil for none.
++	From *int64
++	// Reporter is the username of who reported it, and ByAgent whether
++	// that is an agent.
++	Reporter string
++	ByAgent  bool
++}
++
++// Obligations is where the policy reads what a change must account for. It
++// is another feature's, which registers itself while the hub is composed
++// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
++type Obligations interface {
++	// DueObligations are those of the change number of the workspace slug
++	// that are not decided, by key, read through q.
++	DueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error)
++}
++
++// RegisterObligations makes o what the component reads the obligations of a
++// change from; without one nothing is outstanding. It is called while the
++// hub is composed.
++func (c *Component) RegisterObligations(o Obligations) { c.obligations = o }
++
++// dueObligations are the due obligations of the change, none when the hub
++// keeps none.
++func (c *Component) dueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error) {
++	if c.obligations == nil {
++		return nil, nil
++	}
++	return c.obligations.DueObligations(ctx, q, slug, number)
+ }
+ 
+ // ChangeFiles reads, through q, the files the current version of a change
+diff --git a/internal/policy/reevaluate.go b/internal/policy/reevaluate.go
+index 6c7023c9..e24effa1 100644
+--- a/internal/policy/reevaluate.go
++++ b/internal/policy/reevaluate.go
+@@ -241,6 +241,11 @@ func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch ch
+ 	if facts.red, err = c.redRules(ctx, q, &rev.Document, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
+ 		return Result{}, err
+ 	}
++	if rev.Document.asksForObligations() {
++		if facts.obligations, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number); err != nil {
++			return Result{}, err
++		}
++	}
+ 	return Evaluate(ctx, q, &rev.Document, facts, files, c.InstalledEvidence())
+ }
+ 
+diff --git a/internal/policy/store_test.go b/internal/policy/store_test.go
+index 45b3e6e9..4ed6a5d3 100644
+--- a/internal/policy/store_test.go
++++ b/internal/policy/store_test.go
+@@ -176,7 +176,7 @@ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T
+ 
+ 	require := func(approvals float64, approvers, checks []any, fresh, block bool) map[string]any {
+ 		return map[string]any{"approvals": approvals, "approvers": approvers, "checks": checks, "fresh_checks": fresh, "block": block,
+-			"agents": []any{}, "fresh_agents": false}
++			"agents": []any{}, "fresh_agents": false, "obligations": "none"}
+ 	}
+ 	want := map[string]any{
+ 		"revision": 1.0,

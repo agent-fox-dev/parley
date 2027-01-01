@@ -7,7 +7,7 @@ import (
 )
 
 // inboxRoles are the roles the inbox addresses a reason to its reader in.
-var inboxRoles = []string{"author", "reviewer", "approver", "owner"}
+var inboxRoles = []string{"author", "reviewer", "approver", "owner", "reporter"}
 
 // newInboxCommand builds parley inbox: the changes that wait for the
 // caller, and for what. It names no workspace, because the hub answers every

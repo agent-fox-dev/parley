@@ -11,12 +11,14 @@ import (
 
 // standing is what the next move of a draft or open change is derived from:
 // the change as it is stored, the requirements of its landing, what holds it
-// back while its target branch is broken, and what is below it in its stack.
+// back while its target branch is broken, what is below it in its stack, and
+// its due obligations, which say who reported one.
 type standing struct {
 	change change.Change
 	reqs   []Requirement
 	paused []Pause
 	below  change.Below
+	due    []DueObligation
 }
 
 // reasonKind is a kind of reason a change waits for: its name, the party it
@@ -38,6 +40,7 @@ const (
 	reasonQuestion = "question"
 	reasonBlocked  = "blocked"
 	reasonLand     = "land"
+	reasonConfirm  = "obligation_confirm"
 	// reasonBrokeBranch is the one reason of a landed change, which has no
 	// next move: the inbox alone gives it.
 	reasonBrokeBranch = "broke_branch"
@@ -81,8 +84,16 @@ var reasonKinds = []reasonKind{
 		}
 		return []change.Reason{{Rules: rules}}
 	}},
+	{"obligation", change.WhoAuthor, func(s standing) []change.Reason {
+		return s.obligationsThatAre(ObligationOpen, func(r *change.Reason, o OutstandingObligation) bool {
+			r.From = o.From
+			return true
+		})
+	}},
 	{"check_pending", change.WhoRunner, checksThatAre(CheckPending)},
 	{reasonVerdict, change.WhoReviewer, agentsThatAre(agentPending)},
+	// Who reported an answered obligation says whether the answer is enough.
+	{reasonConfirm, change.WhoReviewer, answersTo(true)},
 	{reasonApproval, change.WhoPerson, func(s standing) []change.Reason {
 		var out []change.Reason
 		for _, r := range s.reqs {
@@ -111,6 +122,7 @@ var reasonKinds = []reasonKind{
 		}
 		return out
 	}},
+	{reasonConfirm, change.WhoPerson, answersTo(false)},
 	{reasonBlocked, change.WhoPerson, func(s standing) []change.Reason {
 		var out []change.Reason
 		for _, r := range s.reqs {
@@ -145,20 +157,31 @@ var reasonKinds = []reasonKind{
 func (s standing) lands() bool { return s.change.Landable() && s.below == (change.Below{}) }
 
 // NextMove is the next move of the change ch, for the change component
-// (change.NextMover). It is derived from what ch holds and reads nothing.
-func (c *Component) NextMove(_ context.Context, _ change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
-	return nextMove(ch, below)
-}
-
-// nextMove derives who has to act next on the draft or open change ch and
-// why, from its stored members and what is below it. A draft lists only what is its author's:
-// nobody else is asked about a draft.
-func nextMove(ch change.Change, below change.Below) (*change.NextMove, error) {
+// (change.NextMover). It is derived from what ch holds and, when an answer
+// has to be confirmed, from who reported the obligation, which it reads
+// through q.
+func (c *Component) NextMove(ctx context.Context, q change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
 	reqs, err := requirementsOf(ch.Landing)
 	if err != nil {
 		return nil, err
 	}
-	s := standing{change: ch, reqs: reqs, below: below}
+	var due []DueObligation
+	if slices.ContainsFunc(reqs, func(r Requirement) bool {
+		return slices.ContainsFunc(r.Obligations.Outstanding, func(o OutstandingObligation) bool { return o.State == ObligationAnswered })
+	}) {
+		if due, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number); err != nil {
+			return nil, err
+		}
+	}
+	return nextMove(ch, reqs, below, due)
+}
+
+// nextMove derives who has to act next on the draft or open change ch and
+// why, from its stored members, its landing's requirements reqs, what is
+// below it and its due obligations. A
+// draft lists only what is its author's: nobody else is asked about a draft.
+func nextMove(ch change.Change, reqs []Requirement, below change.Below, due []DueObligation) (*change.NextMove, error) {
+	s := standing{change: ch, reqs: reqs, below: below, due: due}
 	for _, raw := range ch.Landing.Paused {
 		// A Pause shows its time in a form that is written only, and no
 		// reason names it.
@@ -230,10 +253,41 @@ func agentsThatAre(status string) func(standing) []change.Reason {
 	}
 }
 
-// addRule adds rule to the reason of reasons about the check or the agent
-// that about names, which it adds after the others when it is not there.
+// obligationsThatAre are the outstanding obligations in state that fill
+// accepts, each once with every rule that waits for it.
+func (s standing) obligationsThatAre(state string, fill func(*change.Reason, OutstandingObligation) bool) []change.Reason {
+	var out []change.Reason
+	for _, r := range s.reqs {
+		for _, o := range r.Obligations.Outstanding {
+			about := change.Reason{Key: o.Key}
+			if o.State == state && fill(&about, o) {
+				out = addRule(out, about, r.Rule)
+			}
+		}
+	}
+	return out
+}
+
+// answersTo are the answered obligations that have to be confirmed and that
+// an agent reported, or a person.
+func answersTo(agent bool) func(standing) []change.Reason {
+	return func(s standing) []change.Reason {
+		return s.obligationsThatAre(ObligationAnswered, func(r *change.Reason, o OutstandingObligation) bool {
+			i := slices.IndexFunc(s.due, func(d DueObligation) bool { return d.Key == o.Key })
+			if i >= 0 {
+				r.Reporter = s.due[i].Reporter
+			}
+			return agent == (i >= 0 && s.due[i].ByAgent)
+		})
+	}
+}
+
+// addRule adds rule to the reason of reasons about the check, the agent or
+// the obligation that about names, which it adds after the others when it is not there.
 func addRule(reasons []change.Reason, about change.Reason, rule string) []change.Reason {
-	i := slices.IndexFunc(reasons, func(r change.Reason) bool { return r.Name == about.Name && r.Agent == about.Agent })
+	i := slices.IndexFunc(reasons, func(r change.Reason) bool {
+		return r.Name == about.Name && r.Agent == about.Agent && r.Key == about.Key
+	})
 	if i < 0 {
 		i, reasons = len(reasons), append(reasons, about)
 	}
@@ -248,7 +302,7 @@ func rejected(r Requirement) bool {
 	if r.Approvals.Rejected {
 		return true
 	}
-	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
+	return !r.Satisfied && !r.Block && len(r.Obligations.Outstanding) == 0 && r.Approvals.Counted >= r.Approvals.Required &&
 		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != CheckPassed }) &&
 		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
 }

@@ -1081,6 +1081,35 @@ token may land past unmet approvals and checks with an `override` and a
 reason, recorded on the attempt, but never past a block; an agent's bound
 token can never override.
 
+### What a change has to account for
+
+`internal/obligation` keeps the obligations of the changes in a table of its
+own and serves their routes. The policy knows no more of them than which are
+due, open or answered, and who reported them: it reads that through a source
+the hub registers on it (`Obligations`, `internal/policy/ports.go`, the
+pattern of
+[ADR 08](adr/08-register-the-push-collaborators-on-the-ref-writer.md)), and
+every write of an obligation has the policy evaluate the change in its
+transaction.
+
+Whether an obligation is due is not stored. It is read from the source
+change each time. The land component asks the policy before each try, after
+it read the head of the target, so a land that another one overtook is
+judged with what that one made due; and it names the changes that the same
+attempt lands below, which count as landed. What has to happen
+once the source moved is another matter: the event, the stored landings of
+the changes that wait, and the dismissal when the source is abandoned. The
+land of a change is the transaction of another component, which knows of no
+obligation, so the package follows the event log by position
+([ADR 05](adr/05-deliver-events-by-reading-the-log-by-position.md),
+`internal/obligation/follow.go`) as background work. Every step is derived
+from the changes as they are and is done once, each change in a transaction
+of its own; the position stays before the first event that failed.
+
+A version ends the confirmations of other code in its own transaction,
+through a version observer that runs before the policy's. A second one
+after it has the landing evaluated, once the verdicts are carried.
+
 ### Is the branch still good
 
 `internal/branchhealth` answers what landing leaves open: whether a branch

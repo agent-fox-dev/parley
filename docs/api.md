@@ -230,8 +230,9 @@ its work to the parent and see what happens to it: the change routes
 ([Changes](#changes)), the land routes ([Landing](#landing)), reading the
 policy and evaluating it
 ([Landing policy, approvals and checks](#landing-policy-approvals-and-checks)),
-and reading activity and claims ([Awareness](#awareness)). On the change
-and land routes the token acts only on changes whose source is its fork;
+listing and answering the [obligations](#what-a-change-has-to-account-for)
+of a change, and reading activity and claims ([Awareness](#awareness)). On
+the change and land routes the token acts only on changes whose source is its fork;
 the awareness reads show all of the parent's work.
 
 The routes without a workspace that a bound token may call:
@@ -1442,7 +1443,7 @@ one that can have [broken its branch](#is-the-branch-still-good):
 |---|---|
 | `workspace`, `number`, `ref`, `title`, `author` | the change, in its target workspace |
 | `version`, `head_sha`, `session_id` | its current version, with its head and session |
-| `as` | the roles you are asked in, in the order `author`, `reviewer`, `approver`, `owner` |
+| `as` | the roles you are asked in, in the order `author`, `reviewer`, `approver`, `owner`, `reporter` |
 | `who` | the change's own [`next.who`](#the-next-move); `author` for a landed change, whose `next` is `null` |
 | `now` | `true` when one of the entry's reasons has that `who`: it is your move already. `false` means it will be, after somebody else's |
 | `reasons` | the reasons of the change's `next` that are addressed to you, and no others; of a landed change one `broke_branch` per red rule that suspects it, with `rule`, `branch`, the failed `checks` and `sha`, the first commit they fail on |
@@ -1454,7 +1455,8 @@ A reason is addressed to you in these roles:
 | `author` | of a change you opened: every reason with `who` `author`, `broke_branch` included, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
 | `reviewer` | `verdict` naming you, an agent assigned to the workspace |
 | `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version, and `question` when you are among its `approvers`, until it is answered, also when you have approved already |
-| `owner` | in a workspace you own: `blocked`, `broke_branch`, and `land` when the change's author may not land it |
+| `owner` | in a workspace you own: `blocked`, `broke_branch`, `obligation_confirm` when a person reported the obligation, and `land` when the change's author may not land it |
+| `reporter` | `obligation_confirm` of an [obligation](#what-a-change-has-to-account-for) you reported |
 
 | Parameter | Effect |
 |---|---|
@@ -4534,7 +4536,7 @@ it from their own fork. One branch is the source of at most one draft or
 open change.
 
 ```json
-{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[]}],"paused":[]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
+{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[],"obligations":{"level":"none","outstanding":[]}}],"paused":[]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
 ```
 
 | Member | Meaning |
@@ -4581,8 +4583,8 @@ Each reason is addressed to one party:
 |---|---|
 | `author` | whoever works on the change: it needs an edit or a new version |
 | `runner` | the CI job or agent that reports a check |
-| `reviewer` | an agent the policy names |
-| `person` | someone whose approval counts, or who can change the policy |
+| `reviewer` | an agent the policy names, or one that reported an obligation |
+| `person` | someone whose approval counts, who can change the policy, or who reported an obligation |
 | `hub` | nobody has to act on this change: the hub is working, or another change comes first |
 | `ready` | nothing is missing; somebody may land it |
 
@@ -4600,10 +4602,13 @@ open change always has at least one reason.
 | `check_failed` | `author` | a required check failed | `name`, `rules` |
 | `agent_rejected` | `author` | a required agent rejected the version | `agent`, `rules` |
 | `rejected` | `author` | a counted rejection by a person is outstanding | `rules` |
+| `obligation` | `author` | an [obligation](#what-a-change-has-to-account-for) holds the change back and has no answer | `key`, `from` when it comes from another change, `rules` |
 | `check_pending` | `runner` | a required check has no result, or a pending one | `name`, `rules` |
 | `verdict` | `reviewer` | a required agent has given no verdict | `agent`, `rules` |
+| `obligation_confirm` | `reviewer` | an answered obligation has to be confirmed, and an agent reported it | `key`, `reporter`, `rules` |
 | `approval` | `person` | a requirement counts fewer approvals than it needs | `rule`, `missing`, `approvers` |
 | `question` | `person` | a required agent asked a person, and no counted approval has answered | `agent`, `rules`, `approvers` of all those rules, `approval_id`, `question` |
+| `obligation_confirm` | `person` | the same, and a person reported it | `key`, `reporter`, `rules` |
 | `blocked` | `person` | a rule with `block` governs the change | `rule` |
 | `mergeability` | `hub` | `mergeable` is `unknown` | |
 | `restacking` | `hub` | `needs_restack` is true and names no `restack_reason`. The hub names one whenever it sets the flag today | |
@@ -4612,8 +4617,8 @@ open change always has at least one reason.
 | `auto_land` | `hub` | the change is landable and `auto_land` is on | |
 | `land` | `ready` | the change is landable and `auto_land` is off | |
 
-The reasons are in the order of this table. A check, an agent or a question
-that several rules wait for is one reason with all their names in `rules`; `approval`
+The reasons are in the order of this table. A check, an agent, an
+obligation or a question that several rules wait for is one reason with all their names in `rules`; `approval`
 and `blocked` have one reason per rule. A draft lists only reasons for its
 author: nobody else is asked about a draft. A change flagged
 `auto_restack_off` or `stack_too_deep` may still be landable, and then lists
@@ -4947,7 +4952,7 @@ All routes are under `/api/v1/workspaces/{slug}`, the target workspace.
 | [`GET …/changes/{number}/stack`](#get-apiv1workspacesslugchangesnumberstack) | `changes:read` | the stack a change is part of |
 | [`POST …/changes/{number}/restack`](#post-apiv1workspacesslugchangesnumberrestack) | `changes:write` | restacks a change now, optionally resolving conflicts |
 
-Landing, reverting, approvals and checks of a change are under
+Landing, reverting, approvals, checks and obligations of a change are under
 [Landing](#landing) and
 [Landing policy, approvals and checks](#landing-policy-approvals-and-checks);
 its overlaps are under [Awareness](#awareness).
@@ -5734,6 +5739,7 @@ commits.
 | `block` | `true`: a change touching a matching file cannot land; default `false` |
 | `agents` | usernames of agents that must each approve: at most 10, none twice, each the exact username of an agent assigned to the workspace when the document is written; default none |
 | `fresh_agents` | `true` counts only an agent's verdict given on the version itself, not one carried from an earlier patch-equivalent version; default `false` |
+| `obligations` | what is asked of the change's due [obligations](#what-a-change-has-to-account-for): `none`, `answered` (none is open) or `confirmed` (none is open or only answered); default `none` |
 
 The usernames in `agents` are checked when the document is written, and not
 again: an agent that is later unassigned or deleted stays in the text, and
@@ -5756,7 +5762,7 @@ has `paused` it, and a `reason` when a structural cause blocks it.
 | `status` | Meaning |
 |---|---|
 | `ready` | every requirement is satisfied, or there is none, and nothing has paused it |
-| `pending` | a requirement lacks approvals, a passed check or the approval of a required agent, or has an outstanding rejection, an agent's included; or a broken branch [holds the change back](#holding-changes-back-while-a-branch-is-broken). It can become `ready`, and the owner may land over it with an `override` |
+| `pending` | a requirement lacks approvals, a passed check or the approval of a required agent, or has an outstanding rejection, an agent's included, or an outstanding obligation; or a broken branch [holds the change back](#holding-changes-back-while-a-branch-is-broken). It can become `ready`, and the owner may land over it with an `override` |
 | `blocked` | a requirement has `block`, the change is a draft (`reason` `draft`), or the change cannot land as it is (`reason` `target_not_found`, `nothing_to_land`, `unrelated_history` or `merge_commits`). No approval or override lifts it |
 
 `paused` has one entry per rule for after landing that holds the change
@@ -5772,8 +5778,9 @@ Each requirement says what is missing:
 | `approvals` | `required`, `counted` (the approvals on this version that count), `approvers`, and `rejected`: `true` while a person's counted rejection is outstanding |
 | `checks` | each check with its `status`: `passed`, `failed` or `pending` (no result yet) |
 | `block` | the rule's `block` |
-| `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding, every check passed and every agent approved |
+| `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding, every check passed, every agent approved and no obligation is outstanding |
 | `agents` | each agent the rule names, in the rule's order, as `{"username", "status"}`, with `approval_id` and `question` too while the status is `needs_person`; `[]` for a rule that names none |
+| `obligations` | the `level` the rule asks for, and in `outstanding` the due obligations of the change that do not have it yet, as `{"key", "state", "from"}`, by key; `none` and `[]` for a rule that asks for nothing |
 
 An agent's `status` is `approved` or `rejected` after the verdict the agent
 has on this version, and `pending` when it has none. An agent that
@@ -5788,20 +5795,22 @@ agent was unassigned or deleted. A verdict belongs to the agent that gave
 it, so an agent created later under the same username starts `pending`. A
 requirement held back only by its agents, a rejection included, leaves the
 landing `pending`, never `blocked`. A landing stored before the hub knew
-`agents` or `approvals.rejected` shows the member from its next evaluation
-on; read an absent `agents` as `[]` and an absent `rejected` as `false`.
+`agents`, `obligations` or `approvals.rejected` shows the member from its
+next evaluation on; read an absent `agents` as `[]`, an absent `obligations`
+as the level `none`, and an absent `rejected` as `false`.
 
 The hub evaluates the landing again whenever its inputs change: a new
 version, a retarget, a move between draft and open, a restore, an approval
-given or withdrawn, a check reported, a replacement of the policy, an agent
+given or withdrawn, a check reported, an obligation reported, answered,
+decided or due, a replacement of the policy, an agent
 assigned to the workspace, unassigned from it or deleted, and once
 more at the moment of a land. When an open change becomes landable (`ready`
 and `mergeable` `clean`) the hub writes one `parley.change.ready` event,
 which is what [automatic landing](#automatic-landing) and waiting agents
 react to. A land of a change that is not `ready` ends `blocked` and is
 answered `409` `policy_blocked`; the attempt's `blocked.requirements` is
-this same list, so the answer itself says which approval, check or agent
-is missing.
+this same list, so the answer itself says which approval, check, agent or
+obligation is missing.
 
 #### Review requests
 
@@ -5883,12 +5892,12 @@ Under the document above, stored as revision 1:
 {"policy_revision":1,"status":"pending","requirements":[
  {"rule":"docs","paths":["docs/a.md"],
   "approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},
-  "checks":[],"block":false,"satisfied":true,"agents":[]},
+  "checks":[],"block":false,"satisfied":true,"agents":[],"obligations":{"level":"none","outstanding":[]}},
  {"rule":"billing","paths":["billing/a.go"],
   "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},
   "checks":[{"name":"test","status":"pending"},
             {"name":"billing-e2e","status":"pending"}],
-  "block":false,"satisfied":false,"agents":[]}],"paused":[]}
+  "block":false,"satisfied":false,"agents":[],"obligations":{"level":"none","outstanding":[]}}],"paused":[]}
 ```
 
 Once the change is open as `demo#1`, the CI runner reports its result with
@@ -5940,11 +5949,11 @@ included.
 {"revision":2,
  "default":{"approvals":0,"approvers":["owner"],"checks":[],
             "fresh_checks":false,"block":false,
-            "agents":[],"fresh_agents":false},
+            "agents":[],"fresh_agents":false,"obligations":"none"},
  "rules":[{"name":"all","paths":["**"],"exclude":[],
    "require":{"approvals":2,"approvers":["owner"],"checks":[],
               "fresh_checks":false,"block":false,
-              "agents":[],"fresh_agents":false}}],
+              "agents":[],"fresh_agents":false,"obligations":"none"}}],
  "after_landing":[],
  "updated_at":"2026-11-16T10:00:03Z",
  "updated_by":{"actor_type":"admin_token","actor_id":null,"username":null}}
@@ -5952,8 +5961,9 @@ included.
 
 The document comes back in normal form: every requirement member present
 with its default, `targets` only on a rule that gave it. A revision stored
-before the hub knew `agents`, `fresh_agents` and `after_landing` reads with
-`[]`, `false` and `[]` at its unchanged revision. `updated_at` and
+before the hub knew `agents`, `fresh_agents`, `obligations` and
+`after_landing` reads with `[]`, `false`, `none` and `[]` at its unchanged
+revision. `updated_at` and
 `updated_by` are `null` at revision 0. The header `ETag` carries the
 revision in double quotes; send it back as `If-Match` when you replace the
 policy. `?revision=N` answers an earlier revision while it is kept, `404`
@@ -6188,6 +6198,109 @@ the version itself. A check no runner reports stays `pending`.
 
 A token bound to a task fork reads the approvals and checks, on the fork's
 parent, of changes whose source is that fork.
+
+### What a change has to account for
+
+Two open changes can each be right and not fit together: one renames a
+setting, the other uses the old name. Whichever lands second has to follow.
+An *obligation* records that on a change: an instruction to its author, who
+says what was done, and a reporter who says whether that is enough.
+
+An obligation may come `from` another change. It is *due* once that change
+has landed, and at once when it comes from none. So a reviewer reports one
+on each of the two changes: the first to land is free, and the other one
+then owes what follows.
+
+| Route | Scope | Who | What it does |
+|---|---|---|---|
+| `PUT …/changes/{number}/obligations/{key}` | `changes:approve` | the workspace's owner, an assigned agent | reports an obligation |
+| `GET …/changes/{number}/obligations` | `changes:read` | every reader | lists the obligations by key |
+| `POST …/obligations/{key}/answer` | `changes:write` | whoever may [modify](#access-to-the-change-routes) the change | says what was done |
+| `POST …/obligations/{key}/confirm` | `changes:approve` | its reporter, the workspace's owner | accepts the answer |
+| `POST …/obligations/{key}/dismiss` | `changes:approve` | its reporter, the workspace's owner | says that it does not apply |
+
+A token bound to a task fork reaches the list and the answer on the fork's
+parent, for the changes that come from the fork, and is refused the others
+with `403` `token_bound`.
+
+```sh
+curl -X PUT "$H/workspaces/demo/changes/13/obligations/new-name" \
+  -H "Authorization: Bearer $PARLEY_TOKEN" -H "Content-Type: application/json" \
+  -d '{"instruction":"read new_name instead of old_name","from":12,"paths":["use.txt"]}'
+```
+
+```json
+{"change":13,"key":"new-name","instruction":"read new_name instead of old_name","from":12,"paths":["use.txt"],
+ "state":"open","due":false,"reported_by":{"actor_type":"pat","actor_id":"u_7","username":"sec-review"},
+ "answer":null,"decision":null,"created_at":"2026-12-31T10:00:00Z","updated_at":"2026-12-31T10:00:00Z"}
+```
+
+The body of a report:
+
+| Member | Rule |
+|---|---|
+| `instruction` | required, 1 to 2,000 characters |
+| `from` | the number of another change of the workspace, which is not abandoned |
+| `paths` | at most 50 path globs. They tell the author where to look; the obligation counts whatever they are |
+| `reopen` | `true` opens the obligation again although nothing else differs |
+
+The key has the form of a check name and is the reporter's choice; one that
+starts with `parley.` is refused. A new key answers `201`. The same reporter
+may put it again, with `200`: the same content changes nothing, and other
+content, or `reopen`, makes it `open` again without its answer and decision.
+
+An answer takes `{"comment"}` and a dismissal `{"reason"}`, each of 1 to
+2,000 characters; a confirmation takes no body. Each answers the obligation.
+
+| `state` | How it got there | What it takes |
+|---|---|---|
+| `open` | reported | an answer, a dismissal |
+| `answered` | its `answer` has `comment`, the `version` it was given on, `by` and `at` | another answer, which replaces the first, a confirmation, a dismissal |
+| `confirmed` | its `decision` has `by`, `at` and the `reason` `null` | nothing, until a version with other content makes it `answered` again: the confirmation was of other code |
+| `dismissed` | its `decision` has `by`, `reason` and `at` | nothing |
+
+All of this works before the obligation is due, too. Whoever wrote the
+change does not decide that it is enough: a credential that created its
+current version or an earlier one is refused with `403` `forbidden`, as for
+a verdict.
+
+**When the source moves.** `due` is `true` as soon as the change in `from`
+has landed. A land is judged with it from then on, also one that was under
+way and has to start over because the target moved. When a stack lands
+together, an obligation from a change below counts as due, although the
+change reads `ready` while that one is open. The event, the stored
+landings and the inbox follow within moments, in a step of their own. When
+the source is abandoned, the hub dismisses what is `open` or `answered` from
+it, with `by` `null` and the reason `source_abandoned`; when it is restored,
+those come back as they were, even if the change then has more than 50. A
+confirmed one stays when its source is abandoned, until the change gets a
+version with other content.
+
+**Holding a change back.** Obligations only inform until a rule asks for
+them with `obligations` in its [requirement](#how-policy-is-written-and-evaluated).
+Then the due ones that are not yet `answered`, or not yet `confirmed`, are
+in `obligations.outstanding` of the requirement, and the change is
+`pending`. Every write evaluates the landing in its own transaction, so the
+change read after it shows the new one. The owner lands past them with an
+`override`.
+
+`GET …/obligations` answers the [list envelope](#lists-and-paging) and takes
+`state` (repeatable), `due` (`true` or `false`), `limit` and `cursor`.
+
+Every report, move and obligation that becomes due writes one
+`parley.change.obligation` event with the metadata `number`, `ref`,
+`version`, `key`, `state`, `due` and `from`. None of the texts is in it.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | a member, key or parameter breaks the rules above; the message names it |
+| `403` `forbidden` | the caller is not one of those the route is for, or wrote the change it would decide on |
+| `404` `change_not_found`, `obligation_not_found` | no such change, or no such key on it |
+| `409` `obligation_exists` | another reporter holds the key |
+| `409` `too_many_obligations` | the change has 50 obligations that are not dismissed, and the key is new |
+| `409` `obligation_not_answered` | a confirmation of an obligation that is not `answered` |
+| `409` `obligation_decided` | an answer to, or a dismissal of, one that is `confirmed` or `dismissed` |
+| `409` `change_closed`, `workspace_archived` | the change landed or was abandoned, or the workspace is archived |
 
 ### Is the branch still good?
 
@@ -9015,6 +9128,7 @@ actor is the caller unless the meaning says the hub acts on its own
 | `parley.change.approve`, `.reject` | a review approves or rejects a change |
 | `parley.change.needs_person` | a review agent asks a person a question about a version |
 | `parley.change.check` | a check result is reported on a change |
+| `parley.change.obligation` | an obligation of a change is reported, changes its state or becomes due |
 | `parley.change.land` | a change lands |
 | `parley.change.land_fail` | a land attempt fails or is blocked |
 | `parley.change.abandon`, `.restore` | a change is abandoned or restored |

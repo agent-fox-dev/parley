@@ -44,6 +44,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/land"
 	"github.com/agent-fox-dev/parley/internal/maintenance"
 	"github.com/agent-fox-dev/parley/internal/metrics"
+	"github.com/agent-fox-dev/parley/internal/obligation"
 	"github.com/agent-fox-dev/parley/internal/policy"
 	"github.com/agent-fox-dev/parley/internal/sandbox"
 	"github.com/agent-fox-dev/parley/internal/scm"
@@ -86,6 +87,7 @@ var parts = []func(*Composition){
 	composeGitServer,
 	composeSCM,
 	composePolicy,
+	composeObligations,
 	composeChanges,
 	composeLand,
 	composePolicyEvaluation,
@@ -292,6 +294,12 @@ type Composition struct {
 	// (AdjustBranchHealth).
 	branchHealth          *branchhealth.Component
 	branchHealthAdjusters []func(*branchhealth.Deps)
+
+	// obligations is the component of what a change must account for,
+	// composed empty and bound by its start hook (Obligations), after obligationAdjusters
+	// have changed its dependencies (AdjustObligations).
+	obligations         *obligation.Component
+	obligationAdjusters []func(*obligation.Deps)
 
 	// refWriter is the ref writer every surface that writes refs writes
 	// through (RefWriter). It exists from the composition on, so that a

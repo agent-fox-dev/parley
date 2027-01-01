@@ -17,17 +17,19 @@ import (
 	"github.com/agent-fox-dev/parley/internal/server"
 )
 
-// run runs the running attempt a to its final status: it asks the policy
-// gate about each change it covers, once, replays the changes onto the
-// head of the target (replay.go), and moves the target to the result and
-// records the land as one step (commit.go). Every final status is written
-// by finish.
+// run runs the running attempt a to its final status: it reads the
+// head of the target, asks the policy gate about each change it covers,
+// replays the changes onto that head (replay.go), and moves the target to
+// the result and records the land as one step (commit.go). Every final
+// status is written by finish.
 //
 // A target that moved between the replay and the compare-and-swap has the
-// changes built again on its new head, the target guards asked again about
-// the head built, and the swap tried again, each try counted in attempts,
-// until Deps.MaxAttempts tries lost, which ends the attempt failed
-// contention.
+// gate asked again, the changes built again on its new head, the target
+// guards asked again about the head built, and the swap tried again, each
+// try counted in attempts, until Deps.MaxAttempts tries lost, which ends
+// the attempt failed contention. The gate is asked after the head is read,
+// on every try, because what moved the target may be the land of a change
+// that one of these has to account for.
 //
 // An error that leaves the attempt without a final status is returned:
 // one after the target moved leaves it running, since only the record of
@@ -44,22 +46,23 @@ func (c *Component) run(ctx context.Context, a Attempt) error {
 	if err != nil {
 		return c.fail(ctx, a, err)
 	}
-	revision, blocked, overridden, err := c.judge(ctx, a)
-	if err != nil {
-		return c.fail(ctx, a, err)
-	}
-	a.PolicyRevision = &revision
-	if overridden {
-		a.Override = a.RequestedOverride
-	}
-	if blocked != nil {
-		a.Status, a.Blocked = StatusBlocked, blocked
-		return c.end(ctx, a)
-	}
 	// judged is the head the target guards last allowed the move to.
 	for judged := ""; ; {
+		onto, found, resolveErr := repo.ResolveBranch(ctx, a.TargetBranch)
+		revision, blocked, overridden, err := c.judge(ctx, a)
+		if err != nil {
+			return c.fail(ctx, a, err)
+		}
+		a.PolicyRevision, a.Override = &revision, nil
+		if overridden {
+			a.Override = a.RequestedOverride
+		}
+		if blocked != nil {
+			a.Status, a.Blocked = StatusBlocked, blocked
+			return c.end(ctx, a)
+		}
 		a.Attempts++
-		onto, found, err := repo.ResolveBranch(ctx, a.TargetBranch)
+		err = resolveErr
 		if err == nil && !found {
 			// A land never creates its target: a branch deleted since the
 			// change was opened ends the attempt.
@@ -148,18 +151,18 @@ func awaitMove(ctx context.Context, repo *gitrepo.Repo, branch, onto string) {
 	}
 }
 
-// judge asks the policy gate about each change a covers, once and bottom
-// first, and returns the revision of the policy that answered, the
+// judge asks the policy gate about each change a covers, bottom first and
+// each as it lands on those below it, and returns the revision of the policy that answered, the
 // highest when the answers differ, the first change whose answer was not
 // ready, nil when every change may land, and whether the request's
 // override let the answer of a change pass. An answer that is not ready
 // on a request with an override is put to the override rule, and one the
-// rule lets pass counts as ready. The run asks it before its first try
-// only, so that a retry of the compare-and-swap judges nothing again. A
-// gate or rule that fails or panics is the error.
+// rule lets pass counts as ready. A gate or rule that fails or panics is
+// the error.
 func (c *Component) judge(ctx context.Context, a Attempt) (revision int64, blocked *Blocked, overridden bool, err error) {
 	gate, rule := c.policy()
 	caller := callerOf(a)
+	var below []int64
 	for _, cov := range a.Covered {
 		ref := change.Ref(a.Workspace, cov.Number)
 		ch, err := c.deps.Changes.ReadChange(ctx, nil, a.Workspace, cov.Number)
@@ -168,8 +171,9 @@ func (c *Component) judge(ctx context.Context, a Attempt) (revision int64, block
 		}
 		answer, err := recovered("the policy gate", func() (GateAnswer, error) {
 			return gate.Evaluate(ctx, GateInput{Workspace: a.Workspace, Change: ch, Version: cov.Version,
-				Head: cov.Head, Base: cov.Base, Caller: caller})
+				Head: cov.Head, Base: cov.Base, Below: below, Caller: caller})
 		})
+		below = append(below, cov.Number)
 		if err != nil {
 			return 0, nil, false, fmt.Errorf("the policy gate on %s: %w", ref, err)
 		}

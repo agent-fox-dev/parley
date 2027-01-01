@@ -143,13 +143,16 @@ func rules(res Result) []string {
 	return names
 }
 
+// noObligations are those of a requirement whose rule asks for none.
+var noObligations = RequiredObligations{Level: ObligationsNone, Outstanding: []OutstandingObligation{}}
+
 func TestEvaluate_ListsOneRequirementPerSelectedRule(t *testing.T) {
 	res := evaluate(t, example("test"), openChange, []string{"src/a.go", "billing/b.go", "billing/a.go", "docs/x.md"}, NoEvidence)
 	want := []Requirement{
-		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}},
+		{Rule: "docs", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations},
 		{Rule: "billing", Paths: []string{"billing/a.go", "billing/b.go"}, Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}},
-			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}, Agents: []AgentStatus{}},
-		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}, Agents: []AgentStatus{}},
+			Checks: []Check{{"test", "pending"}, {"billing-e2e", "pending"}}, Agents: []AgentStatus{}, Obligations: noObligations},
+		{Rule: "default", Paths: []string{"src/a.go"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{{"test", "pending"}}, Agents: []AgentStatus{}, Obligations: noObligations},
 	}
 	if !reflect.DeepEqual(res.Requirements, want) {
 		t.Errorf("requirements = %+v\nwant %+v", res.Requirements, want)
@@ -294,7 +297,7 @@ func TestEvaluate_DerivesTheStatusFromTheRequirements(t *testing.T) {
 }
 
 func TestEvaluate_BlocksForADraftOrAStructuralCauseAndStillListsTheRequirements(t *testing.T) {
-	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}
+	satisfiedDefault := []Requirement{{Rule: "default", Paths: []string{"docs/x.md"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations}}
 	for _, tc := range []struct {
 		state      string
 		cause      *string
@@ -328,7 +331,7 @@ func TestEvaluate_IsReadyWithNoFileOrUnderTheNeverSetDocument(t *testing.T) {
 	}{
 		{"never set, no file", &NeverSet, nil, []Requirement{}},
 		{"never set, two files", &NeverSet, []string{"b/c", "a"},
-			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}}}},
+			[]Requirement{{Rule: "default", Paths: []string{"a", "b/c"}, Approvals: Approvals{Approvers: []string{"owner"}}, Checks: []Check{}, Satisfied: true, Agents: []AgentStatus{}, Obligations: noObligations}}},
 		{"three rules, no file", example("test"), []string{}, []Requirement{}},
 	} {
 		res := evaluate(t, tc.doc, openChange, tc.files, NoEvidence)
@@ -489,7 +492,7 @@ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
 	res := Result{Status: change.LandingPending, Requirements: []Requirement{{Rule: "billing", Paths: []string{"billing/a.go"},
 		Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}}, Checks: []Check{{"test", "pending"}}}}}
 	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},` +
-		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[]}`
+		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[],"obligations":{"level":"none","outstanding":[]}}`
 	for _, tc := range []struct {
 		res  Result
 		want string

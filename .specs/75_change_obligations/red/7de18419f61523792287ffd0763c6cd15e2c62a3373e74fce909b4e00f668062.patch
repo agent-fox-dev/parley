@@ -1,0 +1,410 @@
+diff --git a/internal/change/next.go b/internal/change/next.go
+index b6eaa27a..ec4099ff 100644
+--- a/internal/change/next.go
++++ b/internal/change/next.go
+@@ -38,11 +38,16 @@ type NextMove struct {
+ // Reason is one thing a change waits for, addressed to one party. Which of
+ // the members after Who it has depends on its kind.
+ type Reason struct {
+-	Kind      string   `json:"kind"`
+-	Who       string   `json:"who"`
+-	Cause     string   `json:"cause,omitempty"`
+-	Name      string   `json:"name,omitempty"`
+-	Agent     string   `json:"agent,omitempty"`
++	Kind  string `json:"kind"`
++	Who   string `json:"who"`
++	Cause string `json:"cause,omitempty"`
++	Name  string `json:"name,omitempty"`
++	Agent string `json:"agent,omitempty"`
++	// Key is the key of an obligation, From the number of the change it
++	// comes from, and Reporter the username of who reported it.
++	Key       string   `json:"key,omitempty"`
++	From      *int64   `json:"from,omitempty"`
++	Reporter  string   `json:"reporter,omitempty"`
+ 	Rules     []string `json:"rules,omitempty"`
+ 	Rule      string   `json:"rule,omitempty"`
+ 	Missing   int      `json:"missing,omitempty"`
+diff --git a/internal/cli/inbox_test.go b/internal/cli/inbox_test.go
+index c322bd93..2d85dd57 100644
+--- a/internal/cli/inbox_test.go
++++ b/internal/cli/inbox_test.go
+@@ -41,7 +41,7 @@ func TestInbox_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
+ 		// says is what the message names.
+ 		says string
+ 	}{
+-		{[]string{"--as", "author", "--as", "boss"}, "author or reviewer or approver or owner"},
++		{[]string{"--as", "author", "--as", "boss"}, "author or reviewer or approver or owner or reporter"},
+ 		{[]string{"demo"}, "inbox"},
+ 	} {
+ 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+diff --git a/internal/cli/mcp_test.go b/internal/cli/mcp_test.go
+index 9051e95e..8b6b94b2 100644
+--- a/internal/cli/mcp_test.go
++++ b/internal/cli/mcp_test.go
+@@ -201,7 +201,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	opts.stdin = untouchable{t}
+ 	tools := mcpList(t, opts, onHub(hub.URL, "--no-code-mode")...)
+ 
+-	defaults := []string{"activity", "change", "claim", "fork", "inbox", "land", "sandbox", "scm"}
++	defaults := []string{"activity", "change", "claim", "fork", "inbox", "land", "obligation", "sandbox", "scm"}
+ 	want := commandsOf(cmds, func(group string, c commandHelp) bool {
+ 		if c.Name == "sandbox shell" || c.Name == "fork clone" {
+ 			return false
+@@ -211,14 +211,14 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	if got := toolNames(tools); !slices.Equal(got, want) {
+ 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
+ 	}
+-	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
++	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+ 		toolNamed(t, tools, name)
+ 	}
+ 	if slices.Contains(toolNames(tools), "workspace_delete") {
+ 		t.Error("the default selection holds workspace_delete")
+ 	}
+-	if len(tools) > 80 {
+-		t.Errorf("the default selection has %d tools, want at most 80", len(tools))
++	if len(tools) > 85 {
++		t.Errorf("the default selection has %d tools, want at most 85", len(tools))
+ 	}
+ 	if n := hub.requestCount(); n != 0 {
+ 		t.Errorf("mcp --list sent %d requests, want none", n)
+@@ -323,6 +323,7 @@ func TestMCPList_ServesTheGroupsNamed(t *testing.T) {
+ 	}{
+ 		{"scm", commandsOf(cmds, in("scm"))},
+ 		{"scm:read", commandsOf(cmds, func(g string, c commandHelp) bool { return g == "scm" && reads(c) })},
++		{"obligation:read", []string{"obligation_list"}},
+ 		{"issue,pr:read", commandsOf(cmds, func(g string, c commandHelp) bool { return g == "issue" || g == "pr" && reads(c) })},
+ 		{"workspace", commandsOf(cmds, in("workspace"))},
+ 		{" claim , land ", commandsOf(cmds, in("claim", "land"))},
+@@ -1228,8 +1229,8 @@ func TestMCPList_ListsCodeModeAfterTheOtherTools(t *testing.T) {
+ 	if slices.Contains(toolNames(without), "code_mode") {
+ 		t.Error("--no-code-mode lists code_mode")
+ 	}
+-	if len(tools) > 81 {
+-		t.Errorf("the default selection has %d tools, want at most 80 and code_mode", len(tools))
++	if len(tools) > 86 {
++		t.Errorf("the default selection has %d tools, want at most 85 and code_mode", len(tools))
+ 	}
+ }
+ 
+diff --git a/internal/cli/obligation_test.go b/internal/cli/obligation_test.go
+new file mode 100644
+index 00000000..104fbdd1
+--- /dev/null
++++ b/internal/cli/obligation_test.go
+@@ -0,0 +1,92 @@
++package cli
++
++import (
++	"net/http"
++	"net/url"
++	"slices"
++	"strings"
++	"testing"
++)
++
++// obligationsOf7 is the path of the obligations of change 7 of w1, as sent.
++const obligationsOf7 = "/api/v1/workspaces/w1/changes/7/obligations"
++
++// obligationHub answers the routes of the obligations of change 7 of w1.
++func obligationHub(t *testing.T) *stubHub {
++	t.Helper()
++	return newStubHub(t).
++		answer(http.MethodGet, obligationsOf7, http.StatusOK, hubAnswer).
++		answer(http.MethodPut, obligationsOf7+"/k", http.StatusCreated, hubAnswer).
++		answer(http.MethodPost, obligationsOf7+"/k/answer", http.StatusOK, hubAnswer).
++		answer(http.MethodPost, obligationsOf7+"/k/confirm", http.StatusOK, hubAnswer).
++		answer(http.MethodPost, obligationsOf7+"/k/dismiss", http.StatusOK, hubAnswer)
++}
++
++func TestObligation_CommandsSendTheRouteWithTheMembersAndParametersTheirFlagsName(t *testing.T) {
++	t.Parallel()
++	hub := obligationHub(t)
++	for _, tt := range []struct {
++		args         []string
++		method, path string
++		query        url.Values
++		body         string
++	}{
++		{[]string{"list", "w1", "7"}, http.MethodGet, "", nil, ""},
++		{[]string{"list", "w1", "7", "--state", "open", "--state", "answered", "--due"}, http.MethodGet, "", url.Values{"state": {"open", "answered"}, "due": {"true"}}, ""},
++		{[]string{"report", "w1", "7", "k", "--instruction", "do it"}, http.MethodPut, "/k", nil, `{"instruction":"do it"}`},
++		{[]string{"report", "w1", "7", "k", "--instruction", "do it", "--from", "12", "--path", "a/**", "--path", "b,c", "--reopen"}, http.MethodPut, "/k", nil,
++			`{"instruction":"do it","from":12,"paths":["a/**","b,c"],"reopen":true}`},
++		{[]string{"answer", "w1", "7", "k", "--comment", "done"}, http.MethodPost, "/k/answer", nil, `{"comment":"done"}`},
++		{[]string{"confirm", "w1", "7", "k"}, http.MethodPost, "/k/confirm", nil, ""},
++		{[]string{"dismiss", "w1", "7", "k", "--reason", "no"}, http.MethodPost, "/k/dismiss", nil, `{"reason":"no"}`},
++	} {
++		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
++			code, stdout, stderr, sent := runOnHub(t, hub, slices.Concat([]string{"obligation"}, tt.args)...)
++
++			wantResult(t, code, stdout, stderr, hubAnswer)
++			got := wantOnlyRequest(t, sent, tt.method, obligationsOf7+tt.path)
++			wantQuery(t, got.query, tt.query)
++			if tt.body != "" {
++				wantJSONBody(t, got.body, tt.body)
++			} else if got.body != "" {
++				t.Errorf("body = %q, want none", got.body)
++			}
++		})
++	}
++}
++
++func TestObligation_RefusesABadCommandLineBeforeAnyRequest(t *testing.T) {
++	t.Parallel()
++	hub := obligationHub(t)
++	for _, tt := range []struct {
++		args []string
++		// says is what the message names.
++		says string
++	}{
++		{[]string{"report", "w1", "7", "k"}, "instruction"},
++		{[]string{"report", "w1", "7", "k", "--instruction", ""}, "--instruction"},
++		{[]string{"report", "w1", "7", "k", "--instruction", "i", "--from", "0"}, "--from"},
++		{[]string{"report", "w1", "7", "k", "--instruction", "i", "--from", "main"}, "--from"},
++		{[]string{"report", "w1", "7", "k", "--instruction", "i", "--from", ""}, "--from"},
++		{[]string{"answer", "w1", "7", "k"}, "comment"},
++		{[]string{"answer", "w1", "7", "k", "--comment", ""}, "--comment"},
++		{[]string{"dismiss", "w1", "7", "k"}, "reason"},
++		{[]string{"dismiss", "w1", "7", "k", "--reason", ""}, "--reason"},
++		{[]string{"list", "w1", "7", "--state", "done"}, "--state"},
++		{[]string{"list", "w1", "7", "--state", ""}, "--state"},
++		{[]string{"list", "w1", "x"}, "positive integer"},
++		{[]string{"confirm", "w1", "7"}, "key"},
++	} {
++		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
++			code, stdout, stderr, sent := runOnHub(t, hub, slices.Concat([]string{"obligation"}, tt.args)...)
++
++			wantClientFailure(t, code, stdout, stderr, "usage_error")
++			if !strings.Contains(stderr, tt.says) {
++				t.Errorf("stderr = %q, want it to name %s", stderr, tt.says)
++			}
++			if len(sent) != 0 {
++				t.Errorf("the hub got %v, want no request", sent)
++			}
++		})
++	}
++}
+diff --git a/internal/cli/scm.go b/internal/cli/scm.go
+index 636990a4..b41d331d 100644
+--- a/internal/cli/scm.go
++++ b/internal/cli/scm.go
+@@ -295,7 +295,9 @@ func (f queryFlag) add(fs *pflag.FlagSet) {
+ func (f queryFlag) addTo(query url.Values, fs *pflag.FlagSet, commandPath string) error {
+ 	switch f.kind {
+ 	case listFlag:
+-		values, _ := fs.GetStringArray(f.name)
++		// GetStringArray reads the values back from their text, which loses a
++		// single empty one.
++		values := fs.Lookup(f.name).Value.(pflag.SliceValue).GetSlice()
+ 		for _, value := range values {
+ 			if err := f.takes(value, commandPath); err != nil {
+ 				return err
+diff --git a/internal/policy/inbox_test.go b/internal/policy/inbox_test.go
+index aecc114a..98de3ed4 100644
+--- a/internal/policy/inbox_test.go
++++ b/internal/policy/inbox_test.go
+@@ -410,3 +410,34 @@ func TestInbox_AnswersABoundTokenWhatItsBindingReaches(t *testing.T) {
+ 	w.wantInbox(t, "bound to the fork", w.danaF1, "as=approver", map[int64]string{})
+ 	w.wantInbox(t, "bound to the fork", w.danaF1, "workspace=web", map[int64]string{})
+ }
++
++func TestInbox_AddressesAnAnswerToWhoReportedTheObligation(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, rev := w.agent(t, w.dana, "rev")
++	w.putPolicy(t, `{"default": {"obligations": "confirmed"}}`)
++	agents, owners := w.openChecked(t, "agents", w.byMel), w.openChecked(t, "owners", w.byMel)
++	report := func(number int64, credential string) {
++		t.Helper()
++		if r := w.send(t, http.MethodPut, obligationsPath(number)+"/k", credential, map[string]any{"instruction": "do it"}, nil); r.status != http.StatusCreated {
++			t.Fatalf("report on %d = %d %s, want 201", number, r.status, r.body)
++		}
++	}
++	report(agents, rev)
++	report(owners, w.danaKey)
++	w.wantInbox(t, "open, for the author", w.melKey, "", map[int64]string{agents: "api author now obligation", owners: "api author now obligation"})
++	w.wantInbox(t, "open, for the owner", w.danaKey, "", map[int64]string{})
++	w.wantInbox(t, "open, for the agent", rev, "", map[int64]string{})
++
++	w.answers(t, agents, "k")
++	w.answers(t, owners, "k")
++	w.wantInbox(t, "answered, for the author", w.melKey, "", map[int64]string{})
++	w.wantInbox(t, "answered, for the owner", w.danaKey, "", map[int64]string{owners: "api owner,reporter now obligation_confirm"})
++	w.wantInbox(t, "answered, for the agent", rev, "as=reporter", map[int64]string{agents: "api reporter now obligation_confirm"})
++	w.wantInbox(t, "answered, for the agent as a reviewer", rev, "as=reviewer", map[int64]string{})
++
++	if r := w.send(t, http.MethodPost, obligationsPath(agents)+"/k/confirm", rev, nil, nil); r.status != http.StatusOK {
++		t.Fatalf("confirm = %d %s, want 200", r.status, r.body)
++	}
++	w.wantInbox(t, "confirmed, for the agent", rev, "", map[int64]string{})
++}
+diff --git a/internal/policy/next.go b/internal/policy/next.go
+index f23b2000..7ddeecec 100644
+--- a/internal/policy/next.go
++++ b/internal/policy/next.go
+@@ -11,12 +11,14 @@ import (
+ 
+ // standing is what the next move of a draft or open change is derived from:
+ // the change as it is stored, the requirements of its landing, what holds it
+-// back while its target branch is broken, and what is below it in its stack.
++// back while its target branch is broken, what is below it in its stack, and
++// its due obligations, which say who reported one.
+ type standing struct {
+ 	change change.Change
+ 	reqs   []Requirement
+ 	paused []Pause
+ 	below  change.Below
++	due    []DueObligation
+ }
+ 
+ // reasonKind is a kind of reason a change waits for: its name, the party it
+@@ -38,6 +40,7 @@ const (
+ 	reasonQuestion = "question"
+ 	reasonBlocked  = "blocked"
+ 	reasonLand     = "land"
++	reasonConfirm  = "obligation_confirm"
+ 	// reasonBrokeBranch is the one reason of a landed change, which has no
+ 	// next move: the inbox alone gives it.
+ 	reasonBrokeBranch = "broke_branch"
+@@ -83,6 +86,7 @@ var reasonKinds = []reasonKind{
+ 	}},
+ 	{"check_pending", change.WhoRunner, checksThatAre(CheckPending)},
+ 	{reasonVerdict, change.WhoReviewer, agentsThatAre(agentPending)},
++	// Who reported an answered obligation says whether the answer is enough.
+ 	{reasonApproval, change.WhoPerson, func(s standing) []change.Reason {
+ 		var out []change.Reason
+ 		for _, r := range s.reqs {
+@@ -145,20 +149,25 @@ var reasonKinds = []reasonKind{
+ func (s standing) lands() bool { return s.change.Landable() && s.below == (change.Below{}) }
+ 
+ // NextMove is the next move of the change ch, for the change component
+-// (change.NextMover). It is derived from what ch holds and reads nothing.
+-func (c *Component) NextMove(_ context.Context, _ change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
+-	return nextMove(ch, below)
++// (change.NextMover). It is derived from what ch holds and from who reported
++// its due obligations, which it reads through q.
++func (c *Component) NextMove(ctx context.Context, q change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
++	due, err := c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number)
++	if err != nil {
++		return nil, err
++	}
++	return nextMove(ch, below, due)
+ }
+ 
+ // nextMove derives who has to act next on the draft or open change ch and
+-// why, from its stored members and what is below it. A draft lists only what is its author's:
+-// nobody else is asked about a draft.
+-func nextMove(ch change.Change, below change.Below) (*change.NextMove, error) {
++// why, from its stored members, what is below it and its due obligations. A
++// draft lists only what is its author's: nobody else is asked about a draft.
++func nextMove(ch change.Change, below change.Below, due []DueObligation) (*change.NextMove, error) {
+ 	reqs, err := requirementsOf(ch.Landing)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	s := standing{change: ch, reqs: reqs, below: below}
++	s := standing{change: ch, reqs: reqs, below: below, due: due}
+ 	for _, raw := range ch.Landing.Paused {
+ 		// A Pause shows its time in a form that is written only, and no
+ 		// reason names it.
+@@ -230,10 +239,41 @@ func agentsThatAre(status string) func(standing) []change.Reason {
+ 	}
+ }
+ 
+-// addRule adds rule to the reason of reasons about the check or the agent
+-// that about names, which it adds after the others when it is not there.
++// obligationsThatAre are the outstanding obligations in state that fill
++// accepts, each once with every rule that waits for it.
++func (s standing) obligationsThatAre(state string, fill func(*change.Reason, OutstandingObligation) bool) []change.Reason {
++	var out []change.Reason
++	for _, r := range s.reqs {
++		for _, o := range r.Obligations.Outstanding {
++			about := change.Reason{Key: o.Key}
++			if o.State == state && fill(&about, o) {
++				out = addRule(out, about, r.Rule)
++			}
++		}
++	}
++	return out
++}
++
++// answersTo are the answered obligations that have to be confirmed and that
++// an agent reported, or a person.
++func answersTo(agent bool) func(standing) []change.Reason {
++	return func(s standing) []change.Reason {
++		return s.obligationsThatAre(ObligationAnswered, func(r *change.Reason, o OutstandingObligation) bool {
++			i := slices.IndexFunc(s.due, func(d DueObligation) bool { return d.Key == o.Key })
++			if i >= 0 {
++				r.Reporter = s.due[i].Reporter
++			}
++			return agent == (i >= 0 && s.due[i].ByAgent)
++		})
++	}
++}
++
++// addRule adds rule to the reason of reasons about the check, the agent or
++// the obligation that about names, which it adds after the others when it is not there.
+ func addRule(reasons []change.Reason, about change.Reason, rule string) []change.Reason {
+-	i := slices.IndexFunc(reasons, func(r change.Reason) bool { return r.Name == about.Name && r.Agent == about.Agent })
++	i := slices.IndexFunc(reasons, func(r change.Reason) bool {
++		return r.Name == about.Name && r.Agent == about.Agent && r.Key == about.Key
++	})
+ 	if i < 0 {
+ 		i, reasons = len(reasons), append(reasons, about)
+ 	}
+diff --git a/internal/policy/next_test.go b/internal/policy/next_test.go
+index ea0bea9f..6b83acc3 100644
+--- a/internal/policy/next_test.go
++++ b/internal/policy/next_test.go
+@@ -46,13 +46,13 @@ func unsatisfied(rule string, edit func(*Requirement)) Requirement {
+ 
+ // wantNext reports an error unless the next move of ch, above the change
+ // below (0 for none), is want as JSON.
+-func wantNext(t *testing.T, ch change.Change, below int64, want string) {
++func wantNext(t *testing.T, ch change.Change, below int64, want string, due ...DueObligation) {
+ 	t.Helper()
+ 	var under change.Below
+ 	if below != 0 {
+ 		under.Held = &below
+ 	}
+-	next, err := nextMove(ch, under)
++	next, err := nextMove(ch, under, due)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -205,3 +205,34 @@ func TestNextMove_AsksOnlyTheAuthorOfADraft(t *testing.T) {
+ 	})
+ 	wantNext(t, draft, 3, `{"who":"author","reasons":[{"kind":"draft","who":"author"},{"kind":"conflict","who":"author"}]}`)
+ }
++
++func TestNextMove_AsksForWhatItsObligationsWaitFor(t *testing.T) {
++	waits := func(rule string, out ...OutstandingObligation) Requirement {
++		return unsatisfied(rule, func(r *Requirement) {
++			r.Obligations = RequiredObligations{Level: ObligationsConfirmed, Outstanding: out}
++		})
++	}
++	open := OutstandingObligation{Key: "rename", State: ObligationOpen, From: new(int64(12))}
++	byAgent, byPerson := OutstandingObligation{Key: "a", State: ObligationAnswered}, OutstandingObligation{Key: "p", State: ObligationAnswered}
++	due := []DueObligation{{Key: "a", State: ObligationAnswered, Reporter: "rev", ByAgent: true}, {Key: "p", State: ObligationAnswered, Reporter: "dana"}}
++	const author = `{"kind":"obligation","who":"author","key":"rename","from":12,"rules":["x","y"]}`
++	const reviewer = `{"kind":"obligation_confirm","who":"reviewer","key":"a","reporter":"rev","rules":["x"]}`
++	const person = `{"kind":"obligation_confirm","who":"person","key":"p","reporter":"dana","rules":["x"]}`
++	for _, tc := range []struct {
++		name string
++		ch   change.Change
++		want string
++	}{
++		{"an open one in two rules", landable(requiring(t, waits("x", open), waits("y", open))), `{"who":"author","reasons":[` + author + `]}`},
++		{"one without a source", landable(requiring(t, waits("x", OutstandingObligation{Key: "k", State: ObligationOpen}))),
++			`{"who":"author","reasons":[{"kind":"obligation","who":"author","key":"k","rules":["x"]}]}`},
++		{"an answer to an agent", landable(requiring(t, waits("x", byAgent))), `{"who":"reviewer","reasons":[` + reviewer + `]}`},
++		{"an answer to a person", landable(requiring(t, waits("x", byPerson))), `{"who":"person","reasons":[` + person + `]}`},
++		{"one of each", landable(requiring(t, waits("x", byPerson, byAgent, open), waits("y", open))),
++			`{"who":"author","reasons":[` + author + `,` + reviewer + `,` + person + `]}`},
++		{"a draft asks its author alone", landable(requiring(t, waits("x", byPerson, byAgent, open), waits("y", open)), func(ch *change.Change) { ch.State = change.StateDraft }),
++			`{"who":"author","reasons":[{"kind":"draft","who":"author"},` + author + `]}`},
++	} {
++		t.Run(tc.name, func(t *testing.T) { wantNext(t, tc.ch, 0, tc.want, due...) })
++	}
++}

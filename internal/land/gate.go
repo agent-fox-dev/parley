@@ -15,12 +15,14 @@ import (
 // already be at a newer version than the attempt lands; its head, base,
 // stats and paths are then those of the newer version. The gate judges
 // the version the attempt lands: Version, with Head its commit and Base
-// the commit it is based on ("" for none).
+// the commit it is based on ("" for none). Below are the changes that the
+// attempt lands before this one.
 type GateInput struct {
 	Workspace  string
 	Change     change.Change
 	Version    int64
 	Head, Base string
+	Below      []int64
 	Caller     change.Caller
 }
 
@@ -37,8 +39,7 @@ type GateAnswer struct {
 	Revision     int64
 }
 
-// Gate is the policy gate a land asks once per change before it replays
-// anything. The policy is another feature's, which registers its
+// Gate is the policy gate a land asks about each change before each replay. The policy is another feature's, which registers its
 // evaluator here, so that landing depends on no policy package.
 type Gate interface {
 	Evaluate(ctx context.Context, in GateInput) (GateAnswer, error)

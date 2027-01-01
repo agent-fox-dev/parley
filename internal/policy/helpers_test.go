@@ -23,6 +23,8 @@ import (
 	"github.com/agent-fox-dev/parley/internal/hub"
 	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
+	"github.com/agent-fox-dev/parley/internal/land"
+	"github.com/agent-fox-dev/parley/internal/obligation"
 	"github.com/agent-fox-dev/parley/internal/policy"
 	"github.com/agent-fox-dev/parley/internal/workspace"
 )
@@ -50,6 +52,10 @@ type world struct {
 	changes    *change.Component
 	policy     *policy.Component
 	workspaces *workspace.Service
+	// obliged follows the sources of obligations when a test says so, and
+	// once at the start of the hub.
+	obliged *obligation.Component
+	lands   *land.Component
 	// readyGate is the change component's event writer.
 	readyGate              *readyGate
 	org                    string
@@ -68,7 +74,9 @@ func newWorld(t *testing.T, adjust ...func(*policy.Deps)) *world {
 	t.Helper()
 	w := &world{}
 	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
-		w.events, w.changes, w.policy, w.workspaces = c.Events(), c.Changes(), c.Policy(), c.Workspaces()
+		w.events, w.changes, w.policy, w.workspaces, w.obliged = c.Events(), c.Changes(), c.Policy(), c.Workspaces(), c.Obligations()
+		w.lands = c.Land()
+		c.AdjustObligations(func(d *obligation.Deps) { d.Interval = time.Hour })
 		c.AdjustChange(func(d *change.Deps) {
 			w.readyGate = &readyGate{EventWriter: d.Events}
 			d.Events = w.readyGate

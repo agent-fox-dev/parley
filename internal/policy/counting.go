@@ -67,6 +67,13 @@ func isApprover(v verdict, approvers []string, pool approverPool) bool {
 	return false
 }
 
+// CreatedVersion reports whether the credential of the user created a
+// version of versions numbered at or below version, by the rule that keeps
+// a verdict from counting: who wrote the code does not certify it.
+func CreatedVersion(versions []change.Version, version int64, user string, credential change.Credential) bool {
+	return createdUpTo(verdict{UserID: user, Credential: credential, Version: version}, creatorsOf(versions))
+}
+
 // createdUpTo reports whether the credential of v created a version
 // numbered at or below v's: a version created with a recorded credential
 // excludes that credential, equal only in type and id; one with none

@@ -1425,11 +1425,58 @@ parley change land demo 16 --wait
 
 | Flag | Effect |
 |---|---|
-| `--as <role>` | only what is asked of you as `author`, `reviewer`, `approver` or `owner`; repeatable |
+| `--as <role>` | only what is asked of you as `author`, `reviewer`, `approver`, `owner` or `reporter`; repeatable |
 | `--workspace <slug>` | only the changes of this workspace |
 | `--session <id>` | only the changes of this agent session |
 | `--now` | only the changes whose next move is yours already |
 | `--limit <n>`, `--cursor <c>` | the page |
+
+## `parley obligation`
+
+An obligation is what a change has to account for before it lands, such as
+another change that renames what this one uses (see
+[api.md](api.md#what-a-change-has-to-account-for)). A reviewer reports it, the
+author answers it, and the reporter confirms the answer.
+
+Change 12 renames a setting and change 13 uses the old name. The reviewer
+reports on both, because either may land first:
+
+```sh
+parley obligation report demo 13 new-name --from 12 \
+  --instruction "read new_name instead of old_name" --path use.txt
+parley obligation report demo 12 one-more-use --from 13 \
+  --instruction "rename it in use.txt too"
+```
+
+Change 12 lands, and what 13 owes is due. Its agent finds it in the inbox,
+follows, pushes and answers:
+
+```sh
+parley inbox
+# … "reasons":[{"kind":"obligation","who":"author","key":"new-name","from":12,"rules":["default"]}] …
+parley obligation answer demo 13 new-name --comment "reads new_name now"
+```
+
+The reviewer finds the answer the same way, and change 13 is ready:
+
+```sh
+parley inbox --as reporter
+parley obligation confirm demo 13 new-name
+```
+
+A change is held back only where the policy asks for it: `obligations =
+"answered"` or `"confirmed"` in a requirement.
+
+| Command | Flags |
+|---|---|
+| `list <slug> <number>` | `--state <state>` (`open`, `answered`, `confirmed` or `dismissed`; repeatable), `--due` |
+| `report <slug> <number> <key>` | `--instruction <text>` (required), `--from <number>`, `--path <glob>` (repeatable), `--reopen` |
+| `answer <slug> <number> <key>` | `--comment <text>` (required) |
+| `confirm <slug> <number> <key>` | |
+| `dismiss <slug> <number> <key>` | `--reason <text>` (required) |
+
+Use another credential to confirm or dismiss than the one that pushed the
+change: the hub refuses the one that wrote it.
 
 ## `parley activity` and `parley claim`
 
@@ -2010,7 +2057,7 @@ offer, without starting one.
 | Flag | Effect |
 |---|---|
 | `--list` | print the tools that would be served, as a JSON array of `{name, description, input_schema}`, and exit |
-| `--groups <groups>` | the command groups to serve, separated by commas; `name:read` serves only a group's reading commands. Default: `activity,change,claim,fork,inbox,land,sandbox,scm,workspace:read` |
+| `--groups <groups>` | the command groups to serve, separated by commas; `name:read` serves only a group's reading commands. Default: `activity,change,claim,fork,inbox,land,obligation,sandbox,scm,workspace:read` |
 | `--read-only` | serve only commands that read from the hub, whatever the groups say |
 | `--workspace <slug>` | make this the default workspace of every tool, so that calls may leave the workspace out; a call may still name another |
 | `--sandbox <id>` | also serve the tools of this sandbox of `--workspace` (searching, editing and running commands inside it) |
@@ -2039,8 +2086,8 @@ not hold or cannot use:
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
 starts. A session may serve at most 150 tools. Every group that can be
-named, taken together, is 155 tools, so a session cannot have all of them;
-the default selection is 80.
+named, taken together, is 160 tools, so a session cannot have all of them;
+the default selection is 85.
 
 `change_review_requests` is served with the group `change`, by default and
 with `--read-only`. It takes no workspace, also in a session started with
