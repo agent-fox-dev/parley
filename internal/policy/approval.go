@@ -25,6 +25,9 @@ const (
 	verdictNeedsPerson = "needs_person"
 )
 
+// verdictKinds are the verdicts, in the order they are documented.
+var verdictKinds = []string{verdictApprove, verdictReject, verdictNeedsPerson}
+
 // storedVerdict is a verdict as the store keeps it: on version Version of
 // the change Number of Workspace, by the user with the username stored on
 // it and the credential it was given with. CarriedFrom is the version a

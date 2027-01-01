@@ -393,7 +393,7 @@ func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
 		}
 	}
 	if json.Unmarshal(body["verdict"], &req.verdict) != nil ||
-		!slices.Contains([]string{verdictApprove, verdictReject, verdictNeedsPerson}, req.verdict) {
+		!slices.Contains(verdictKinds, req.verdict) {
 		return req, server.InvalidRequest("verdict must be approve, reject or needs_person")
 	}
 	var err error

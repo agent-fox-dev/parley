@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -43,6 +44,9 @@ func (w *world) pagesOf(t *testing.T, path, credential, query string) (items []m
 	}
 	return items, sizes
 }
+
+// statsPath is the route of the counts of what the agents said in api.
+const statsPath = "/api/v1/workspaces/api/review-stats"
 
 // verdictOn is the one entry of the list of verdicts on the change number.
 func (w *world) verdictOn(t *testing.T, when string, number int64) map[string]any {
@@ -238,12 +242,12 @@ func TestVerdicts_FollowTheChangeWithoutAWrite(t *testing.T) {
 // reviewedWorld is a world in which, a minute apart, sec approves change 1
 // under one configuration, and again under another once it moved, as dana
 // does; other rejects it; and sec asks about change 2 without saying what it
-// is.
-func reviewedWorld(t *testing.T) *world {
+// is. It returns a token of sec too.
+func reviewedWorld(t *testing.T) (w *world, sec string) {
 	t.Helper()
 	clock := hubtest.NewClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
-	w := newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
-	_, sec := w.agent(t, w.dana, "sec")
+	w = newWorld(t, func(d *policy.Deps) { d.Now = clock.Now })
+	_, sec = w.agent(t, w.dana, "sec")
 	_, other := w.agent(t, w.dana, "other")
 	one, two := w.openTouching(t, "one", "one.txt"), w.openTouching(t, "two", "two.txt")
 	w.give(t, one, sec, saying(map[string]any{"config": "4f1c", "model": "m-1"}))
@@ -255,7 +259,7 @@ func reviewedWorld(t *testing.T) *world {
 	w.give(t, one, other, map[string]any{"verdict": "reject", "comment": "no tests", "reviewer": map[string]any{"config": "4f1c", "model": "m-2"}})
 	clock.Advance(time.Minute)
 	w.give(t, two, sec, map[string]any{"verdict": "needs_person", "question": "May it?", "comment": "see two.txt"})
-	return w
+	return w, sec
 }
 
 // short is a verdict of the list as "change.version agent verdict outcome".
@@ -273,7 +277,7 @@ func shorts(items []map[string]any) []string {
 
 func TestListVerdicts_ListsWhatTheAgentsSaidNewestFirst(t *testing.T) {
 	t.Parallel()
-	w := reviewedWorld(t)
+	w, _ := reviewedWorld(t)
 	items, sizes := w.pagesOf(t, verdictsPath, w.melKey, "limit=2")
 	if got, want := shorts(items), []string{
 		"2.1 sec needs_person open", "1.2 other reject open", "1.2 sec approve open", "1.1 sec approve open",
@@ -300,7 +304,7 @@ func TestListVerdicts_ListsWhatTheAgentsSaidNewestFirst(t *testing.T) {
 
 func TestListVerdicts_KeepsWhatMatchesEveryFilter(t *testing.T) {
 	t.Parallel()
-	w := reviewedWorld(t)
+	w, _ := reviewedWorld(t)
 	w.edited(t, "two", "two.txt")
 	asked, rejected, again, first := "2.1 sec needs_person superseded", "1.2 other reject open", "1.2 sec approve open", "1.1 sec approve open"
 	for query, want := range map[string][]string{
@@ -367,7 +371,7 @@ func TestVerdictReads_AnswerWhoReadsTheWorkspace(t *testing.T) {
 	noScope := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}})
 	_, unassigned := w.unassignedAgent(t, w.dana, "rev")
 	missing := "/api/v1/workspaces/nosuch"
-	for _, route := range []string{"/verdicts"} {
+	for _, route := range []string{"/verdicts", "/review-stats"} {
 		for _, tc := range []struct {
 			name, path, credential string
 			status                 int
@@ -406,9 +410,76 @@ func TestVerdictReads_KeepTheVerdictsOfAnAgentThatIsGone(t *testing.T) {
 		if v := w.verdictOn(t, "with the agent "+gone.when, n); short(v) != strconv.FormatInt(n, 10)+".1 sec approve open" {
 			t.Errorf("with the agent %s, the verdict is %v, want it as sec gave it", gone.when, v)
 		}
+		if stats, _ := w.pagesOf(t, statsPath, w.danaKey, ""); len(stats) != 1 || stats[0]["agent"] != "sec" {
+			t.Errorf("with the agent %s, the counts are %v, want those of sec", gone.when, stats)
+		}
 	}
 	w.give(t, n, w.danaKey, rejects)
 	if v := w.verdictOn(t, "rejected by dana", n); v["outcome"] != "overruled" {
 		t.Errorf("with the agent gone and dana's rejection, the outcome is %v, want overruled", v["outcome"])
+	}
+}
+
+func TestReviewStats_CountPerAgentConfigurationAndModel(t *testing.T) {
+	t.Parallel()
+	w, sec := reviewedWorld(t)
+	w.mustLand(t, 1, nil)
+	// counts is names with their counts, 0 for those not given.
+	counts := func(names []string, given map[string]any) map[string]any {
+		out := map[string]any{}
+		for _, name := range names {
+			out[name] = 0.0
+		}
+		maps.Copy(out, given)
+		return out
+	}
+	verdicts, outcomes := []string{"approve", "reject", "needs_person"}, []string{"upheld", "overruled", "reverted", "answered", "superseded", "open"}
+	entry := func(agent string, config, model any, verdict, outcome, at string) map[string]any {
+		return map[string]any{"agent": agent, "config": config, "model": model, "first_at": at, "last_at": at,
+			"verdicts": counts(verdicts, map[string]any{verdict: 1.0}), "outcomes": counts(outcomes, map[string]any{outcome: 1.0})}
+	}
+	want := []map[string]any{
+		entry("other", "4f1c", "m-2", "reject", "overruled", "2026-12-01T12:02:00Z"),
+		entry("sec", nil, nil, "needs_person", "open", "2026-12-01T12:03:00Z"),
+		entry("sec", "9ab2", nil, "approve", "upheld", "2026-12-01T12:01:00Z"),
+		entry("sec", "4f1c", "m-1", "approve", "upheld", "2026-12-01T12:00:00Z"),
+	}
+	got, sizes := w.pagesOf(t, statsPath, w.melKey, "limit=2")
+	if !reflect.DeepEqual(got, want) || !slices.Equal(sizes, []int{2, 2}) {
+		t.Errorf("the pages hold %v in sizes %v, want %v in 2 and 2", got, sizes, want)
+	}
+
+	// More of one reviewer are one entry, from its first to its last.
+	three := w.openTouching(t, "three", "three.txt")
+	w.give(t, three, sec, map[string]any{"verdict": "reject", "reviewer": map[string]any{"config": "4f1c", "model": "m-1"}})
+	got, _ = w.pagesOf(t, statsPath, w.danaKey, "agent=sec")
+	both := map[string]any{"agent": "sec", "config": "4f1c", "model": "m-1", "first_at": "2026-12-01T12:00:00Z", "last_at": "2026-12-01T12:03:00Z",
+		"verdicts": counts(verdicts, map[string]any{"approve": 1.0, "reject": 1.0}), "outcomes": counts(outcomes, map[string]any{"upheld": 1.0, "open": 1.0})}
+	if len(got) != 3 || !slices.ContainsFunc(got, func(s map[string]any) bool { return reflect.DeepEqual(s, both) }) {
+		t.Errorf("after one more verdict of sec the counts are %v, want three entries with %v", got, both)
+	}
+	if r := w.get(t, statsPath+"?since=yesterday", w.danaKey); r.status != http.StatusBadRequest || r.errorType() != "invalid_request" {
+		t.Errorf("since=yesterday = %d %s, want 400 invalid_request", r.status, r.body)
+	}
+}
+
+func TestReviewStats_CountWhatTheListAnswers(t *testing.T) {
+	t.Parallel()
+	w, _ := reviewedWorld(t)
+	w.mustLand(t, 1, nil)
+	for query, number := range map[string]int{"": 4, "agent=sec": 3, "since=2026-12-01T12:01:00Z": 3, "agent=sec&since=2026-12-01T12:01:00Z": 2} {
+		listed, _ := w.pagesOf(t, verdictsPath, w.danaKey, query)
+		stats, _ := w.pagesOf(t, statsPath, w.danaKey, query)
+		sums := map[string]int{}
+		for _, s := range stats {
+			for _, member := range []string{"verdicts", "outcomes"} {
+				for _, n := range s[member].(map[string]any) {
+					sums[member] += int(n.(float64))
+				}
+			}
+		}
+		if len(listed) != number || sums["verdicts"] != number || sums["outcomes"] != number {
+			t.Errorf("with %q, %d verdicts are listed and %v counted, want %d", query, len(listed), sums, number)
+		}
 	}
 }

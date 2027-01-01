@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -31,6 +32,9 @@ func (c *Component) verdictRoutes() []server.Route {
 	return []server.Route{{
 		Method: http.MethodGet, Pattern: "/workspaces/:slug/verdicts", Scope: "changes:read",
 		Marks: read, Handler: c.listVerdicts,
+	}, {
+		Method: http.MethodGet, Pattern: "/workspaces/:slug/review-stats", Scope: "changes:read",
+		Marks: read, Handler: c.listReviewStats,
 	}}
 }
 
@@ -85,7 +89,7 @@ func readVerdictQuery(q url.Values, slug string, names ...string) (verdictQuery,
 			}
 			vq.keep(`created_at >= ?`, since.UnixNano())
 		case "verdict":
-			if err := oneOf(name, q[name], []string{verdictApprove, verdictReject, verdictNeedsPerson}); err != nil {
+			if err := oneOf(name, q[name], verdictKinds); err != nil {
 				return verdictQuery{}, err
 			}
 			vq.keep(`verdict IN (`+store.Placeholders(len(q[name]))+`)`, store.Args(q[name])...)
@@ -217,4 +221,109 @@ func (c *Component) aftermathOf(ctx context.Context, q *sql.Tx, slug string, num
 	a.landed = &landed
 	a.reverted, err = c.deps.Changes.RevertLanded(ctx, q, slug, number)
 	return a, err
+}
+
+// reviewStats is an entry of GET …/review-stats: how many verdicts an agent
+// gave under one configuration and one model, each null for what it did not
+// say, and what became of them.
+type reviewStats struct {
+	Agent    string         `json:"agent"`
+	Config   *string        `json:"config"`
+	Model    *string        `json:"model"`
+	Verdicts map[string]int `json:"verdicts"`
+	Outcomes map[string]int `json:"outcomes"`
+	FirstAt  timefmt.Time   `json:"first_at"`
+	LastAt   timefmt.Time   `json:"last_at"`
+}
+
+// statsPosition is the place of an entry in the list of them: by agent,
+// then the one with the latest verdict first, then by what the agent said
+// about itself.
+type statsPosition struct {
+	Agent string    `json:"a"`
+	Last  int64     `json:"t"`
+	Said  [4]string `json:"s"`
+}
+
+func (s reviewStats) position() statsPosition {
+	return statsPosition{Agent: s.Agent, Last: time.Time(s.LastAt).Unix(), Said: saidKey(s.Config, s.Model)}
+}
+
+// saidKey is a configuration and a model to compare and to order by, each
+// after whether the agent said it.
+func saidKey(config, model *string) (key [4]string) {
+	for i, text := range []*string{config, model} {
+		if text != nil {
+			key[2*i], key[2*i+1] = "said", *text
+		}
+	}
+	return key
+}
+
+func (p statsPosition) compare(q statsPosition) int {
+	return cmp.Or(strings.Compare(p.Agent, q.Agent), cmp.Compare(q.Last, p.Last), slices.Compare(p.Said[:], q.Said[:]))
+}
+
+// listReviewStats answers GET …/review-stats: a page of the counts per
+// agent, configuration and model, over the verdicts the list of verdicts
+// answers for the same filters.
+func (c *Component) listReviewStats(w http.ResponseWriter, r *http.Request) error {
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	vq, err := readVerdictQuery(r.URL.Query(), server.Param(r, "slug"), "agent", "since")
+	if err != nil {
+		return err
+	}
+	var after statsPosition
+	more, err := page.After(&after)
+	if err != nil {
+		return err
+	}
+	verdicts, err := c.agentVerdicts(r.Context(), vq, nil, 0)
+	if err != nil {
+		return err
+	}
+	stats := slices.DeleteFunc(statsOf(verdicts), func(s reviewStats) bool { return more && s.position().compare(after) <= 0 })
+	return server.WritePage(w, page, stats[:min(len(stats), page.Limit+1)], func(s reviewStats) any { return s.position() })
+}
+
+// statsOf counts verdicts, newest first, per agent, configuration and model,
+// in the order of their positions. Every verdict and every outcome is
+// counted, 0 for none.
+func statsOf(verdicts []agentVerdict) []reviewStats {
+	type key struct {
+		agent string
+		said  [4]string
+	}
+	at := map[key]int{}
+	var out []reviewStats
+	for _, v := range verdicts {
+		var said reviewer
+		if v.Reviewer != nil {
+			said = *v.Reviewer
+		}
+		k := key{v.Agent, saidKey(said.Config, said.Model)}
+		i, counted := at[k]
+		if !counted {
+			i = len(out)
+			at[k] = i
+			out = append(out, reviewStats{Agent: v.Agent, Config: said.Config, Model: said.Model, LastAt: v.CreatedAt,
+				Verdicts: zeroes(verdictKinds), Outcomes: zeroes(outcomes)})
+		}
+		out[i].Verdicts[v.Verdict]++
+		out[i].Outcomes[v.Outcome]++
+		out[i].FirstAt = v.CreatedAt
+	}
+	slices.SortFunc(out, func(a, b reviewStats) int { return a.position().compare(b.position()) })
+	return out
+}
+
+func zeroes(names []string) map[string]int {
+	out := make(map[string]int, len(names))
+	for _, name := range names {
+		out[name] = 0
+	}
+	return out
 }
