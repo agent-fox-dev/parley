@@ -262,18 +262,18 @@ func TestEvaluate_DerivesTheStatusFromTheRequirements(t *testing.T) {
 		{files: []string{"stop/a"}, want: change.LandingBlocked},
 		{files: []string{"ok/a", "stop/a"}, want: change.LandingBlocked},
 		{files: []string{"review/a"}, agents: approved, want: change.LandingReady,
-			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "approved"}}},
+			wantAgents: []AgentStatus{{Username: "sec", Status: "approved"}, {Username: "rev", Status: "approved"}}},
 		{files: []string{"review/a", "ok/a"}, agents: approved, want: change.LandingReady},
 		{files: []string{"review/a"}, agents: map[string]string{"sec": "approved"}, want: change.LandingPending,
-			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "pending"}}},
+			wantAgents: []AgentStatus{{Username: "sec", Status: "approved"}, {Username: "rev", Status: "pending"}}},
 		{files: []string{"review/a"}, agents: map[string]string{"sec": "approved", "rev": "rejected"}, want: change.LandingPending,
-			wantAgents: []AgentStatus{{"sec", "approved"}, {"rev", "rejected"}}},
-		{files: []string{"review/a"}, want: change.LandingPending, wantAgents: []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}},
-		{files: []string{"guard/a"}, agents: approved, want: change.LandingBlocked, wantAgents: []AgentStatus{{"sec", "approved"}}},
+			wantAgents: []AgentStatus{{Username: "sec", Status: "approved"}, {Username: "rev", Status: "rejected"}}},
+		{files: []string{"review/a"}, want: change.LandingPending, wantAgents: []AgentStatus{{Username: "sec", Status: "pending"}, {Username: "rev", Status: "pending"}}},
+		{files: []string{"guard/a"}, agents: approved, want: change.LandingBlocked, wantAgents: []AgentStatus{{Username: "sec", Status: "approved"}}},
 		{files: []string{"review/a"}, state: change.StateDraft, want: change.LandingBlocked, wantReason: new("draft"),
-			wantAgents: []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}},
+			wantAgents: []AgentStatus{{Username: "sec", Status: "pending"}, {Username: "rev", Status: "pending"}}},
 		{files: []string{"review/a"}, agents: map[string]string{"sec": "rejected"}, cause: new("merge_commits"), want: change.LandingBlocked,
-			wantReason: new("merge_commits"), wantAgents: []AgentStatus{{"sec", "rejected"}, {"rev", "pending"}}},
+			wantReason: new("merge_commits"), wantAgents: []AgentStatus{{Username: "sec", Status: "rejected"}, {Username: "rev", Status: "pending"}}},
 	} {
 		ch := openChange
 		if tc.state != "" {
@@ -413,7 +413,7 @@ func TestPreview_EvaluatesWithoutEvidenceOrCause(t *testing.T) {
 		t.Fatalf("Preview of a document that names agents: %v", err)
 	}
 	deploy, other := requirementOf(t, got, "deploy"), requirementOf(t, got, "default")
-	if got.Status != change.LandingPending || deploy.Satisfied || !reflect.DeepEqual(deploy.Agents, []AgentStatus{{"sec", "pending"}, {"rev", "pending"}}) {
+	if got.Status != change.LandingPending || deploy.Satisfied || !reflect.DeepEqual(deploy.Agents, []AgentStatus{{Username: "sec", Status: "pending"}, {Username: "rev", Status: "pending"}}) {
 		t.Errorf("Preview of a rule that names sec and rev: status %q, requirement %+v; want pending with both agents pending", got.Status, deploy)
 	}
 	if !other.Satisfied || other.Agents == nil || len(other.Agents) != 0 {

@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -16,6 +18,38 @@ const eventNeedsPerson = "parley.change.needs_person"
 // asks is the body of an agent's question on the current version.
 func asks(question string) map[string]any {
 	return map[string]any{"verdict": "needs_person", "question": question}
+}
+
+// answering is body with the questions it answers.
+func answering(body map[string]any, questions ...string) map[string]any {
+	return map[string]any{"verdict": body["verdict"], "answers": questions}
+}
+
+// ask has the agent with token ask question on the current version of the
+// change number of api, and returns the id of its verdict.
+func (w *world) ask(t *testing.T, number int64, token, question string) string {
+	t.Helper()
+	return w.give(t, number, token, asks(question))["id"].(string)
+}
+
+// waiting is the entry of an agent whose question id is open.
+func waiting(username, id, question string) map[string]any {
+	return map[string]any{"username": username, "status": "needs_person", "approval_id": id, "question": question}
+}
+
+// done is the entry of an agent with the status.
+func done(username, status string) map[string]any {
+	return map[string]any{"username": username, "status": status}
+}
+
+// wantAgents reports an error unless the landing of the change number of
+// api has status and the requirement of rule shows the agents entries.
+func (w *world) wantAgents(t *testing.T, when string, number int64, status, rule string, entries ...any) {
+	t.Helper()
+	l := w.landing(t, number)
+	if got := agentsOf(l, rule); l["status"] != status || !reflect.DeepEqual(got, entries) {
+		t.Errorf("%s, the landing is %v, want %s with the agents %v of %s", when, l, status, entries, rule)
+	}
 }
 
 // verdicts are the verdicts on version version of the change number of
@@ -115,5 +149,209 @@ func TestEscalation_RefusesAQuestionThatIsNotOneLineOrNotAnAgents(t *testing.T) 
 				t.Errorf("%d verdict events written, want none", len(evs))
 			}
 		})
+	}
+}
+
+func TestEscalation_AQuestionHoldsTheLandingUntilACountedApprovalNamesIt(t *testing.T) {
+	t.Parallel()
+	for _, approvals := range []int{0, 1} {
+		t.Run(fmt.Sprintf("with %d approvals required", approvals), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			_, sec := w.agent(t, w.dana, "sec")
+			w.putPolicy(t, fmt.Sprintf(`{"default": {"agents": ["sec"], "approvals": %d, "approvers": ["owner"]}}`, approvals))
+			n := w.openPushed(t, "work").number
+			w.give(t, n, w.danaKey, approves)
+			r := w.give(t, n, sec, asks("May it?"))
+			id := r["id"].(string)
+			if !reflect.DeepEqual(r["counts_for"], []any{"default"}) {
+				t.Errorf("the question counts for %v, want the rule that names sec", r["counts_for"])
+			}
+			open := waiting("sec", id, "May it?")
+			w.wantAgents(t, "after an approval before the question", n, change.LandingPending, "default", open)
+			w.give(t, n, w.danaKey, approves)
+			w.wantAgents(t, "after an approval that names no question", n, change.LandingPending, "default", open)
+			if got := w.counted(t, n); got != 1.0 {
+				t.Errorf("%v approvals count, want the owner's", got)
+			}
+
+			seq := w.seq(t)
+			a := w.give(t, n, w.danaKey, answering(approves, id))
+			if !reflect.DeepEqual(a["answers"], []any{id}) {
+				t.Errorf("the approval answers %v, want [%s]", a["answers"], id)
+			}
+			w.wantAgents(t, "after the owner's answer", n, change.LandingReady, "default", done("sec", "approved"))
+			evs := w.verdictEvents(t, seq)
+			if len(evs) != 1 || !strings.Contains(string(evs[0].Metadata), `"answers":["`+id+`"]`) {
+				t.Errorf("the events of the answer are %+v, want one that names the question", evs)
+			}
+		})
+	}
+}
+
+func TestEscalation_AQuestionOfAnAgentNoRuleNamesHoldsNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, rev := w.agent(t, w.dana, "rev")
+	n := w.openPushed(t, "work").number
+	before := w.landing(t, n)
+	r := w.give(t, n, rev, asks("May it?"))
+	if !reflect.DeepEqual(r["counts_for"], []any{}) {
+		t.Errorf("the question counts for %v, want nothing", r["counts_for"])
+	}
+	if got := w.landing(t, n); got["status"] != change.LandingReady || !reflect.DeepEqual(got, before) {
+		t.Errorf("the landing is %v, want it ready as before: %v", got, before)
+	}
+}
+
+func TestEscalation_OnlyAnApprovalThatCountsForTheRuleAnswersIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"rules": [
+		{"name": "mels", "paths": ["work.txt"], "require": {"agents": ["sec"], "approvers": ["user:mel"]}},
+		{"name": "owners", "paths": ["other.txt"], "require": {"agents": ["sec"], "approvers": ["owner"]}}]}`)
+	p := w.openPushedFiles(t, "work", map[string]string{"work.txt": "work\n", "other.txt": "other\n"})
+	id := w.ask(t, p.number, sec, "May it?")
+	open, approved := waiting("sec", id, "May it?"), done("sec", "approved")
+	check := func(when, status string, mels, owners any) {
+		t.Helper()
+		w.wantAgents(t, when, p.number, status, "mels", mels)
+		w.wantAgents(t, when, p.number, status, "owners", owners)
+	}
+	if a := w.give(t, p.number, p.patPush, answering(approves, id)); !reflect.DeepEqual(a["answers"], []any{id}) {
+		t.Errorf("the approval of the creating credential answers %v, want the question stored", a["answers"])
+	}
+	check("after an answer with the credential that created the version", change.LandingPending, open, open)
+	w.give(t, p.number, w.danaKey, answering(approves, id))
+	check("after the owner's answer", change.LandingPending, open, approved)
+	w.give(t, p.number, w.melKey, answering(approves, id))
+	check("after mel's answer", change.LandingReady, approved, approved)
+}
+
+func TestEscalation_ARejectionWithAnswersKeepsTheQuestionOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"], "approvers": ["owner"]}}`)
+	n := w.openPushed(t, "work").number
+	id := w.ask(t, n, sec, "May it?")
+	if a := w.give(t, n, w.danaKey, answering(rejects, id)); !reflect.DeepEqual(a["answers"], []any{id}) {
+		t.Errorf("the rejection answers %v, want [%s]", a["answers"], id)
+	}
+	w.wantAgents(t, "after the rejection", n, change.LandingPending, "default", waiting("sec", id, "May it?"))
+	if approvals := only(w.landing(t, n))["approvals"].(map[string]any); approvals["rejected"] != true {
+		t.Errorf("the requirement shows %v, want the rejection", approvals)
+	}
+	w.give(t, n, w.danaKey, answering(approves, id))
+	w.wantAgents(t, "after the approval", n, change.LandingReady, "default", done("sec", "approved"))
+}
+
+func TestEscalation_AnotherApprovalOfThePersonKeepsTheirAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	_, rev := w.agent(t, w.dana, "rev")
+	w.putPolicy(t, `{"default": {"agents": ["sec", "rev"], "approvers": ["owner"]}}`)
+	n := w.openPushed(t, "work").number
+	a, b := w.ask(t, n, sec, "May a?"), w.ask(t, n, rev, "May b?")
+	w.give(t, n, w.danaKey, answering(approves, a))
+	w.wantAgents(t, "after the first answer", n, change.LandingPending, "default", done("sec", "approved"), waiting("rev", b, "May b?"))
+	got := w.give(t, n, w.danaKey, answering(approves, b, a, b))["answers"].([]any)
+	if len(got) != 2 || !slices.Contains(got, any(a)) || !slices.Contains(got, any(b)) {
+		t.Errorf("the second approval answers %v, want both questions once", got)
+	}
+	w.wantAgents(t, "after the second answer", n, change.LandingReady, "default", done("sec", "approved"), done("rev", "approved"))
+}
+
+func TestEscalation_AnAnswerGoesWithEitherVerdict(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"default": {"agents": ["sec"], "approvers": ["owner"]}}`)
+	n := w.openPushed(t, "work").number
+	withdrawn := func(t *testing.T, id, credential string) {
+		t.Helper()
+		if r := w.withdraw(t, n, id, credential); r.status != http.StatusNoContent {
+			t.Fatalf("withdraw = %d %s, want 204", r.status, r.body)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// act takes one of the two verdicts back: the agent's question or
+		// the owner's approval that answers it. It returns the question
+		// open then, "" for none.
+		act func(t *testing.T, question, approval string) string
+	}{
+		{"the approval is replaced by a rejection and given again", func(t *testing.T, question, _ string) string {
+			w.give(t, n, w.danaKey, rejects)
+			w.give(t, n, w.danaKey, approves)
+			return question
+		}},
+		{"the approval is withdrawn", func(t *testing.T, question, approval string) string {
+			withdrawn(t, approval, w.danaKey)
+			return question
+		}},
+		{"the agent asks anew", func(t *testing.T, _, _ string) string { return w.ask(t, n, sec, "May it?") }},
+		{"the agent withdraws the question", func(t *testing.T, question, _ string) string {
+			withdrawn(t, question, sec)
+			return ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			question := w.ask(t, n, sec, "May it?")
+			approval := w.give(t, n, w.danaKey, answering(approves, question))["id"].(string)
+			w.wantAgents(t, "after the answer", n, change.LandingReady, "default", done("sec", "approved"))
+			want := done("sec", "pending")
+			if open := tc.act(t, question, approval); open != "" {
+				want = waiting("sec", open, "May it?")
+			}
+			w.wantAgents(t, "then", n, change.LandingPending, "default", want)
+			for _, v := range w.verdicts(t, n, 1) {
+				if !reflect.DeepEqual(v["answers"], []any{}) {
+					t.Errorf("the verdict %v still answers a question", v)
+				}
+			}
+		})
+	}
+}
+
+func TestEscalation_RefusesAnswersThatNameNoQuestionOfTheVersion(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	_, rev := w.agent(t, w.dana, "rev")
+	n := w.openPushed(t, "work").number
+	earlier := w.ask(t, n, sec, "May version 1?")
+	w.edited(t, "work", "work.txt")
+	approval := w.give(t, n, w.melKey, approves)["id"].(string)
+	id := w.ask(t, n, sec, "May it?")
+	for _, tc := range []struct {
+		name, credential string
+		body             map[string]any
+	}{
+		{"an unknown id", w.danaKey, answering(approves, id, "nope")},
+		{"the id of an approval", w.danaKey, answering(approves, approval)},
+		{"the id of a question on another version", w.danaKey, answering(approves, earlier)},
+		{"21 ids", w.danaKey, answering(approves, slices.Repeat([]string{id}, 21)...)},
+		{"a string", w.danaKey, map[string]any{"verdict": "approve", "answers": id}},
+		{"null", w.danaKey, map[string]any{"verdict": "approve", "answers": nil}},
+		{"a number in the list", w.danaKey, map[string]any{"verdict": "reject", "answers": []any{1}}},
+		{"an agent that approves", rev, answering(approves, id)},
+		{"a question with answers", rev, map[string]any{"verdict": "needs_person", "question": "May I?", "answers": []string{id}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := w.verdicts(t, n, 2)
+			r := w.postVerdict(t, n, tc.credential, tc.body)
+			if r.status != http.StatusBadRequest || r.errorType() != "invalid_request" || !strings.Contains(string(r.body), "answers") {
+				t.Errorf("= %d %s, want 400 invalid_request naming answers", r.status, r.body)
+			}
+			if got := w.verdicts(t, n, 2); !reflect.DeepEqual(got, before) {
+				t.Errorf("the verdicts are %v, want them as before: %v", got, before)
+			}
+		})
+	}
+	if got := w.give(t, n, w.danaKey, answering(approves, slices.Repeat([]string{id}, 20)...))["answers"]; !reflect.DeepEqual(got, []any{id}) {
+		t.Errorf("20 ids of one question are answered %v, want it once", got)
 	}
 }

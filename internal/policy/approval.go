@@ -29,7 +29,10 @@ const (
 // the change Number of Workspace, by the user with the username stored on
 // it and the credential it was given with. CarriedFrom is the version a
 // copy was carried from, nil for a verdict given on its own version.
-// Question is what a needs_person verdict asks, nil for the others.
+// Question is what a needs_person verdict asks, nil for the others, and
+// Answers are the ids of the questions on Version the verdict answers, of
+// which none is there twice: a question or an answer that is taken back is
+// gone.
 type storedVerdict struct {
 	ID          string
 	Workspace   string
@@ -43,6 +46,7 @@ type storedVerdict struct {
 	CarriedFrom *int64
 	CreatedAt   time.Time
 	Question    *string
+	Answers     []string
 }
 
 // counting is what the counting rule knows of the verdict, but for the
@@ -74,33 +78,59 @@ func approvalOf(v storedVerdict, countsFor []string) approval {
 	if countsFor == nil {
 		countsFor = []string{}
 	}
+	if v.Answers == nil {
+		v.Answers = []string{}
+	}
 	return approval{
 		ID: v.ID, Change: v.Number, Version: v.Version, Verdict: v.Verdict, Comment: v.Comment,
 		By:        Writer{ActorType: v.Credential.Type, ActorID: new(v.UserID), Username: new(v.Username)},
 		CountsFor: countsFor, CarriedFrom: v.CarriedFrom, CreatedAt: timefmt.Time(v.CreatedAt),
-		Question: v.Question, Answers: []string{},
+		Question: v.Question, Answers: v.Answers,
 	}
 }
 
 // replaceVerdict stores v in tx in place of the verdict its user had on its
-// version, and reports whether there was one. Deleting and inserting in the
+// version, and returns it as stored and whether there was one. An approval
+// keeps the answers of the approval it replaces, so that a person who
+// approves again takes back no answer. Deleting and inserting in the
 // one write transaction leaves the user with exactly one verdict there,
 // since write transactions run one at a time; the unique key of the table
 // stays as a backstop.
-func replaceVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) (replaced bool, err error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM change_approvals
-WHERE workspace_slug = ? AND number = ? AND version = ? AND user_id = ?`, v.Workspace, v.Number, v.Version, v.UserID)
+func replaceVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) (stored storedVerdict, replaced bool, err error) {
+	given, err := readVerdicts(ctx, tx, v.Workspace, v.Number, verdictFilter{Version: v.Version})
 	if err != nil {
-		return false, err
+		return storedVerdict{}, false, err
 	}
-	deleted, err := res.RowsAffected()
-	if err != nil {
-		return false, err
+	for _, old := range given {
+		if old.UserID != v.UserID {
+			continue
+		}
+		replaced = true
+		if old.Verdict == verdictApprove && v.Verdict == verdictApprove {
+			v.Answers = distinct(slices.Concat(old.Answers, v.Answers))
+		}
+		if err := deleteVerdict(ctx, tx, old.ID); err != nil {
+			return storedVerdict{}, false, err
+		}
 	}
-	return deleted > 0, insertVerdict(ctx, tx, v)
+	if err := insertVerdict(ctx, tx, v); err != nil {
+		return storedVerdict{}, false, err
+	}
+	return v, replaced, insertAnswers(ctx, tx, v)
 }
 
-// insertVerdict stores v in tx.
+// insertAnswers stores what v answers in tx, where v and the questions are
+// stored already.
+func insertAnswers(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
+	for _, question := range v.Answers {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO change_answers (approval_id, question_id) VALUES (?, ?)`, v.ID, question); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertVerdict stores v in tx, without what it answers (insertAnswers).
 func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
 (id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question)
@@ -169,11 +199,46 @@ func readVerdicts(ctx context.Context, q Querier, workspace string, number int64
 		}
 		out = append(out, v)
 	}
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return nil, err
+	}
+	// Two queries at once would need two connections outside a transaction.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	answers, err := readAnswers(ctx, q, workspace, number)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Answers = answers[out[i].ID]
+	}
+	return out, nil
+}
+
+// readAnswers is what the verdicts of the change number of the workspace
+// answer, read through q: the ids of the questions by the id of the
+// verdict, in the order they were stored.
+func readAnswers(ctx context.Context, q Querier, workspace string, number int64) (map[string][]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT a.approval_id, a.question_id FROM change_answers a
+JOIN change_approvals v ON v.id = a.approval_id WHERE v.workspace_slug = ? AND v.number = ? ORDER BY a.rowid`, workspace, number)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var verdict, question string
+		if err := rows.Scan(&verdict, &question); err != nil {
+			return nil, err
+		}
+		out[verdict] = append(out[verdict], question)
+	}
 	return out, rows.Err()
 }
 
 // readVerdict is the verdict id of the change number of the workspace,
-// read through q; found is false when the change has no verdict of that
+// without what it answers, read through q; found is false when the change has no verdict of that
 // id, also when another change has one.
 func readVerdict(ctx context.Context, q Querier, workspace string, number int64, id string) (v storedVerdict, found bool, err error) {
 	v, err = scanVerdict(q.QueryRowContext(ctx, `SELECT `+verdictColumns+` FROM change_approvals

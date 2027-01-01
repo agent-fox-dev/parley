@@ -277,6 +277,14 @@ func TestAgents_AgentsAndPeopleCountApart(t *testing.T) {
 	})
 }
 
+// blockedOf is what blocked the attempt the refusal a of a land shows.
+func blockedOf(a map[string]any) map[string]any {
+	errObj, _ := a["error"].(map[string]any)
+	details, _ := errObj["details"].(map[string]any)
+	blocked, _ := details["blocked"].(map[string]any)
+	return blocked
+}
+
 func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -310,6 +318,7 @@ func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *
 	}{
 		{"an agent that gave no verdict", "deploy/quiet", "", "deploy", change.LandingPending, "pending", true},
 		{"an agent that rejected", "deploy/refused", "reject", "deploy", change.LandingPending, "rejected", true},
+		{"an agent that asked a person", "deploy/asked", "needs_person", "deploy", change.LandingPending, "needs_person", true},
 		{"a block that names an agent", "vault/key", "", "vault", change.LandingBlocked, "pending", false},
 		{"a block whose agent approved", "vault/seal", "approve", "vault", change.LandingBlocked, "approved", false},
 	} {
@@ -317,13 +326,21 @@ func TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne(t *
 			branch := strings.ReplaceAll(tc.path, "/", "-")
 			n := w.openIn(t, "api", "api", branch, map[string]string{tc.path: branch + "\n"})
 			w.checked(t, "api", n)
-			if tc.verdict != "" {
+			entry := done("sec", tc.entry)
+			switch tc.verdict {
+			case "":
+			case "needs_person":
+				entry = waiting("sec", w.ask(t, n, sec, "May it?"), "May it?")
+			default:
 				w.give(t, n, sec, map[string]any{"verdict": tc.verdict})
 			}
-			w.wantLanding(t, "before the land", "api", n, tc.status, tc.rule, "sec", tc.entry)
+			w.wantAgents(t, "before the land", n, tc.status, tc.rule, entry)
 
 			status, a := w.land(t, "api", n, w.danaKey, nil)
 			refused(t, "without an override", n, status, a)
+			if got := agentsOf(blockedOf(a), tc.rule); !reflect.DeepEqual(got, []any{entry}) {
+				t.Errorf("the refused land shows the agents %v, want %v", got, entry)
+			}
 
 			status, a = w.land(t, "api", n, w.danaKey, override)
 			if !tc.lands {

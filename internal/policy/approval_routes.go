@@ -25,6 +25,9 @@ import (
 // points.
 const maxCommentChars = 16000
 
+// maxAnswers is how many questions one verdict answers at most.
+const maxAnswers = 20
+
 // maxQuestionChars is the longest question a verdict asks, in Unicode code
 // points: it has to be read in a list, and its detail goes in the comment.
 const maxQuestionChars = 300
@@ -56,12 +59,14 @@ func (c *Component) approvalRoutes() []server.Route {
 }
 
 // verdictRequest is the body of a verdict: the verdict, its comment, the
-// version it is on, 0 for the change's current version, and the question of
-// needs_person, nil for the other verdicts.
+// version it is on, 0 for the change's current version, the question of
+// needs_person, nil for the other verdicts, and the ids of the questions it
+// answers, nil when the body has none.
 type verdictRequest struct {
 	verdict, comment string
 	version          int64
 	question         *string
+	answers          []string
 }
 
 // postApproval records the caller's verdict on a version of the change and
@@ -71,7 +76,9 @@ type verdictRequest struct {
 // change the workspace does not have, a body that is not a valid verdict,
 // an archived workspace, a closed change, a version the change does not
 // have and a question of a user who is no agent: a person who is unsure
-// comments, and only an agent's silence holds a landing back. A verdict on an earlier version that the current version is
+// comments, and only an agent's silence holds a landing back; last come
+// answers of an agent, and answers that name no question on the version. A
+// verdict on an earlier version that the current version is
 // patch-equivalent to is carried to every version after it up to the
 // current one as well. The verdict, its copies, the landing it re-evaluates
 // and its event are written in one store transaction, so that a failure of
@@ -119,7 +126,10 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
 		if v.Verdict == verdictNeedsPerson && p.User.Kind != identity.KindAgent {
 			return server.Forbidden("only an agent asks a person with needs_person; say what you are unsure of in a comment")
 		}
-		if replaced, err = replaceVerdict(ctx, tx, v); err != nil {
+		if v.Answers, err = answersOn(ctx, tx, v, req.answers, p.User.Kind); err != nil {
+			return err
+		}
+		if v, replaced, err = replaceVerdict(ctx, tx, v); err != nil {
 			return err
 		}
 		if err := c.carryForward(ctx, tx, v, ch.Version); err != nil {
@@ -159,6 +169,28 @@ func (c *Component) postApproval(w http.ResponseWriter, r *http.Request) error {
 	}
 	server.WriteJSON(w, status, a)
 	return nil
+}
+
+// answersOn is answers, each id once, as what the verdict v of a user of
+// the kind answers, read in tx: every one must be a question on v's
+// version, which the person has seen there.
+func answersOn(ctx context.Context, tx *sql.Tx, v storedVerdict, answers []string, kind string) ([]string, error) {
+	if answers == nil {
+		return nil, nil
+	}
+	if kind == identity.KindAgent {
+		return nil, server.InvalidRequest("answers are a person's; an agent's verdict answers no question")
+	}
+	given, err := readVerdicts(ctx, tx, v.Workspace, v.Number, verdictFilter{Version: v.Version})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range answers {
+		if !slices.ContainsFunc(given, func(g storedVerdict) bool { return g.ID == id && g.Question != nil }) {
+			return nil, server.InvalidRequest(fmt.Sprintf("answers: %q is no question on version %d of %s", id, v.Version, change.Ref(v.Workspace, v.Number)))
+		}
+	}
+	return distinct(answers), nil
 }
 
 // getApprovals answers the verdicts of the change, of every version or of
@@ -326,13 +358,13 @@ func (c *Component) writableChange(ctx context.Context, tx *sql.Tx, slug string,
 }
 
 // verdictMembers are the members of a verdict's body.
-var verdictMembers = []string{"verdict", "comment", "version", "question"}
+var verdictMembers = []string{"verdict", "comment", "version", "question", "answers"}
 
 // parseVerdict reads the members of a verdict's body, refusing with 400
 // invalid_request a member that is none of verdictMembers, a verdict it
 // does not know, a comment that is not a string of at most maxCommentChars
-// code points, a version that is not a positive integer, and a question
-// optionalQuestion refuses.
+// code points, a version that is not a positive integer, and a question or
+// answers that questionOf and answersOf refuse.
 func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
 	var req verdictRequest
 	for name := range body {
@@ -354,7 +386,27 @@ func parseVerdict(body map[string]json.RawMessage) (verdictRequest, error) {
 	if req.question, err = questionOf(body, req.verdict); err != nil {
 		return req, err
 	}
+	if req.answers, err = answersOf(body, req.verdict); err != nil {
+		return req, err
+	}
 	return req, nil
+}
+
+// answersOf are the ids of answers in body, nil when it has none: a list
+// of at most maxAnswers strings, which needs_person may not have.
+func answersOf(body map[string]json.RawMessage, verdict string) ([]string, error) {
+	raw, given := body["answers"]
+	if !given {
+		return nil, nil
+	}
+	if verdict == verdictNeedsPerson {
+		return nil, server.InvalidRequest("answers go with the verdicts approve and reject alone")
+	}
+	var answers []string
+	if json.Unmarshal(raw, &answers) != nil || answers == nil || len(answers) > maxAnswers {
+		return nil, server.InvalidRequest(fmt.Sprintf("answers must be a list of at most %d ids of questions", maxAnswers))
+	}
+	return answers, nil
 }
 
 // questionOf is the question of body, which needs_person must have and no

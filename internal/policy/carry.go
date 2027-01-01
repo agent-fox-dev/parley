@@ -70,7 +70,7 @@ func (c *Component) carryForward(ctx context.Context, tx *sql.Tx, v storedVerdic
 		return nil
 	}
 	for _, n := range chain[:i] {
-		if _, err := replaceVerdict(ctx, tx, carriedTo(v, n, v.origin())); err != nil {
+		if _, _, err := replaceVerdict(ctx, tx, carriedTo(v, n, v.origin())); err != nil {
 			return err
 		}
 	}
@@ -90,7 +90,7 @@ func (v storedVerdict) origin() int64 {
 // version from: a verdict of its own, with a new id, that keeps what v's
 // user gave, with what credential and when.
 func carriedTo(v storedVerdict, version, from int64) storedVerdict {
-	v.ID, v.Version, v.CarriedFrom = uuid.NewV4().String(), version, &from
+	v.ID, v.Version, v.CarriedFrom, v.Answers = uuid.NewV4().String(), version, &from, nil
 	return v
 }
 

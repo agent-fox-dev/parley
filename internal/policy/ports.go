@@ -129,8 +129,9 @@ type EvidenceQuery struct {
 // EvidenceAnswer is what counts toward one requirement: the approvals
 // counted, whether a counted rejection is outstanding, and the status
 // ("passed", "failed" or "pending") of each named check that has a result,
-// and the status ("approved" or "rejected") of each named agent that has a
-// verdict. A named check missing from Checks has no result and is pending,
+// the status ("approved", "rejected" or "needs_person") of each named agent
+// that has a verdict, and the open question of each that needs a person. A
+// named check missing from Checks has no result and is pending,
 // and so is a named agent missing from Agents: it has no verdict, or its
 // username names no agent assigned to the workspace.
 type EvidenceAnswer struct {
@@ -138,7 +139,12 @@ type EvidenceAnswer struct {
 	RejectionOutstanding bool
 	Checks               map[string]string
 	Agents               map[string]string
+	Questions            map[string]OpenQuestion
 }
+
+// OpenQuestion is what an agent asked and no counted approval has answered:
+// the id of its verdict and the text.
+type OpenQuestion struct{ ApprovalID, Question string }
 
 // Evidence is where the evaluator reads approvals and check results, asked
 // once per requirement, through the caller's querier. Counting and carrying
