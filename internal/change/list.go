@@ -43,6 +43,10 @@ type listQuery struct {
 	// path is the glob one of a change's stored paths must match, "" for
 	// none.
 	path string
+	// next are the parties one of which a listed change must wait for, none
+	// for every change. The next move is derived and not stored, so it is
+	// decided for each change as it is read.
+	next []string
 	// byNumber orders by number ascending, instead of by updated_at and
 	// number descending.
 	byNumber bool
@@ -134,14 +138,17 @@ func (c *Component) listChanges(w http.ResponseWriter, r *http.Request) error {
 		args = append(args, after.Seconds, after.Seconds, after.Number)
 	}
 	query := `SELECT number, paths FROM changes WHERE ` + strings.Join(where, ` AND `) + ` ` + order
-	if lq.path == "" {
-		query += fmt.Sprintf(` LIMIT %d`, page.Limit+1)
+	limit := page.Limit + 1
+	if lq.next != nil {
+		limit = -1
+	} else if lq.path == "" {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
 	}
-	numbers, err := matching(ctx, q, lq.path, page.Limit+1, query, args...)
+	numbers, err := matching(ctx, q, lq.path, limit, query, args...)
 	if err != nil {
 		return err
 	}
-	items, err := readItems(ctx, q, lq, numbers)
+	items, err := c.readItems(ctx, lq, numbers, page.Limit+1)
 	if err != nil {
 		return err
 	}
@@ -185,19 +192,18 @@ func (c *Component) listStack(ctx context.Context, w http.ResponseWriter, q Quer
 		index int
 	}
 	var numbers []int64
-	var indexes []int
 	for i, n := range stack {
-		if i+1 > after.Index && slices.Contains(kept, n) && len(numbers) <= page.Limit {
-			numbers, indexes = append(numbers, n), append(indexes, i+1)
+		if i+1 > after.Index && slices.Contains(kept, n) {
+			numbers = append(numbers, n)
 		}
 	}
-	items, err := readItems(ctx, q, lq, numbers)
+	items, err := c.readItems(ctx, lq, numbers, page.Limit+1)
 	if err != nil {
 		return err
 	}
 	out := make([]placed, len(items))
 	for i, it := range items {
-		out[i] = placed{it, indexes[i]}
+		out[i] = placed{it, slices.Index(stack, it.Number) + 1}
 	}
 	return server.WritePage(w, page, out, func(p placed) any { return listPosition{Index: p.index} })
 }
@@ -282,13 +288,20 @@ func matching(ctx context.Context, q Querier, glob string, limit int, query stri
 }
 
 // readItems reads the changes numbered numbers of the list's workspace, in
-// their order, as list items.
-func readItems(ctx context.Context, q Querier, lq listQuery, numbers []int64) ([]listItem, error) {
-	items := make([]listItem, 0, len(numbers))
+// their order, as list items: those that wait for a party the list asks for,
+// at most limit of them, reading no further than it needs.
+func (c *Component) readItems(ctx context.Context, lq listQuery, numbers []int64, limit int) ([]listItem, error) {
+	items := make([]listItem, 0, min(len(numbers), limit))
 	for _, n := range numbers {
-		ch, err := readChange(ctx, q, lq.workspace, n)
+		if len(items) == limit {
+			break
+		}
+		ch, err := c.answered(ctx, func(q Querier) (Change, error) { return readChange(ctx, q, lq.workspace, n) })
 		if err != nil {
 			return nil, err
+		}
+		if lq.next != nil && (ch.Next == nil || !slices.Contains(lq.next, ch.Next.Who)) {
+			continue
 		}
 		items = append(items, listItem{ch, lq.withPaths})
 	}
@@ -364,6 +377,14 @@ func parseList(r *http.Request) (listQuery, error) {
 	// A stack is listed in every state.
 	if lq.stackOf == 0 {
 		lq.filter(`state IN (`+store.Placeholders(len(states))+`)`, store.Args(states)...)
+	}
+	if lq.next = query["next"]; lq.next != nil {
+		for _, who := range lq.next {
+			if !slices.Contains(Parties, who) {
+				return listQuery{}, server.InvalidRequest(fmt.Sprintf("next takes %s; %q is none of them", strings.Join(Parties, ", "), who))
+			}
+		}
+		lq.filter(`state IN (?, ?)`, StateDraft, StateOpen)
 	}
 	for _, f := range []struct {
 		name, column string

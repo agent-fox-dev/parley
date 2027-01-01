@@ -84,7 +84,10 @@ func (c *Component) modify(w http.ResponseWriter, r *http.Request, parse func(*h
 		if err := op(ctx, tx, ch, caller); err != nil {
 			return err
 		}
-		out, err = readChange(ctx, tx, ch.WorkspaceSlug, ch.Number)
+		if out, err = readChange(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
+			return err
+		}
+		out, err = c.WithNext(ctx, tx, out)
 		return err
 	})
 	if err != nil {

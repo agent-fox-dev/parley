@@ -101,12 +101,13 @@ type AgentStatus struct {
 	Status   string `json:"status"`
 }
 
-// Approvals is how many approvals a requirement needs, from whom, and how
-// many count.
+// Approvals is how many approvals a requirement needs, from whom, how many
+// count, and whether a person's counted rejection is outstanding.
 type Approvals struct {
 	Required  int      `json:"required"`
 	Counted   int      `json:"counted"`
 	Approvers []string `json:"approvers"`
+	Rejected  bool     `json:"rejected"`
 }
 
 // Check is a named check of a requirement with its status.
@@ -251,6 +252,7 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 			Required:  g.require.Approvals,
 			Counted:   a.Counted,
 			Approvers: append([]string{}, g.require.Approvers...),
+			Rejected:  a.RejectionOutstanding,
 		},
 		Checks: []Check{},
 		Block:  g.require.Block,

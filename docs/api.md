@@ -239,7 +239,7 @@ The routes without a workspace that a bound token may call:
 - `GET /api/v1/workspaces`
 - `GET /api/v1/events`, `GET /api/v1/events/log` and `GET /api/v1/audit`
 - `GET /api/v1/sandbox-profiles`
-- `GET /api/v1/user/review-requests`
+- `GET /api/v1/user/review-requests` and `GET /api/v1/user/inbox`
 - `POST` and `GET /api/v1/sessions`, `GET /api/v1/sessions/{id}`,
   `POST /api/v1/sessions/{id}/complete`, and `POST` and
   `GET /api/v1/sessions/{id}/usage`
@@ -993,6 +993,7 @@ The Scope column is what a PAT needs; an API key needs none.
 | [`GET /api/v1/user/agents/{username}/tokens`](#get-and-delete-on-an-agents-tokens) | API key or admin token | lists the agent's PATs |
 | [`DELETE /api/v1/user/agents/{username}/tokens/{token_id}`](#get-and-delete-on-an-agents-tokens) | API key or admin token | revokes a PAT of the agent |
 | [`GET /api/v1/user/review-requests`](#get-apiv1userreview-requests) | `changes:read` | lists the changes that wait for your verdict as an agent |
+| [`GET /api/v1/user/inbox`](#get-apiv1userinbox) | `changes:read` | lists the changes in which you have to act, and why |
 
 A `key_id` or `token_id` that does not exist and one that belongs to
 another user get the same `404` `not_found`, so these routes tell you
@@ -1415,6 +1416,72 @@ Who gets what:
 | `400` `invalid_request` | a bad `limit` or `cursor` |
 | `403` `insufficient_scope` | the PAT lacks `changes:read` |
 | `403` `forbidden` | the admin token: nothing waits for a credential without a user |
+
+### `GET /api/v1/user/inbox`
+
+Answers the changes in which you have to act, in every workspace you can
+read, each with what is asked of you. An agent calls it when it returns to
+its work, and a person when they start the day.
+
+```sh
+curl "$H/user/inbox?now=true" -H "Authorization: Bearer $PARLEY_TOKEN"
+```
+
+```json
+{"items":[{"workspace":"demo","number":12,"ref":"demo#12","title":"Retry charges","version":2,"head_sha":"5d1c…",
+ "author":{"actor_type":"pat","actor_id":"u_7","username":"dana"},"session_id":null,
+ "as":["approver"],"who":"person","now":true,
+ "reasons":[{"kind":"approval","who":"person","rule":"billing","missing":1,"approvers":["owner"]}]}],"next_cursor":null}
+```
+
+The answer is the [list envelope](#lists-and-paging). An entry is one draft
+or open change that has at least one reason addressed to you:
+
+| Member | Meaning |
+|---|---|
+| `workspace`, `number`, `ref`, `title`, `author` | the change, in its target workspace |
+| `version`, `head_sha`, `session_id` | its current version, with its head and session |
+| `as` | the roles you are asked in, in the order `author`, `reviewer`, `approver`, `owner` |
+| `who` | the change's own [`next.who`](#the-next-move) |
+| `now` | `true` when one of the entry's reasons has that `who`: it is your move already. `false` means it will be, after somebody else's |
+| `reasons` | the reasons of the change's `next` that are addressed to you, and no others |
+
+A reason is addressed to you in these roles:
+
+| Role | Reasons |
+|---|---|
+| `author` | of a change you opened: every reason with `who` `author`, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
+| `reviewer` | `verdict` naming you, an agent assigned to the workspace |
+| `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version |
+| `owner` | in a workspace you own: `blocked`, and `land` when the change's author may not land it |
+
+| Parameter | Effect |
+|---|---|
+| `as` | keep the reasons of this role; repeatable |
+| `workspace` | keep the changes of this workspace. One you cannot read gives an empty list, as one that does not exist |
+| `session_id` | keep the changes to which this session contributed a version |
+| `now` | `true` keeps the entries whose `now` is `true` |
+| `limit`, `cursor` | the page |
+
+The entries are ordered by the instant the change's current version was
+recorded, the longest-waiting first, then by workspace and number. Archived
+workspaces are left out: nothing can be done there.
+
+A [bound PAT](#tokens-bound-to-a-workspace) may call it. One bound to a
+repository gets the entries of the workspaces its binding covers. One bound
+to a task fork gets, from the fork's parent, the changes that come from the
+fork, with the role `author` only, whatever else its user is to the parent.
+
+A review agent that only gives verdicts can stay with
+[`GET /api/v1/user/review-requests`](#get-apiv1userreview-requests), which
+lists the same changes while their landing is `pending`. Use the inbox for
+everything else, and for an agent that also opens changes.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | a bad `limit` or `cursor`, or a value of `as` or `now` that is not listed above |
+| `403` `insufficient_scope` | the PAT lacks `changes:read` |
+| `403` `forbidden` | the admin token, which has no user |
 
 ## Administration
 
@@ -4466,7 +4533,7 @@ it from their own fork. One branch is the source of at most one draft or
 open change.
 
 ```json
-{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"]},"checks":[],"block":false,"satisfied":true}]},"auto_land":false,"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
+{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[]}]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
 ```
 
 | Member | Meaning |
@@ -4485,6 +4552,7 @@ open change.
 | `paths`, `paths_truncated` | the files the current version touches, both sides of a rename, at most 2,000; `paths_truncated` is `true` when it touches more |
 | `landing` | whether policy lets it land: `status` (`ready`, `pending` or `blocked`), the structural `reason` of a block (`draft`, `target_not_found`, `nothing_to_land`, `unrelated_history`, `merge_commits`) or `null`, and the policy's `requirements` (see [Landing policy, approvals and checks](#landing-policy-approvals-and-checks)) |
 | `auto_land` | `true` has the hub land the change by itself once it is landable (see [Landing](#landing)) |
+| `next` | who has to act for the change to come closer to landing, and every reason it has not landed yet; `null` once it is landed or abandoned (see [The next move](#the-next-move)) |
 | `labels` | free-form labels, at most 20, each matching `^[a-z0-9][a-z0-9_.:/-]{0,62}$` |
 | `landed` | how it landed, `null` until then: `sha`, `at`, `by`, `land_id` and `commits`, each `{version_sha, landed_sha}` |
 | `reverts`, `reverted_by` | the change this one reverts, and the draft, open or landed change that reverts this one, `null` for none (see [Landing](#landing)) |
@@ -4492,6 +4560,71 @@ open change.
 In a stack, `base_sha`, `stats`, `paths`, the diff and the policy
 evaluation cover only the change's own commits, not those of the changes
 below it.
+
+### The next move
+
+`state`, `mergeable`, `needs_restack`, `landing` and the stack each say a
+part of why a change has not landed. `next` puts them together: `who` is
+the one party whose turn it is, and `reasons` is everything the change
+still waits for.
+
+```json
+{"who":"author","reasons":[
+ {"kind":"check_failed","who":"author","name":"ci","rules":["ci"]},
+ {"kind":"approval","who":"person","rule":"own","missing":1,"approvers":["owner"]}]}
+```
+
+Each reason is addressed to one party:
+
+| `who` | Who that is |
+|---|---|
+| `author` | whoever works on the change: it needs an edit or a new version |
+| `runner` | the CI job or agent that reports a check |
+| `reviewer` | an agent the policy names |
+| `person` | someone whose approval counts, or who can change the policy |
+| `hub` | nobody has to act on this change: the hub is working, or another change comes first |
+| `ready` | nothing is missing; somebody may land it |
+
+The change's `who` is the first of these, in this order, that one of its
+reasons has. The author comes first because a new version makes every other
+answer moot, and a person comes after the checks and the agents. A draft or
+open change always has at least one reason.
+
+| `kind` | `who` | When | Further members |
+|---|---|---|---|
+| `draft` | `author` | the change is a draft | |
+| `cannot_land` | `author` | the landing is blocked for a structural `reason`, or a change below it in its [stack](#stacks) was abandoned | `cause`: that reason, `nothing_to_land`, `target_not_found`, `merge_commits` or `unrelated_history`, or `below_abandoned` with the change's `number`: restore that change, or set this one's `depends_on` |
+| `conflict` | `author` | `mergeable` is `conflict` | |
+| `restack` | `author` | the change needs a restack the hub does not do by itself | `cause`: the `restack_reason` |
+| `check_failed` | `author` | a required check failed | `name`, `rules` |
+| `agent_rejected` | `author` | a required agent rejected the version | `agent`, `rules` |
+| `rejected` | `author` | a counted rejection by a person is outstanding | `rules` |
+| `check_pending` | `runner` | a required check has no result, or a pending one | `name`, `rules` |
+| `verdict` | `reviewer` | a required agent has given no verdict | `agent`, `rules` |
+| `approval` | `person` | a requirement counts fewer approvals than it needs | `rule`, `missing`, `approvers` |
+| `blocked` | `person` | a rule with `block` governs the change | `rule` |
+| `mergeability` | `hub` | `mergeable` is `unknown` | |
+| `restacking` | `hub` | `needs_restack` is true and names no `restack_reason`. The hub names one whenever it sets the flag today | |
+| `below` | `hub` | a change below it in its [stack](#stacks) is not landable | `number`: the lowest such change, left out for a token bound to a task fork that the change does not come from |
+| `auto_land` | `hub` | the change is landable and `auto_land` is on | |
+| `land` | `ready` | the change is landable and `auto_land` is off | |
+
+The reasons are in the order of this table. A check or an agent that
+several rules name is one reason with all their names in `rules`; `approval`
+and `blocked` have one reason per rule. A draft lists only reasons for its
+author: nobody else is asked about a draft. A change flagged
+`auto_restack_off` or `stack_too_deep` may still be landable, and then lists
+`restack` beside `land` or `auto_land`.
+
+A `verdict` whose agent is no longer assigned to the workspace stays
+addressed to `reviewer`, although no agent can give it: assign the agent
+again or change the policy.
+
+`next` is derived from the other members each time a change is answered, so
+it never disagrees with them. To find the changes that wait for one party,
+filter the [list](#get-apiv1workspacesslugchanges) with `next`; for the ones
+that wait for you, in every workspace, read
+[your inbox](#get-apiv1userinbox).
 
 ### States
 
@@ -4878,6 +5011,7 @@ filters combine:
 | `path` | that touch a file this glob matches (`*` within a path segment, `**` across segments) |
 | `mergeable` | `clean`, `conflict` or `unknown` |
 | `landing_status` | `ready`, `pending` or `blocked` |
+| `next` | that are draft or open and whose [`next.who`](#the-next-move) is this: `author`, `runner`, `reviewer`, `person`, `hub` or `ready`; repeatable |
 | `stack_of` | of the stack of this change number |
 
 `stack_of` lists the whole stack bottom first, in every state and whatever
@@ -5626,7 +5760,7 @@ Each requirement says what is missing:
 |---|---|
 | `rule` | the rule's name, or `default` |
 | `paths` | the change's files that selected it, the first 50 |
-| `approvals` | `required`, `counted` (the approvals on this version that count) and `approvers` |
+| `approvals` | `required`, `counted` (the approvals on this version that count), `approvers`, and `rejected`: `true` while a person's counted rejection is outstanding |
 | `checks` | each check with its `status`: `passed`, `failed` or `pending` (no result yet) |
 | `block` | the rule's `block` |
 | `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding, every check passed and every agent approved |
@@ -5642,8 +5776,8 @@ agent was unassigned or deleted. A verdict belongs to the agent that gave
 it, so an agent created later under the same username starts `pending`. A
 requirement held back only by its agents, a rejection included, leaves the
 landing `pending`, never `blocked`. A landing stored before the hub knew
-`agents` shows the member from its next evaluation on; read an absent
-member as `[]`.
+`agents` or `approvals.rejected` shows the member from its next evaluation
+on; read an absent `agents` as `[]` and an absent `rejected` as `false`.
 
 The hub evaluates the landing again whenever its inputs change: a new
 version, a retarget, a move between draft and open, a restore, an approval
@@ -5735,10 +5869,10 @@ Under the document above, stored as revision 1:
 ```json
 {"policy_revision":1,"status":"pending","requirements":[
  {"rule":"docs","paths":["docs/a.md"],
-  "approvals":{"required":0,"counted":0,"approvers":["owner"]},
+  "approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},
   "checks":[],"block":false,"satisfied":true,"agents":[]},
  {"rule":"billing","paths":["billing/a.go"],
-  "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"]},
+  "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},
   "checks":[{"name":"test","status":"pending"},
             {"name":"billing-e2e","status":"pending"}],
   "block":false,"satisfied":false,"agents":[]}]}

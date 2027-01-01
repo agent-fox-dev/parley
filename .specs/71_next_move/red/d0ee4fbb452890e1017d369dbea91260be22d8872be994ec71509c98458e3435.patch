@@ -1,0 +1,445 @@
+diff --git a/internal/change/next.go b/internal/change/next.go
+new file mode 100644
+index 00000000..600c4c84
+--- /dev/null
++++ b/internal/change/next.go
+@@ -0,0 +1,40 @@
++package change
++
++// The parties a change can wait for, as its next names them: its author, a
++// check runner, a review agent, a person who approves, the hub, for a change
++// nobody has to act on, and nobody, for one that is ready to land.
++const (
++	WhoAuthor   = "author"
++	WhoRunner   = "runner"
++	WhoReviewer = "reviewer"
++	WhoPerson   = "person"
++	WhoHub      = "hub"
++	WhoReady    = "ready"
++)
++
++// Parties are the parties in the order they are asked: the author first,
++// since a new version makes every other answer moot, and a person after the
++// checks and the agents.
++var Parties = []string{WhoAuthor, WhoRunner, WhoReviewer, WhoPerson, WhoHub, WhoReady}
++
++// NextMove is who has to act for a change to come closer to landing, the
++// party of its first reason, and every reason it has not landed yet.
++type NextMove struct {
++	Who     string   `json:"who"`
++	Reasons []Reason `json:"reasons"`
++}
++
++// Reason is one thing a change waits for, addressed to one party. Which of
++// the members after Who it has depends on its kind.
++type Reason struct {
++	Kind      string   `json:"kind"`
++	Who       string   `json:"who"`
++	Cause     string   `json:"cause,omitempty"`
++	Name      string   `json:"name,omitempty"`
++	Agent     string   `json:"agent,omitempty"`
++	Rules     []string `json:"rules,omitempty"`
++	Rule      string   `json:"rule,omitempty"`
++	Missing   int      `json:"missing,omitempty"`
++	Approvers []string `json:"approvers,omitempty"`
++	Number    int64    `json:"number,omitempty"`
++}
+diff --git a/internal/policy/evaluate.go b/internal/policy/evaluate.go
+index 7840a6b5..db90c9e7 100644
+--- a/internal/policy/evaluate.go
++++ b/internal/policy/evaluate.go
+@@ -107,6 +107,7 @@ type Approvals struct {
+ 	Required  int      `json:"required"`
+ 	Counted   int      `json:"counted"`
+ 	Approvers []string `json:"approvers"`
++	Rejected  bool     `json:"-"`
+ }
+ 
+ // Check is a named check of a requirement with its status.
+diff --git a/internal/policy/evaluate_test.go b/internal/policy/evaluate_test.go
+index 3972a719..5f3fa2d9 100644
+--- a/internal/policy/evaluate_test.go
++++ b/internal/policy/evaluate_test.go
+@@ -488,7 +488,7 @@ func TestPreview_StopsWhenTheContextEnds(t *testing.T) {
+ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
+ 	res := Result{Status: change.LandingPending, Requirements: []Requirement{{Rule: "billing", Paths: []string{"billing/a.go"},
+ 		Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}}, Checks: []Check{{"test", "pending"}}}}}
+-	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"]},` +
++	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},` +
+ 		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[]}`
+ 	for _, tc := range []struct {
+ 		res  Result
+diff --git a/internal/policy/facts_test.go b/internal/policy/facts_test.go
+index 3aa80b3e..7bdb87b9 100644
+--- a/internal/policy/facts_test.go
++++ b/internal/policy/facts_test.go
+@@ -107,9 +107,12 @@ func TestFacts_ACountedRejectKeepsTheRequirementUnsatisfied(t *testing.T) {
+ 		}
+ 		id := w.give(t, n, w.melKey, rejects)["id"].(string)
+ 		l := w.landing(t, n)
+-		if r := only(l); l["status"] != change.LandingPending || r["satisfied"] != false || r["approvals"].(map[string]any)["counted"] != 1.0 {
+-			t.Fatalf("landing after mel rejected = %v, want pending, unsatisfied with 1 counted", l)
++		if r := only(l); l["status"] != change.LandingPending || r["satisfied"] != false || r["approvals"].(map[string]any)["counted"] != 1.0 ||
++			r["approvals"].(map[string]any)["rejected"] != true {
++			t.Fatalf("landing after mel rejected = %v, want pending, unsatisfied with 1 counted and a rejection", l)
+ 		}
++		w.checked(t, "api", n)
++		w.wantNextOf(t, n, "author", "rejected")
+ 		return n, id
+ 	}
+ 	for i, out := range []struct {
+@@ -136,8 +139,8 @@ func TestFacts_ACountedRejectKeepsTheRequirementUnsatisfied(t *testing.T) {
+ 			branch := "out" + strconv.Itoa(i)
+ 			n, reject := rejected(t, branch)
+ 			out.way(t, n, reject, branch)
+-			if l := w.landing(t, n); l["status"] != change.LandingReady {
+-				t.Errorf("landing = %v, want ready", l)
++			if l := w.landing(t, n); l["status"] != change.LandingReady || only(l)["approvals"].(map[string]any)["rejected"] != false {
++				t.Errorf("landing = %v, want ready without a rejection", l)
+ 			}
+ 		})
+ 	}
+diff --git a/internal/policy/next.go b/internal/policy/next.go
+new file mode 100644
+index 00000000..e28b03d0
+--- /dev/null
++++ b/internal/policy/next.go
+@@ -0,0 +1,5 @@
++package policy
++
++import "github.com/agent-fox-dev/parley/internal/change"
++
++func nextMove(change.Change, *int64) (*change.NextMove, error) { return nil, nil }
+diff --git a/internal/policy/next_routes_test.go b/internal/policy/next_routes_test.go
+new file mode 100644
+index 00000000..4d4e0ab8
+--- /dev/null
++++ b/internal/policy/next_routes_test.go
+@@ -0,0 +1,131 @@
++package policy_test
++
++import (
++	"net/http"
++	"reflect"
++	"slices"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++)
++
++// nextOf is who the decoded change object asks, "" for a next of null, and
++// the kinds of its reasons; it fails the test when next is missing.
++func nextOf(t *testing.T, ch map[string]any) (who string, kinds []string) {
++	t.Helper()
++	next, ok := ch["next"]
++	if !ok {
++		t.Fatalf("the change %v has no next", ch["ref"])
++	}
++	m, _ := next.(map[string]any)
++	who, _ = m["who"].(string)
++	reasons, _ := m["reasons"].([]any)
++	for _, r := range reasons {
++		kinds = append(kinds, r.(map[string]any)["kind"].(string))
++	}
++	return who, kinds
++}
++
++// wantNextOf reports an error unless GET answers the change number of api
++// with a next of who and kinds.
++func (w *world) wantNextOf(t *testing.T, number int64, who string, kinds ...string) {
++	t.Helper()
++	if gotWho, got := nextOf(t, w.answered(t, "api", number)); gotWho != who || !slices.Equal(got, kinds) {
++		t.Errorf("next of %s = %q %v, want %q %v", change.Ref("api", number), gotWho, got, who, kinds)
++	}
++}
++
++func TestNext_NamesTheLowestChangeBelowThatCannotLand(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"rules": [{"name": "one", "paths": ["one/**"], "require": {"approvals": 1}}]}`)
++	var stack []int64
++	from := w.base
++	for _, name := range []string{"one", "two", "three"} {
++		from = commit(t, w.api, name, from, map[string]string{name + "/a.txt": name + "\n"})
++		stack = append(stack, w.open(t, "api", name).Number)
++	}
++	for _, n := range stack {
++		w.checked(t, "api", n)
++	}
++	w.wantNextOf(t, stack[0], "person", "approval")
++	w.wantNextOf(t, stack[2], "hub", "below")
++	next := w.answered(t, "api", stack[2])["next"]
++	want := map[string]any{"who": "hub", "reasons": []any{map[string]any{"kind": "below", "who": "hub", "number": float64(stack[0])}}}
++	if !reflect.DeepEqual(next, want) {
++		t.Errorf("next of the top of the stack = %v, want %v", next, want)
++	}
++
++	w.give(t, stack[0], w.danaKey, approves)
++	w.wantNextOf(t, stack[2], "ready", "land")
++	// A change that left the stack for good holds nothing above it.
++	if status, body := w.land(t, "api", stack[0], w.danaKey, nil); status != http.StatusOK {
++		t.Fatalf("land the bottom = %d %v, want 200", status, body)
++	}
++	w.checked(t, "api", stack[2])
++	w.wantNextOf(t, stack[2], "ready", "land")
++}
++
++func TestNext_IsNullOfAClosedChange(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	landed, abandoned := w.openTouching(t, "landed", "a/l.txt"), w.openTouching(t, "abandoned", "a/b.txt")
++	w.checked(t, "api", landed)
++	if status, body := w.land(t, "api", landed, w.danaKey, nil); status != http.StatusOK {
++		t.Fatalf("land = %d %v, want 200", status, body)
++	}
++	if r := w.send(t, http.MethodPost, changePath("api", abandoned)+"/abandon", w.danaKey, nil, nil); r.status != http.StatusOK {
++		t.Fatalf("abandon = %d %s, want 200", r.status, r.body)
++	}
++	w.wantNextOf(t, landed, "")
++	w.wantNextOf(t, abandoned, "")
++}
++
++func TestNext_IsAnsweredWithTheChangeOnEveryRoute(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	reverted := w.openTouching(t, "reverted", "a/r.txt")
++	w.checked(t, "api", reverted)
++	if status, body := w.land(t, "api", reverted, w.danaKey, nil); status != http.StatusOK {
++		t.Fatalf("land = %d %v, want 200", status, body)
++	}
++	w.putPolicy(t, `{"default": {"checks": ["ci"]}}`)
++	n := w.openTouching(t, "work", "a/w.txt")
++	head := w.checked(t, "api", n).HeadSHA
++	commit(t, w.api, "opened", w.base, map[string]string{"a/o.txt": "o\n"})
++
++	const changes = "/api/v1/workspaces/api/changes"
++	whole := func(a answer) any { return a.json }
++	member := func(a answer) any { return a.json["change"] }
++	for _, tc := range []struct {
++		name, method, path string
++		body               any
++		change             func(answer) any
++	}{
++		{"the read", http.MethodGet, changePath("api", n), nil, whole},
++		{"the list", http.MethodGet, changes + "?sort=number", nil, func(a answer) any {
++			items, _ := a.json["items"].([]any)
++			if len(items) == 0 {
++				return nil
++			}
++			return items[0]
++		}},
++		{"the lookup of a commit", http.MethodGet, changes + "/by-commit/" + head, nil, member},
++		{"the open", http.MethodPost, changes, map[string]any{"source": map[string]any{"branch": "opened"}, "intent": "why"}, whole},
++		{"the edit", http.MethodPatch, changePath("api", n), map[string]any{"title": "Another"}, whole},
++		{"the restack", http.MethodPost, changePath("api", n) + "/restack", nil, member},
++		{"the revert", http.MethodPost, changePath("api", reverted) + "/revert", map[string]any{}, whole},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := w.send(t, tc.method, tc.path, w.danaKey, tc.body, nil)
++			ch, _ := tc.change(r).(map[string]any)
++			if r.status >= http.StatusBadRequest || ch == nil {
++				t.Fatalf("%s %s = %d %s, want a change", tc.method, tc.path, r.status, r.body)
++			}
++			// The mergeability of a change just opened may not be known yet.
++			if who, kinds := nextOf(t, ch); who != "runner" || len(kinds) == 0 || kinds[0] != "check_pending" {
++				t.Errorf("next = %q %v, want the runner asked for the pending check", who, kinds)
++			}
++		})
++	}
++}
+diff --git a/internal/policy/next_test.go b/internal/policy/next_test.go
+new file mode 100644
+index 00000000..599b0c9b
+--- /dev/null
++++ b/internal/policy/next_test.go
+@@ -0,0 +1,177 @@
++package policy
++
++import (
++	"encoding/json"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++)
++
++// landable is an open change with no reason but its land, changed by edits.
++func landable(edits ...func(*change.Change)) change.Change {
++	ch := change.Change{State: change.StateOpen, Mergeable: change.MergeableClean, Landing: change.Landing{Status: change.LandingReady}}
++	for _, edit := range edits {
++		edit(&ch)
++	}
++	return ch
++}
++
++// requiring gives the change the landing the evaluator derives from reqs.
++func requiring(t *testing.T, reqs ...Requirement) func(*change.Change) {
++	t.Helper()
++	l, err := result(reqs, nil).Landing()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return func(ch *change.Change) { ch.Landing = l }
++}
++
++// unsatisfied is a requirement of rule that is not satisfied for what edit
++// sets; on its own it needs no approval, check or agent.
++func unsatisfied(rule string, edit func(*Requirement)) Requirement {
++	r := Requirement{Rule: rule, Approvals: Approvals{Approvers: []string{"owner"}}}
++	edit(&r)
++	return r
++}
++
++// wantNext reports an error unless the next move of ch, above the change
++// below (0 for none), is want as JSON.
++func wantNext(t *testing.T, ch change.Change, below int64, want string) {
++	t.Helper()
++	var lowest *int64
++	if below != 0 {
++		lowest = &below
++	}
++	next, err := nextMove(ch, lowest)
++	if err != nil {
++		t.Fatal(err)
++	}
++	got, err := json.Marshal(next)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if string(got) != want {
++		t.Errorf("next = %s\nwant   %s", got, want)
++	}
++}
++
++func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
++	check := func(status string) func(*Requirement) {
++		return func(r *Requirement) { r.Checks = []Check{{"ci", status}} }
++	}
++	pendingAgent := func(r *Requirement) { r.Agents = []AgentStatus{{"sec", agentPending}} }
++	missing := func(r *Requirement) { r.Approvals.Required = 1 }
++	unknown := func(ch *change.Change) { ch.Mergeable = change.MergeableUnknown }
++	const approval = `{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}`
++	for _, tc := range []struct {
++		name  string
++		ch    change.Change
++		below int64
++		want  string
++	}{
++		{"a failed check and a missing approval",
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check("failed")(r); missing(r) }))), 0,
++			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]},` + approval + `]}`},
++		{"a pending check and a pending agent",
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); pendingAgent(r) }))), 0,
++			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]}]}`},
++		{"a pending agent and a missing approval",
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { pendingAgent(r); missing(r) }))), 0,
++			`{"who":"reviewer","reasons":[{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]},` + approval + `]}`},
++		{"a missing approval before the mergeability is known",
++			landable(unknown, requiring(t, unsatisfied("a", missing))), 0,
++			`{"who":"person","reasons":[` + approval + `,{"kind":"mergeability","who":"hub"}]}`},
++		{"the mergeability is not known", landable(unknown), 0, `{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]}`},
++		{"a change below cannot land", landable(), 7, `{"who":"hub","reasons":[{"kind":"below","who":"hub","number":7}]}`},
++		{"it can land", landable(), 0, `{"who":"ready","reasons":[{"kind":"land","who":"ready"}]}`},
++		{"it lands by itself", landable(func(ch *change.Change) { ch.AutoLand = true }), 0,
++			`{"who":"hub","reasons":[{"kind":"auto_land","who":"hub"}]}`},
++	} {
++		t.Run(tc.name, func(t *testing.T) { wantNext(t, tc.ch, tc.below, tc.want) })
++	}
++}
++
++func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
++	both := func(r *Requirement) {
++		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{"sec", agentPending}}
++	}
++	for _, tc := range []struct {
++		name string
++		reqs []Requirement
++		want string
++	}{
++		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", checkPassed}} })},
++			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]}]}`},
++		{"an agent that rejected", []Requirement{unsatisfied("a", func(r *Requirement) { r.Agents = []AgentStatus{{"sec", agentRejected}} })},
++			`{"who":"author","reasons":[{"kind":"agent_rejected","who":"author","agent":"sec","rules":["a"]}]}`},
++		{"a person's rejection in two rules", []Requirement{
++			unsatisfied("a", func(r *Requirement) { r.Approvals.Rejected = true }), {Rule: "b", Satisfied: true},
++			unsatisfied("c", func(r *Requirement) { r.Approvals.Rejected = true })},
++			`{"who":"author","reasons":[{"kind":"rejected","who":"author","rules":["a","c"]}]}`},
++		{"one of two approvals", []Requirement{unsatisfied("a", func(r *Requirement) { r.Approvals.Required, r.Approvals.Counted = 2, 1 })},
++			`{"who":"person","reasons":[{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}]}`},
++		{"two rules that block", []Requirement{
++			unsatisfied("a", func(r *Requirement) { r.Block = true }), unsatisfied("b", func(r *Requirement) { r.Block = true })},
++			`{"who":"person","reasons":[{"kind":"blocked","who":"person","rule":"a"},{"kind":"blocked","who":"person","rule":"b"}]}`},
++		{"two rules that name the same check and agent", []Requirement{unsatisfied("a", both), unsatisfied("b", both)},
++			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a","b"]},` +
++				`{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a","b"]}]}`},
++	} {
++		t.Run(tc.name, func(t *testing.T) { wantNext(t, landable(requiring(t, tc.reqs...)), 0, tc.want) })
++	}
++}
++
++func TestNextMove_ReadsARequirementStoredBeforeItShowedRejections(t *testing.T) {
++	stored := func(counted string) change.Change {
++		return landable(func(ch *change.Change) {
++			ch.Landing = change.Landing{Status: change.LandingPending, Requirements: []json.RawMessage{json.RawMessage(
++				`{"rule":"a","paths":[],"approvals":{"required":1,"counted":` + counted + `,"approvers":["owner"]},"checks":[],"block":false,"satisfied":false}`)}}
++		})
++	}
++	wantNext(t, stored("0"), 0, `{"who":"person","reasons":[{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}]}`)
++	// Nothing it shows is missing, so a rejection is all that can hold it.
++	wantNext(t, stored("1"), 0, `{"who":"author","reasons":[{"kind":"rejected","who":"author","rules":["a"]}]}`)
++}
++
++func TestNextMove_ListsWhatHoldsTheChangeOutsideThePolicy(t *testing.T) {
++	cause := func(s string) func(*change.Change) {
++		return func(ch *change.Change) { ch.Landing = change.Landing{Status: change.LandingBlocked, Reason: &s} }
++	}
++	mergeable := func(s string) func(*change.Change) { return func(ch *change.Change) { ch.Mergeable = s } }
++	restack := func(reason *string) func(*change.Change) {
++		return func(ch *change.Change) { ch.NeedsRestack, ch.RestackReason = true, reason }
++	}
++	const land = `,{"kind":"land","who":"ready"}]}`
++	for _, tc := range []struct {
++		name string
++		ch   change.Change
++		want string
++	}{
++		{"nothing to land", landable(cause("nothing_to_land")), `{"who":"author","reasons":[{"kind":"cannot_land","who":"author","cause":"nothing_to_land"}]}`},
++		{"no target", landable(cause("target_not_found")), `{"who":"author","reasons":[{"kind":"cannot_land","who":"author","cause":"target_not_found"}]}`},
++		{"merge commits", landable(cause("merge_commits")), `{"who":"author","reasons":[{"kind":"cannot_land","who":"author","cause":"merge_commits"}]}`},
++		{"unrelated history", landable(cause("unrelated_history")), `{"who":"author","reasons":[{"kind":"cannot_land","who":"author","cause":"unrelated_history"}]}`},
++		{"a conflict", landable(mergeable(change.MergeableConflict)), `{"who":"author","reasons":[{"kind":"conflict","who":"author"}]}`},
++		{"no mergeability yet", landable(mergeable(change.MergeableUnknown)), `{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]}`},
++		{"a restack that conflicted", landable(mergeable(change.MergeableConflict), restack(new(change.RestackConflict))),
++			`{"who":"author","reasons":[{"kind":"conflict","who":"author"},{"kind":"restack","who":"author","cause":"conflict"}]}`},
++		// These two change nothing of whether the change can land.
++		{"no automatic restack", landable(restack(new(change.RestackAutoOff))), `{"who":"author","reasons":[{"kind":"restack","who":"author","cause":"auto_restack_off"}` + land},
++		{"too deep a stack", landable(restack(new(change.RestackTooDeep))), `{"who":"author","reasons":[{"kind":"restack","who":"author","cause":"stack_too_deep"}` + land},
++		{"a restack that waits", landable(mergeable(change.MergeableUnknown), restack(nil)),
++			`{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"},{"kind":"restacking","who":"hub"}]}`},
++	} {
++		t.Run(tc.name, func(t *testing.T) { wantNext(t, tc.ch, 0, tc.want) })
++	}
++}
++
++func TestNextMove_AsksOnlyTheAuthorOfADraft(t *testing.T) {
++	waiting := requiring(t, unsatisfied("a", func(r *Requirement) {
++		r.Checks, r.Approvals.Required = []Check{{"ci", checkPending}}, 1
++	}))
++	draft := landable(waiting, func(ch *change.Change) {
++		ch.State, ch.Mergeable = change.StateDraft, change.MergeableConflict
++		ch.Landing.Status, ch.Landing.Reason = change.LandingBlocked, new(reasonDraft)
++	})
++	wantNext(t, draft, 3, `{"who":"author","reasons":[{"kind":"draft","who":"author"},{"kind":"conflict","who":"author"}]}`)
++}
+diff --git a/internal/policy/reevaluate_test.go b/internal/policy/reevaluate_test.go
+index 296c5030..4fcade8d 100644
+--- a/internal/policy/reevaluate_test.go
++++ b/internal/policy/reevaluate_test.go
+@@ -95,7 +95,7 @@ func TestPutPolicy_ReevaluatesEveryDraftAndOpenChangeAndLeavesClosedOnes(t *test
+ 	asDraft := func(in *change.OpenInput) { in.Draft = true }
+ 	pendingChecks := []any{map[string]any{"name": "test", "status": "pending"}, map[string]any{"name": "billing-e2e", "status": "pending"}}
+ 	billing := map[string]any{"block": false, "checks": pendingChecks,
+-		"approvals": map[string]any{"required": 1.0, "counted": 0.0, "approvers": []any{"owner", "user:dana"}}}
++		"approvals": map[string]any{"required": 1.0, "counted": 0.0, "approvers": []any{"owner", "user:dana"}, "rejected": false}}
+ 	rows := []struct {
+ 		name, branch, path string
+ 		adjust             []func(*change.OpenInput)

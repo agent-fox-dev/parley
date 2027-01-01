@@ -96,7 +96,7 @@ func trusting(t *testing.T, env []string, cert []byte) []string {
 		}
 	}
 	bundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
-	if err := os.WriteFile(bundle, append(slices.Clone(pems), cert...), 0o600); err != nil {
+	if err := os.WriteFile(bundle, gitrepotest.AddCert(pems, cert), 0o600); err != nil {
 		t.Errorf("write the certificates git trusts: %v", err)
 	}
 	return append(slices.Clone(env), "GIT_SSL_CAINFO="+bundle)

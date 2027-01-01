@@ -153,6 +153,35 @@ func (o *Origin) URL() string { return o.srv.URL + "/" + o.repoPath }
 // trusts through GIT_SSL_CAINFO.
 func (o *Origin) CAFile() string { return o.caFile }
 
+// CABundle writes a PEM file of the certificates of the origins, which makes
+// git trust all of them through GIT_SSL_CAINFO, and returns its path.
+func CABundle(t testing.TB, origins ...*Origin) string {
+	t.Helper()
+	var bundle []byte
+	for _, o := range origins {
+		cert, err := os.ReadFile(o.caFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle = AddCert(bundle, cert)
+	}
+	file := filepath.Join(t.TempDir(), "ca-bundle.pem")
+	if err := os.WriteFile(file, bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// AddCert is the PEM bundle with cert after it, unless the bundle holds cert
+// already: httptest gives every server the same certificate, and some TLS
+// libraries refuse a bundle that repeats one.
+func AddCert(bundle, cert []byte) []byte {
+	if bytes.Contains(bundle, cert) {
+		return bundle
+	}
+	return append(bundle, cert...)
+}
+
 // Env are the variables, as NAME=value, that make git trust the origin.
 func (o *Origin) Env() []string { return []string{"GIT_SSL_CAINFO=" + o.caFile} }
 

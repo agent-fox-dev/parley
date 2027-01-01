@@ -48,12 +48,11 @@ func (c *Component) getChange(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	q := c.deps.Store.Main()
-	ch, err := c.changeOf(r, q)
+	ch, err := c.answered(r.Context(), func(q Querier) (Change, error) { return c.changeOf(r, q) })
 	if err != nil {
 		return err
 	}
-	members, err := c.expand(r.Context(), q, ch, names)
+	members, err := c.expand(r.Context(), c.deps.Store.Main(), ch, names)
 	if err != nil {
 		return err
 	}
@@ -143,7 +142,9 @@ func (c *Component) byCommit(w http.ResponseWriter, r *http.Request) error {
 	if !found || cc.WorkspaceSlug != slug {
 		return &notFound{server.NewError("change_not_found", http.StatusNotFound, "no change of "+slug+" has the commit "+sha)}
 	}
-	ch, err := readChange(r.Context(), q, cc.WorkspaceSlug, cc.Number)
+	ch, err := c.answered(r.Context(), func(q Querier) (Change, error) {
+		return readChange(r.Context(), q, cc.WorkspaceSlug, cc.Number)
+	})
 	if err != nil {
 		return err
 	}

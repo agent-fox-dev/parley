@@ -77,7 +77,8 @@ func TestEdit_StoresTheNamedMembersAndKeepsTheOthers(t *testing.T) {
 		{"20 distinct labels", map[string]any{"labels": labels(20)}, map[string]any{"labels": labels(20)}},
 		{"a label of 63 characters", map[string]any{"labels": []string{long}}, map[string]any{"labels": []string{long}}},
 		{"the title and the labels", map[string]any{"title": "T3", "labels": []string{"x"}}, map[string]any{"title": "T3", "labels": []string{"x"}}},
-		{"auto_land", map[string]any{"auto_land": true}, map[string]any{"auto_land": true}},
+		{"auto_land", map[string]any{"auto_land": true}, map[string]any{"auto_land": true,
+			"next": map[string]any{"who": "hub", "reasons": []any{map[string]any{"kind": "auto_land", "who": "hub"}}}}},
 		{"an unknown member besides", map[string]any{"title": "T4", "foo": 1}, map[string]any{"title": "T4"}},
 	} {
 		before, _ := w.change(t, n)

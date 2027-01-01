@@ -56,7 +56,7 @@ type WorkspaceReader interface {
 
 // Changes is what the policy reads and writes of the change records, which
 // the change component keeps: the numbers of a workspace's draft and open
-// changes, a change, its versions with the credential that created each,
+// changes, a change, the change with its next move, its versions with the credential that created each,
 // one of its versions alone (found is false for a version it does not
 // have), the cause it cannot land for whatever the policy requires, its
 // landing,
@@ -65,12 +65,17 @@ type WorkspaceReader interface {
 type Changes interface {
 	DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error)
 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
+	WithNext(ctx context.Context, q change.Querier, ch change.Change) (change.Change, error)
 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
 	ReadVersion(ctx context.Context, q change.Querier, workspace string, number, version int64) (change.Version, bool, error)
 	LandingCause(ctx context.Context, q change.Querier, ch change.Change) (*string, error)
 	SetLanding(ctx context.Context, tx *sql.Tx, workspace string, number int64, l change.Landing) error
 	AnnounceLandable(ctx context.Context, tx *sql.Tx, workspace string, number int64) error
 }
+
+// LandByAuthor answers, through q, the effective setting land.by_author of
+// the workspace slug: whether the author of a change may land it.
+type LandByAuthor func(ctx context.Context, q Querier, slug string) (bool, error)
 
 // Repos opens the repository of the workspace slug.
 type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)

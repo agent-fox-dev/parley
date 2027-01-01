@@ -107,9 +107,12 @@ func TestFacts_ACountedRejectKeepsTheRequirementUnsatisfied(t *testing.T) {
 		}
 		id := w.give(t, n, w.melKey, rejects)["id"].(string)
 		l := w.landing(t, n)
-		if r := only(l); l["status"] != change.LandingPending || r["satisfied"] != false || r["approvals"].(map[string]any)["counted"] != 1.0 {
-			t.Fatalf("landing after mel rejected = %v, want pending, unsatisfied with 1 counted", l)
+		if r := only(l); l["status"] != change.LandingPending || r["satisfied"] != false || r["approvals"].(map[string]any)["counted"] != 1.0 ||
+			r["approvals"].(map[string]any)["rejected"] != true {
+			t.Fatalf("landing after mel rejected = %v, want pending, unsatisfied with 1 counted and a rejection", l)
 		}
+		w.checked(t, "api", n)
+		w.wantNextOf(t, n, "author", "rejected")
 		return n, id
 	}
 	for i, out := range []struct {
@@ -136,8 +139,8 @@ func TestFacts_ACountedRejectKeepsTheRequirementUnsatisfied(t *testing.T) {
 			branch := "out" + strconv.Itoa(i)
 			n, reject := rejected(t, branch)
 			out.way(t, n, reject, branch)
-			if l := w.landing(t, n); l["status"] != change.LandingReady {
-				t.Errorf("landing = %v, want ready", l)
+			if l := w.landing(t, n); l["status"] != change.LandingReady || only(l)["approvals"].(map[string]any)["rejected"] != false {
+				t.Errorf("landing = %v, want ready without a rejection", l)
 			}
 		})
 	}

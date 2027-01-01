@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -371,18 +370,7 @@ func TestMaintenance_TheMarkerAdmitsOneOperationPerWorkspaceAtATime(t *testing.T
 // trusts the certificate of each.
 func withGitOrigins(t *testing.T, origins ...*gitrepotest.Origin) option {
 	t.Helper()
-	var bundle []byte
-	for _, o := range origins {
-		pem, err := os.ReadFile(o.CAFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		bundle = append(bundle, pem...)
-	}
-	file := filepath.Join(t.TempDir(), "origins.pem")
-	if err := os.WriteFile(file, bundle, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	file := gitrepotest.CABundle(t, origins...)
 	return func(c *hubtest.Config, w *world) {
 		withGitOrigin(origins[0])(c, w)
 		c.Env["GIT_SSL_CAINFO"] = file

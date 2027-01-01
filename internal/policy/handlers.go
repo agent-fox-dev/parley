@@ -54,6 +54,10 @@ func (c *Component) Routes() []server.Route {
 		// for, and no access decision.
 		Method: http.MethodGet, Pattern: "/user/review-requests", Scope: "changes:read",
 		Marks: map[string]string{identity.MarkNeedsUser: "true"}, Handler: c.listReviewRequests,
+	}, {
+		// As the route above, for everybody a change can wait for.
+		Method: http.MethodGet, Pattern: "/user/inbox", Scope: "changes:read",
+		Marks: map[string]string{identity.MarkNeedsUser: "true"}, Handler: c.listInbox,
 	}}, slices.Concat(c.approvalRoutes(), c.checkRoutes())...)
 }
 

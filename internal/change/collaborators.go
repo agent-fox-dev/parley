@@ -208,6 +208,7 @@ type collaborators struct {
 	// versions judges the version of a manual restack.
 	versions VersionGuard
 	landings LandingObserver
+	next     NextMover
 }
 
 func (c *Component) collaborators() collaborators {

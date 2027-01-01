@@ -15,7 +15,7 @@ import (
 // mcpDefaultGroups is the selection of parley mcp when --groups is not
 // given: the commands an agent uses, and of workspace only the reading
 // ones, so that an agent neither archives nor deletes a workspace.
-const mcpDefaultGroups = "activity,change,claim,fork,land,sandbox,scm,workspace:read"
+const mcpDefaultGroups = "activity,change,claim,fork,inbox,land,sandbox,scm,workspace:read"
 
 // maxMCPTools is the most tools one session serves. Each tool is declared
 // to the model, and code mode declares each again as a function, so a

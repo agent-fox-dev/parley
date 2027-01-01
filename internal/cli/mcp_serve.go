@@ -33,9 +33,9 @@ func mcpInstructions(s mcpSettings) string {
 	text := "These tools are the commands of the parley CLI, run against the Parley hub with this session's credential."
 	switch {
 	case s.workspace != "" && s.sandbox != "":
-		text += fmt.Sprintf(" A tool that takes a workspace works on %s when given none, and the file, search and shell tools work in its sandbox %s.", s.workspace, s.sandbox)
+		text += fmt.Sprintf(" A tool that takes a workspace works on %s when given none, but inbox on every workspace, and the file, search and shell tools work in its sandbox %s.", s.workspace, s.sandbox)
 	case s.workspace != "":
-		text += fmt.Sprintf(" A tool that takes a workspace works on %s when given none.", s.workspace)
+		text += fmt.Sprintf(" A tool that takes a workspace works on %s when given none, but inbox on every workspace.", s.workspace)
 	}
 	if !s.noCodeMode {
 		text += " Use code_mode to chain several tool calls in one script."

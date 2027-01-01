@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,18 +37,7 @@ func startCarryPatchHubWith(t *testing.T, origin, up *gitrepotest.Origin, now fu
 // its TOML added to the hub's config.toml.
 func startCarryPatchHubConfig(t *testing.T, origin, up *gitrepotest.Origin, cfg hubtest.Config) *workspaceHub {
 	t.Helper()
-	var bundle []byte
-	for _, o := range []*gitrepotest.Origin{origin, up} {
-		b, err := os.ReadFile(o.CAFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		bundle = append(bundle, b...)
-	}
-	caFile := filepath.Join(t.TempDir(), "ca-bundle.pem")
-	if err := os.WriteFile(caFile, bundle, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	caFile := gitrepotest.CABundle(t, origin, up)
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)

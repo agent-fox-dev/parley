@@ -163,18 +163,7 @@ func startFixture(t *testing.T, o fixtureOptions, edit ...func(w *workspace.Work
 		u1 = up.Branch("main", gitrepotest.Commit(t, up.Dir(), "U1", files))
 	}
 	origin := gitrepotest.SmartOrigin(t)
-	bundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
-	var pems []byte
-	for _, o := range []*gitrepotest.Origin{up, origin} {
-		b, err := os.ReadFile(o.CAFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		pems = append(pems, b...)
-	}
-	if err := os.WriteFile(bundle, pems, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bundle := gitrepotest.CABundle(t, up, origin)
 	f := &rebuildFixture{
 		addHub:   &addHub{readHub: &readHub{}, clock: hubtest.NewClock(time.Now().UTC().Truncate(time.Second))},
 		slug:     "acme",

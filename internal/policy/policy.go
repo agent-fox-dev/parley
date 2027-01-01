@@ -19,6 +19,9 @@ type Deps struct {
 	Events EventWriter
 	// Changes reads the changes and stores their landings.
 	Changes Changes
+	// LandByAuthor answers whether the authors of a workspace's changes may
+	// land them.
+	LandByAuthor LandByAuthor
 	// Repos opens the repositories the files of a change are read in.
 	Repos Repos
 	// Readable answers the workspaces a caller can read, cut down to its

@@ -88,6 +88,7 @@ func newChangeCommand() *cobra.Command {
 				{name: "path", param: "path", usage: "only the changes that touch a path matching this glob"},
 				{name: "mergeable", param: "mergeable", usage: "only the changes whose mergeable is this: clean, conflict or unknown"},
 				{name: "landing-status", param: "landing_status", usage: "only the changes whose landing status is this: ready, pending or blocked"},
+				{name: "next", param: "next", kind: listFlag, oneOf: changeParties, usage: "only the draft and open changes that wait for this party: " + strings.Join(changeParties, ", ") + "; repeatable"},
 				{name: "stack-of", param: "stack_of", usage: "the stack of the change with this number, bottom first, in every state"},
 				limitFlag, cursorFlag,
 			},
@@ -737,3 +738,7 @@ func isPositiveNumber(s string) bool {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return err == nil && n > 0
 }
+
+// changeParties are the parties a change can wait for, as its next names
+// them.
+var changeParties = []string{"author", "runner", "reviewer", "person", "hub", "ready"}

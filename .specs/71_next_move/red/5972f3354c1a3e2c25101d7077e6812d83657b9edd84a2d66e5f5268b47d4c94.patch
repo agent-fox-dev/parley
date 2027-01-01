@@ -1,0 +1,884 @@
+diff --git a/internal/access/guard_test.go b/internal/access/guard_test.go
+index d1077b80..1b11ed70 100644
+--- a/internal/access/guard_test.go
++++ b/internal/access/guard_test.go
+@@ -84,6 +84,7 @@ var allowlist = []route{
+ 	{http.MethodPost, "/sessions/:id/usage", "/sessions/s1/usage"},
+ 	{http.MethodGet, "/sessions/:id/usage", "/sessions/s1/usage"},
+ 	{http.MethodGet, "/user/review-requests", "/user/review-requests"},
++	{http.MethodGet, "/user/inbox", "/user/inbox"},
+ }
+ 
+ // cred is a stored PAT: its value, its token_id, the workspace it is bound
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index 1dab2b5c..2a98b938 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -23,8 +23,8 @@ const policyHook = "policy"
+ // binding and access the shared checks decide, and the component, bound in
+ // a start hook to the store, to the workspace records, to the users of the
+ // identity records and the assignments of agents, to the event component,
+-// to the change component, to the workspaces' repositories, to the access
+-// rule's readable sets, to the hub's clock and to its logger. Its evidence
++// to the change component, to the workspaces' repositories, to the setting
++// that lets authors land their changes, to the access rule's readable sets, to the hub's clock and to its logger. Its evidence
+ // source is its own facts, the verdicts and check results it records,
+ // registered in place of the one that reads none; tests register their own
+ // on the instance after it.
+@@ -59,6 +59,10 @@ func composePolicy(c *Composition) {
+ 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
+ 				return git.Open(ctx, c.workspaces.RepoPath(slug))
+ 			},
++			LandByAuthor: func(ctx context.Context, q policy.Querier, slug string) (bool, error) {
++				w, _, err := landWorkspaces{c.workspaces.Settings()}.Workspace(ctx, q, slug)
++				return w.ByAuthor, err
++			},
+ 			Readable: c.access.Readable, Now: rt.Now, Logger: rt.Logger,
+ 		}
+ 		for _, adjust := range c.policyAdjusters {
+diff --git a/internal/policy/approval.go b/internal/policy/approval.go
+index bb52f6af..874ffa8b 100644
+--- a/internal/policy/approval.go
++++ b/internal/policy/approval.go
+@@ -316,17 +316,19 @@ func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []strin
+ 	if v.Version != k.current || len(approvers) == 0 {
+ 		return false, nil
+ 	}
+-	cv := v.counting()
++	cv, pool, err := k.known(ctx, v.counting())
++	return err == nil && counts(cv, approvers, pool, k.creators), err
++}
++
++// known is v with the kind of its user, and the pool of approvers as far as
++// it tells whether that user is among them.
++func (k *counter) known(ctx context.Context, v verdict) (verdict, approverPool, error) {
+ 	var err error
+-	if cv.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
+-		return false, err
++	if v.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
++		return verdict{}, approverPool{}, err
+ 	}
+ 	member, err := k.isMember(ctx, v.UserID)
+-	if err != nil {
+-		return false, err
+-	}
+-	pool := approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}
+-	return counts(cv, approvers, pool, k.creators), nil
++	return v, approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}, err
+ }
+ 
+ // decides reports whether an entry of r's agents takes its status from v:
+diff --git a/internal/policy/inbox.go b/internal/policy/inbox.go
+new file mode 100644
+index 00000000..f11daef1
+--- /dev/null
++++ b/internal/policy/inbox.go
+@@ -0,0 +1,291 @@
++package policy
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"maps"
++	"net/http"
++	"net/url"
++	"slices"
++	"strings"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/server"
++	"github.com/agent-fox-dev/parley/internal/store"
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// The roles a reason is addressed to a caller in.
++const (
++	roleAuthor   = "author"
++	roleReviewer = "reviewer"
++	roleApprover = "approver"
++	roleOwner    = "owner"
++)
++
++// inboxRoles are the roles in the order an entry names them.
++var inboxRoles = []string{roleAuthor, roleReviewer, roleApprover, roleOwner}
++
++// inboxItem is an entry of GET /user/inbox: a change with the reasons
++// addressed to the caller and the roles they are addressed in. Who is the
++// change's own, and Now whether one of the reasons has it: whether it is
++// the caller's move already.
++type inboxItem struct {
++	Workspace string          `json:"workspace"`
++	Number    int64           `json:"number"`
++	Ref       string          `json:"ref"`
++	Title     string          `json:"title"`
++	Version   int64           `json:"version"`
++	HeadSHA   string          `json:"head_sha"`
++	Author    change.Actor    `json:"author"`
++	SessionID *string         `json:"session_id"`
++	As        []string        `json:"as"`
++	Who       string          `json:"who"`
++	Now       bool            `json:"now"`
++	Reasons   []change.Reason `json:"reasons"`
++
++	// recorded is the instant the current version was recorded, which the
++	// list is ordered by and the entry does not show.
++	recorded int64
++}
++
++func (i inboxItem) position() recordedPosition {
++	return recordedPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
++}
++
++// inboxQuery is what the inbox is narrowed to: the reasons of roles, and
++// the changes of a workspace, of a session and from a source workspace, ""
++// for any, and the entries that are the caller's move already.
++type inboxQuery struct {
++	roles                      []string
++	workspace, session, source string
++	now                        bool
++}
++
++// readInboxQuery reads the filters of the route.
++func readInboxQuery(q url.Values) (inboxQuery, error) {
++	iq := inboxQuery{roles: inboxRoles, workspace: q.Get("workspace"), session: strings.ToLower(q.Get("session_id"))}
++	if as := q["as"]; len(as) > 0 {
++		for _, role := range as {
++			if !slices.Contains(inboxRoles, role) {
++				return inboxQuery{}, server.InvalidRequest(fmt.Sprintf("as takes %s; %q is none of them", strings.Join(inboxRoles, ", "), role))
++			}
++		}
++		iq.roles = as
++	}
++	var err error
++	iq.now, err = server.BoolParam(q, "now", false)
++	return iq, err
++}
++
++// listInbox answers GET /user/inbox: a page of the draft and open changes
++// that have a reason addressed to the caller, in the order of the review
++// requests, the one whose current version was recorded first at the head.
++func (c *Component) listInbox(w http.ResponseWriter, r *http.Request) error {
++	page, err := readRecordedPage(r)
++	if err != nil {
++		return err
++	}
++	iq, err := readInboxQuery(r.URL.Query())
++	if err != nil {
++		return err
++	}
++	items, err := c.inboxOf(r, iq)
++	if err != nil {
++		return err
++	}
++	return writeRecordedPage(w, page, items)
++}
++
++// inboxOf are the entries of the caller of r that iq lets through, in no
++// order, read from one snapshot of the store: a change or a workspace
++// deleted while it reads is listed whole or not at all. An archived
++// workspace is left out, since nothing can be done there.
++func (c *Component) inboxOf(r *http.Request, iq inboxQuery) ([]inboxItem, error) {
++	ctx := r.Context()
++	p, ok := identity.PrincipalOf(ctx)
++	if !ok || p.User == nil {
++		return nil, server.Internal("the inbox found no user")
++	}
++	var items []inboxItem
++	err := store.ReadTx(ctx, c.deps.Store.Main(), func(q *sql.Tx) error {
++		slugs, iq, err := c.inboxWorkspaces(r, q, iq)
++		if err != nil {
++			return err
++		}
++		var assigned []string
++		if p.User.Kind == identity.KindAgent {
++			if assigned, err = access.StoreAssignments(q).AssignedSlugs(ctx, p.User.ID); err != nil {
++				return err
++			}
++		}
++		for _, slug := range slugs {
++			ws, found, err := c.deps.Workspaces.Workspace(ctx, q, slug)
++			if err != nil {
++				return err
++			}
++			if !found || ws.Status == string(workspace.StatusArchived) {
++				continue
++			}
++			k, err := counterOf(ctx, q, slug, 0, nil, nil)
++			if err != nil {
++				return err
++			}
++			byAuthor, err := c.deps.LandByAuthor(ctx, q, slug)
++			if err != nil {
++				return err
++			}
++			reader := inboxReader{c: c, q: q, query: iq, user: *p.User, counter: k,
++				owns: k.owner == p.User.ID, byAuthor: byAuthor, assigned: slices.Contains(assigned, slug)}
++			numbers, err := c.deps.Changes.DraftAndOpen(ctx, q, slug)
++			if err != nil {
++				return err
++			}
++			for _, number := range numbers {
++				item, addressed, err := reader.item(ctx, slug, number)
++				if err != nil {
++					return err
++				}
++				if addressed {
++					items = append(items, item)
++				}
++			}
++		}
++		return nil
++	})
++	return items, err
++}
++
++// inboxWorkspaces are the workspaces whose changes the caller of r is
++// shown, and iq narrowed to what its token may see: those the caller can
++// read, which for a token bound to a repository are those its binding
++// covers. One bound to a task fork is shown the changes it contributes to
++// the fork's parent, as their author: the token is the fork's, whatever
++// else its user is to the parent.
++func (c *Component) inboxWorkspaces(r *http.Request, q *sql.Tx, iq inboxQuery) ([]string, inboxQuery, error) {
++	ctx := r.Context()
++	caller, ok := server.CallerOf(ctx)
++	if !ok {
++		return nil, iq, server.Internal("the inbox found no caller")
++	}
++	reads := access.CallerFrom(caller)
++	var parent string
++	if b, bound := access.BindingOf(r); bound {
++		rec, _, err := access.RecordBySlug(ctx, q, b.Workspace)
++		if err != nil {
++			return nil, iq, err
++		}
++		if rec.Kind == access.KindFork {
++			parent, iq.source = rec.ParentSlug, rec.Slug
++			iq.roles = slices.DeleteFunc(slices.Clone(iq.roles), func(role string) bool { return role != roleAuthor })
++			reads = access.Caller{UserID: caller.UserID}
++		}
++	}
++	readable, err := c.deps.Readable(ctx, reads)
++	if err != nil {
++		return nil, iq, err
++	}
++	slugs := slices.Sorted(maps.Keys(readable.Entries))
++	return slices.DeleteFunc(slugs, func(slug string) bool {
++		return iq.source != "" && slug != parent || iq.workspace != "" && slug != iq.workspace
++	}), iq, nil
++}
++
++// inboxReader decides what of the changes of one workspace is addressed to
++// user, reading through q.
++type inboxReader struct {
++	c     *Component
++	q     *sql.Tx
++	query inboxQuery
++	user  identity.User
++	// counter knows who the approver forms of the workspace name.
++	counter *counter
++	// owns is whether the user owns the workspace, byAuthor its effective
++	// land.by_author, and assigned whether the user is an agent assigned to
++	// it.
++	owns, byAuthor, assigned bool
++}
++
++// item is the entry of the change number of the workspace slug, and
++// whether it has a reason the query keeps.
++func (i inboxReader) item(ctx context.Context, slug string, number int64) (inboxItem, bool, error) {
++	changes := i.c.deps.Changes
++	ch, err := changes.ReadChange(ctx, i.q, slug, number)
++	if err != nil {
++		return inboxItem{}, false, err
++	}
++	if i.query.source != "" && ch.Source.WorkspaceSlug != i.query.source ||
++		i.query.session != "" && !slices.Contains(ch.Sessions, i.query.session) {
++		return inboxItem{}, false, nil
++	}
++	if ch, err = changes.WithNext(ctx, i.q, ch); err != nil || ch.Next == nil {
++		return inboxItem{}, false, err
++	}
++	item := inboxItem{
++		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Title: ch.Title, Version: ch.Version, HeadSHA: ch.HeadSHA,
++		Author: ch.Author, SessionID: ch.SessionID, As: []string{}, Who: ch.Next.Who,
++	}
++	as := map[string]bool{}
++	for _, reason := range ch.Next.Reasons {
++		kept := false
++		for _, role := range i.query.roles {
++			addressed, err := i.addressed(ctx, ch, reason, role)
++			if err != nil {
++				return inboxItem{}, false, err
++			}
++			if addressed {
++				kept, as[role] = true, true
++			}
++		}
++		if kept {
++			item.Reasons = append(item.Reasons, reason)
++			item.Now = item.Now || reason.Who == ch.Next.Who
++		}
++	}
++	if len(item.Reasons) == 0 || i.query.now && !item.Now {
++		return inboxItem{}, false, nil
++	}
++	for _, role := range inboxRoles {
++		if as[role] {
++			item.As = append(item.As, role)
++		}
++	}
++	item.recorded, err = i.c.recordedAt(ctx, i.q, ch)
++	return item, err == nil, err
++}
++
++// addressed reports whether the reason of the change ch is addressed to the
++// user in role.
++func (i inboxReader) addressed(ctx context.Context, ch change.Change, reason change.Reason, role string) (bool, error) {
++	switch role {
++	case roleAuthor:
++		return ch.Author.ActorID != nil && *ch.Author.ActorID == i.user.ID &&
++			(reason.Who == change.WhoAuthor || reason.Kind == reasonLand && (i.owns || i.byAuthor)), nil
++	case roleReviewer:
++		return i.assigned && reason.Kind == reasonVerdict && reason.Agent == i.user.Username, nil
++	case roleApprover:
++		if reason.Kind != reasonApproval {
++			return false, nil
++		}
++		return i.owesApproval(ctx, ch, reason.Approvers)
++	case roleOwner:
++		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonLand && !i.byAuthor), nil
++	}
++	return false, nil
++}
++
++// owesApproval reports whether the user is among approvers, by the rule
++// that counts verdicts, and has not approved the change's current version.
++func (i inboxReader) owesApproval(ctx context.Context, ch change.Change, approvers []string) (bool, error) {
++	v, pool, err := i.counter.known(ctx, verdict{UserID: i.user.ID, Username: i.user.Username})
++	if err != nil || !isApprover(v, approvers, pool) {
++		return false, err
++	}
++	given, err := readVerdicts(ctx, i.q, ch.WorkspaceSlug, ch.Number, verdictFilter{Version: ch.Version})
++	return !slices.ContainsFunc(given, func(v storedVerdict) bool {
++		return v.UserID == i.user.ID && v.Verdict == verdictApprove
++	}), err
++}
+diff --git a/internal/policy/inbox_test.go b/internal/policy/inbox_test.go
+new file mode 100644
+index 00000000..b4ef839b
+--- /dev/null
++++ b/internal/policy/inbox_test.go
+@@ -0,0 +1,343 @@
++package policy_test
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/url"
++	"reflect"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/identity"
++)
++
++// inboxPath is the route of what has a reason addressed to the caller.
++const inboxPath = "/api/v1/user/inbox"
++
++// inboxPolicy has one rule for each way a change waits, by directory.
++const inboxPolicy = `{"rules": [
++	{"name": "ci", "paths": ["ci/**"], "require": {"checks": ["ci"]}},
++	{"name": "own", "paths": ["own/**"], "require": {"approvals": 1, "approvers": ["owner"]}},
++	{"name": "member", "paths": ["member/**"], "require": {"approvals": 1, "approvers": ["member"]}},
++	{"name": "named", "paths": ["named/**"], "require": {"approvals": 1, "approvers": ["user:mel"]}},
++	{"name": "two", "paths": ["two/**"], "require": {"approvals": 2, "approvers": ["owner", "member"]}},
++	{"name": "sec", "paths": ["sec/**"], "require": {"agents": ["sec"]}},
++	{"name": "block", "paths": ["block/**"], "require": {"block": true}}
++]}`
++
++// ciAndOwner asks a check below ci and the owner's approval below own.
++const ciAndOwner = `{"rules": [
++	{"name": "ci", "paths": ["ci/**"], "require": {"checks": ["ci"]}},
++	{"name": "own", "paths": ["own/**"], "require": {"approvals": 1, "approvers": ["owner"]}}
++]}`
++
++// inboxEntry is an entry of GET /user/inbox.
++type inboxEntry struct {
++	Workspace string           `json:"workspace"`
++	Number    int64            `json:"number"`
++	As        []string         `json:"as"`
++	Who       string           `json:"who"`
++	Now       bool             `json:"now"`
++	Reasons   []map[string]any `json:"reasons"`
++}
++
++// String is the entry in one line: its workspace, roles, whether it is the
++// caller's move now, and the kinds of its reasons.
++func (e inboxEntry) String() string {
++	when := "later"
++	if e.Now {
++		when = "now"
++	}
++	var kinds []string
++	for _, r := range e.Reasons {
++		kinds = append(kinds, r["kind"].(string))
++	}
++	return strings.Join([]string{e.Workspace, strings.Join(e.As, ","), when, strings.Join(kinds, ",")}, " ")
++}
++
++// inbox reads, with credential, the page of the inbox that query ("" for
++// none) selects, and returns its entries and its next cursor, "" for none.
++func (w *world) inbox(t *testing.T, credential, query string) ([]inboxEntry, string) {
++	t.Helper()
++	status, body := w.Call(t, http.MethodGet, inboxPath+"?"+query, credential, nil)
++	var page struct {
++		Items      []inboxEntry `json:"items"`
++		NextCursor *string      `json:"next_cursor"`
++	}
++	if status != http.StatusOK || json.Unmarshal(body, &page) != nil || page.Items == nil {
++		t.Fatalf("GET %s?%s = %d %s, want 200 with a page", inboxPath, query, status, body)
++	}
++	if page.NextCursor == nil {
++		return page.Items, ""
++	}
++	return page.Items, *page.NextCursor
++}
++
++// wantInbox reports an error unless the inbox of credential, narrowed by
++// query, holds the changes of want, by number, each as its line.
++func (w *world) wantInbox(t *testing.T, when, credential, query string, want map[int64]string) {
++	t.Helper()
++	entries, _ := w.inbox(t, credential, query)
++	got := map[int64]string{}
++	for _, e := range entries {
++		got[e.Number] = e.String()
++	}
++	if len(entries) != len(want) || !reflect.DeepEqual(got, want) {
++		t.Errorf("%s, the inbox (%s) is %v, want %v", when, query, got, want)
++	}
++}
++
++// byMel makes the change mel's, from their task fork of api.
++func (w *world) byMel(in *change.OpenInput) {
++	in.SourceWorkspace = "api--m1"
++	in.Caller = change.Caller{UserID: w.mel, Username: "mel", Credential: change.Credential{Type: change.CredentialAPIKey, ID: "k2"}}
++}
++
++// openChecked opens a change of api that adds the file path, from a branch
++// of its name, and waits until its mergeability is known.
++func (w *world) openChecked(t *testing.T, path string, adjust ...func(*change.OpenInput)) int64 {
++	t.Helper()
++	n := w.openTouching(t, strings.ReplaceAll(path, "/", "-"), path, adjust...)
++	w.checked(t, "api", n)
++	return n
++}
++
++// landByAuthor sets land.by_author of api.
++func (w *world) landByAuthor(t *testing.T, on bool) {
++	t.Helper()
++	body := map[string]any{"settings": map[string]any{"land.by_author": on}}
++	if status, answer := w.Call(t, http.MethodPatch, "/api/v1/workspaces/api", w.danaKey, body); status != http.StatusOK {
++		t.Fatalf("PATCH the settings of api = %d %s, want 200", status, answer)
++	}
++}
++
++func TestInbox_AddressesEachReasonToWhoCanActOnIt(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	w.putPolicy(t, inboxPolicy)
++	failed := w.openChecked(t, "ci/failed", w.byMel)
++	w.report(t, failed, "ci", map[string]any{"status": "failed"})
++	free := w.openChecked(t, "free", w.byMel)
++	own := w.openChecked(t, "own/a", w.byMel)
++	member := w.openChecked(t, "member/a")
++	named := w.openChecked(t, "named/a")
++	two := w.openChecked(t, "two/a")
++	w.give(t, two, w.danaKey, approves)
++	review := w.openChecked(t, "sec/a", w.byMel)
++	blocked := w.openChecked(t, "block/a", w.byMel)
++	// A check that has not reported comes before the person.
++	later := w.openIn(t, "api", "api--m1", "later", map[string]string{"ci/l": "l\n", "own/l": "l\n"}, w.byMel)
++	w.checked(t, "api", later)
++
++	w.wantInbox(t, "for the member", w.melKey, "", map[int64]string{
++		failed: "api author now check_failed", free: "api author now land",
++		member: "api approver now approval", named: "api approver now approval", two: "api approver now approval"})
++	dana := map[int64]string{
++		own: "api approver now approval", member: "api approver now approval", blocked: "api owner now blocked", later: "api approver later approval"}
++	w.wantInbox(t, "for the owner", w.danaKey, "", dana)
++	w.wantInbox(t, "for the agent", sec, "", map[int64]string{review: "api reviewer now verdict"})
++	w.wantInbox(t, "for who reads nothing", w.ozKey, "", map[int64]string{})
++
++	w.landByAuthor(t, false)
++	mine := w.openChecked(t, "mine")
++	dana[free], dana[mine] = "api owner now land", "api author,owner now land"
++	w.wantInbox(t, "with land.by_author off, for the owner", w.danaKey, "", dana)
++	w.wantInbox(t, "with land.by_author off, for the author", w.melKey, "as=author", map[int64]string{failed: "api author now check_failed"})
++
++	w.give(t, own, w.danaKey, approves)
++	dana[own] = "api owner now land"
++	w.wantInbox(t, "once the owner approved", w.danaKey, "", dana)
++
++	w.remove(t, agentsPath("api", "sec"), w.danaKey)
++	w.wantInbox(t, "once the agent is not assigned", sec, "", map[int64]string{})
++
++	if status, body := w.Call(t, http.MethodPost, "/api/v1/workspaces/api/archive", w.danaKey, nil); status != http.StatusOK {
++		t.Fatalf("archive api = %d %s, want 200", status, body)
++	}
++	w.wantInbox(t, "once the workspace is archived", w.danaKey, "", map[int64]string{})
++}
++
++func TestInbox_ShowsTheChangeWithItsReasons(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, ciAndOwner)
++	commit(t, w.api, "work", w.base, map[string]string{"ci/a": "a\n", "own/a": "a\n"})
++	n := w.open(t, "api", "work", func(in *change.OpenInput) { in.Title = new("Work") }).Number
++	w.checked(t, "api", n)
++	w.report(t, n, "ci", map[string]any{"status": "failed"})
++	ch := w.answered(t, "api", n)
++	want := map[string]any{
++		"workspace": "api", "number": float64(n), "ref": ch["ref"], "title": "Work", "version": 1.0, "head_sha": ch["head_sha"],
++		"author": ch["author"], "session_id": nil, "as": []any{"author", "approver"}, "who": "author", "now": true,
++		"reasons": []any{
++			map[string]any{"kind": "check_failed", "who": "author", "name": "ci", "rules": []any{"ci"}},
++			map[string]any{"kind": "approval", "who": "person", "rule": "own", "missing": 1.0, "approvers": []any{"owner"}},
++		},
++	}
++	if got := w.get(t, inboxPath, w.danaKey).json["items"]; !reflect.DeepEqual(got, []any{want}) {
++		t.Errorf("the inbox is\n%v, want\n%v", got, []any{want})
++	}
++}
++
++func TestInbox_KeepsWhatItsFiltersAskFor(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, ciAndOwner)
++	w.putPolicyIn(t, "web", ciAndOwner)
++	session := func(key, slug string) string {
++		status, body := w.Call(t, http.MethodPost, "/api/v1/sessions", key, map[string]any{"workspace_slug": slug})
++		var s struct {
++			ID string `json:"id"`
++		}
++		if json.Unmarshal(body, &s) != nil || s.ID == "" {
++			t.Fatalf("POST /sessions = %d %s, want a session", status, body)
++		}
++		return s.ID
++	}
++	in := func(id string) func(*change.OpenInput) {
++		return func(in *change.OpenInput) { in.SessionID = &id }
++	}
++	danas, mels := session(w.danaKey, "api"), session(w.melKey, "api--m1")
++	// Dana's own change waits for the check and then for dana as the owner.
++	commit(t, w.api, "both", w.base, map[string]string{"ci/a": "a\n", "own/a": "a\n"})
++	both := w.open(t, "api", "both", in(danas)).Number
++	w.checked(t, "api", both)
++	w.report(t, both, "ci", map[string]any{"status": "failed"})
++	later := w.openIn(t, "api", "api--m1", "later", map[string]string{"ci/l": "l\n", "own/l": "l\n"}, w.byMel, in(mels))
++	w.checked(t, "api", later)
++	web := w.openIn(t, "web", "web", "work", map[string]string{"own/w": "w\n"})
++	w.checked(t, "web", web)
++
++	lines := func(entries []inboxEntry) []string {
++		out := []string{}
++		for _, e := range entries {
++			out = append(out, e.String())
++		}
++		return out
++	}
++	const (
++		bothLine, laterLine, webLine = "api author,approver now check_failed,approval", "api approver later approval", "web approver now approval"
++	)
++	for _, tc := range []struct {
++		query string
++		want  []string
++	}{
++		{"", []string{bothLine, laterLine, webLine}},
++		{"as=author", []string{"api author now check_failed"}},
++		{"as=approver", []string{"api approver later approval", laterLine, webLine}},
++		{"as=approver&as=author", []string{bothLine, laterLine, webLine}},
++		{"as=reviewer", []string{}},
++		{"workspace=web", []string{webLine}},
++		{"session_id=" + mels, []string{laterLine}},
++		{"now=true", []string{bothLine, webLine}},
++		{"now=false", []string{bothLine, laterLine, webLine}},
++		{"now=true&as=approver", []string{webLine}},
++		{"now=true&workspace=api", []string{bothLine}},
++	} {
++		if got, _ := w.inbox(t, w.danaKey, tc.query); !slices.Equal(lines(got), tc.want) {
++			t.Errorf("the inbox (%s) is %q, want %q", tc.query, lines(got), tc.want)
++		}
++	}
++
++	_, hidden := w.Call(t, http.MethodGet, inboxPath+"?workspace=api", w.ozKey, nil)
++	if _, missing := w.Call(t, http.MethodGet, inboxPath+"?workspace=nosuch", w.ozKey, nil); string(hidden) != string(missing) {
++		t.Errorf("a workspace the caller cannot read is answered %s, one that does not exist %s", hidden, missing)
++	}
++}
++
++func TestInbox_PagesFromTheOldestCurrentVersion(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	type key struct {
++		slug   string
++		number int64
++	}
++	var want []key
++	for i, slug := range []string{"web", "api", "web", "api", "api"} {
++		n := w.openIn(t, slug, slug, string(rune('a'+i)), map[string]string{string(rune('a' + i)): "x\n"})
++		w.checked(t, slug, n)
++		want = append(want, key{slug, n})
++	}
++	// A new version makes the first change the last.
++	head := commit(t, w.api, "b", "b", map[string]string{"b": "again\n"})
++	w.record(t, "b", head, change.KindCommit, w.danaCaller())
++	w.checked(t, "api", want[1].number)
++	want = []key{want[0], want[2], want[3], want[4], want[1]}
++
++	var got []key
++	var sizes []int
++	for cursor := ""; len(sizes) < 5; {
++		page, next := w.inbox(t, w.danaKey, "limit=2"+cursor)
++		sizes = append(sizes, len(page))
++		for _, e := range page {
++			got = append(got, key{e.Workspace, e.Number})
++		}
++		if next == "" {
++			break
++		}
++		cursor = "&cursor=" + url.QueryEscape(next)
++	}
++	if !slices.Equal(got, want) || !slices.Equal(sizes, []int{2, 2, 1}) {
++		t.Errorf("the pages hold %v in sizes %v, want %v in 2, 2 and 1", got, sizes, want)
++	}
++}
++
++func TestInbox_RefusesWhoHasNoInboxAndWhatItDoesNotTake(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for _, tc := range []struct {
++		name, credential, query string
++		status                  int
++		errorType, message      string
++	}{
++		{"the admin token", w.Token, "", http.StatusForbidden, "forbidden", ""},
++		{"a token that does not read changes", w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"git:read"}}), "",
++			http.StatusForbidden, "insufficient_scope", ""},
++		{"a limit of 0", w.danaKey, "limit=0", http.StatusBadRequest, "invalid_request", ""},
++		{"an unknown cursor", w.danaKey, "cursor=x", http.StatusBadRequest, "invalid_request", ""},
++		{"an unknown role", w.danaKey, "as=author&as=boss", http.StatusBadRequest, "invalid_request", "author, reviewer, approver, owner"},
++		{"an unknown now", w.danaKey, "now=maybe", http.StatusBadRequest, "invalid_request", "true"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := w.get(t, inboxPath+"?"+tc.query, tc.credential)
++			e, _ := r.json["error"].(map[string]any)
++			if message, _ := e["message"].(string); r.status != tc.status || r.errorType() != tc.errorType || !strings.Contains(message, tc.message) {
++				t.Errorf("GET = %d %s, want %d %s naming %q", r.status, r.body, tc.status, tc.errorType, tc.message)
++			}
++		})
++	}
++}
++
++func TestInbox_AnswersABoundTokenWhatItsBindingReaches(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, ciAndOwner)
++	from := func(source string) func(*change.OpenInput) {
++		return func(in *change.OpenInput) { in.SourceWorkspace = source }
++	}
++	api := map[int64]string{}
++	var ofFork int64
++	for _, source := range []string{"api", "api--f1", "api--m1"} {
++		commit(t, w.workspaces.RepoPath(source), source, w.base, map[string]string{"ci/" + source: "x\n", "own/" + source: "x\n"})
++		n := w.open(t, "api", source, from(source)).Number
++		w.checked(t, "api", n)
++		w.report(t, n, "ci", map[string]any{"status": "failed"})
++		api[n] = "api author,approver now check_failed,approval"
++		if source == "api--f1" {
++			ofFork = n
++		}
++	}
++	w.checked(t, "web", w.openIn(t, "web", "web", "work", map[string]string{"free": "x\n"}))
++
++	bound := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:read"}, Workspace: "api"})
++	w.wantInbox(t, "bound to the repository", bound, "", api)
++	w.wantInbox(t, "bound to the repository", bound, "workspace=web", map[int64]string{})
++	fork := map[int64]string{ofFork: "api author now check_failed"}
++	w.wantInbox(t, "bound to the fork", w.danaF1, "", fork)
++	w.wantInbox(t, "bound to the fork", w.danaF1, "workspace=api", fork)
++	w.wantInbox(t, "bound to the fork", w.danaF1, "as=approver", map[int64]string{})
++	w.wantInbox(t, "bound to the fork", w.danaF1, "workspace=web", map[int64]string{})
++}
+diff --git a/internal/policy/policy.go b/internal/policy/policy.go
+index 03e399a2..5167a9fe 100644
+--- a/internal/policy/policy.go
++++ b/internal/policy/policy.go
+@@ -19,6 +19,9 @@ type Deps struct {
+ 	Events EventWriter
+ 	// Changes reads the changes and stores their landings.
+ 	Changes Changes
++	// LandByAuthor answers whether the authors of a workspace's changes may
++	// land them.
++	LandByAuthor LandByAuthor
+ 	// Repos opens the repositories the files of a change are read in.
+ 	Repos Repos
+ 	// Readable answers the workspaces a caller can read, cut down to its
+diff --git a/internal/policy/ports.go b/internal/policy/ports.go
+index e9ff89ac..38905d3b 100644
+--- a/internal/policy/ports.go
++++ b/internal/policy/ports.go
+@@ -56,7 +56,7 @@ type WorkspaceReader interface {
+ 
+ // Changes is what the policy reads and writes of the change records, which
+ // the change component keeps: the numbers of a workspace's draft and open
+-// changes, a change, its versions with the credential that created each,
++// changes, a change, the change with its next move, its versions with the credential that created each,
+ // one of its versions alone (found is false for a version it does not
+ // have), the cause it cannot land for whatever the policy requires, its
+ // landing,
+@@ -65,6 +65,7 @@ type WorkspaceReader interface {
+ type Changes interface {
+ 	DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error)
+ 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
++	WithNext(ctx context.Context, q change.Querier, ch change.Change) (change.Change, error)
+ 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
+ 	ReadVersion(ctx context.Context, q change.Querier, workspace string, number, version int64) (change.Version, bool, error)
+ 	LandingCause(ctx context.Context, q change.Querier, ch change.Change) (*string, error)
+@@ -72,6 +73,10 @@ type Changes interface {
+ 	AnnounceLandable(ctx context.Context, tx *sql.Tx, workspace string, number int64) error
+ }
+ 
++// LandByAuthor answers, through q, the effective setting land.by_author of
++// the workspace slug: whether the author of a change may land it.
++type LandByAuthor func(ctx context.Context, q Querier, slug string) (bool, error)
++
+ // Repos opens the repository of the workspace slug.
+ type Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
+ 
+diff --git a/internal/policy/review_requests.go b/internal/policy/review_requests.go
+index c4563c7c..ac4c0f61 100644
+--- a/internal/policy/review_requests.go
++++ b/internal/policy/review_requests.go
+@@ -165,22 +165,66 @@ type reviewRequestItem struct {
+ 	recorded int64
+ }
+ 
+-// reviewRequestPosition is the place of an entry in the list's order: the
+-// instant its current version was recorded, then its workspace and number.
+-type reviewRequestPosition struct {
++// recordedPosition is the place of a change in a list that begins with the
++// one whose current version was recorded first: that instant, then its
++// workspace and number.
++type recordedPosition struct {
+ 	Recorded  int64  `json:"t"`
+ 	Workspace string `json:"w"`
+ 	Number    int64  `json:"n"`
+ }
+ 
+-func (i reviewRequestItem) position() reviewRequestPosition {
+-	return reviewRequestPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
++func (i reviewRequestItem) position() recordedPosition {
++	return recordedPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
+ }
+ 
+-func (p reviewRequestPosition) compare(o reviewRequestPosition) int {
++func (p recordedPosition) compare(o recordedPosition) int {
+ 	return cmp.Or(cmp.Compare(p.Recorded, o.Recorded), cmp.Compare(p.Workspace, o.Workspace), cmp.Compare(p.Number, o.Number))
+ }
+ 
++// recordedAt is the instant the current version of the change ch, read
++// through q, was recorded.
++func (c *Component) recordedAt(ctx context.Context, q Querier, ch change.Change) (int64, error) {
++	v, found, err := c.deps.Changes.ReadVersion(ctx, q, ch.WorkspaceSlug, ch.Number, ch.Version)
++	if err != nil {
++		return 0, err
++	}
++	if !found {
++		return 0, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
++	}
++	return v.CreatedAt.UnixNano(), nil
++}
++
++// recordedPage is the page a request asks for of a list in the order of
++// recordedPosition, and the place it goes on after, nil for the first.
++type recordedPage struct {
++	page  server.Page
++	after *recordedPosition
++}
++
++// readRecordedPage reads the page r asks for.
++func readRecordedPage(r *http.Request) (recordedPage, error) {
++	page, err := server.ReadPage(r)
++	if err != nil {
++		return recordedPage{}, err
++	}
++	var after recordedPosition
++	resumed, err := page.After(&after)
++	if err != nil || !resumed {
++		return recordedPage{page: page}, err
++	}
++	return recordedPage{page: page, after: &after}, nil
++}
++
++// writeRecordedPage answers the page of items, which are in no order.
++func writeRecordedPage[T interface{ position() recordedPosition }](w http.ResponseWriter, p recordedPage, items []T) error {
++	slices.SortFunc(items, func(a, b T) int { return a.position().compare(b.position()) })
++	if p.after != nil {
++		items = slices.DeleteFunc(items, func(i T) bool { return i.position().compare(*p.after) <= 0 })
++	}
++	return server.WritePage(w, p.page, items, func(i T) any { return i.position() })
++}
++
+ // listReviewRequests answers GET /user/review-requests: a page of the
+ // changes that wait for the caller, the one whose current version was
+ // recorded first at the head, then by workspace and number. It is read
+@@ -195,12 +239,7 @@ func (p reviewRequestPosition) compare(o reviewRequestPosition) int {
+ // workspaces its binding covers. The page is read first, so a bad limit or
+ // cursor is 400 whoever calls.
+ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) error {
+-	page, err := server.ReadPage(r)
+-	if err != nil {
+-		return err
+-	}
+-	var after reviewRequestPosition
+-	resumed, err := page.After(&after)
++	page, err := readRecordedPage(r)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -210,11 +249,7 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
+ 			return err
+ 		}
+ 	}
+-	slices.SortFunc(items, func(a, b reviewRequestItem) int { return a.position().compare(b.position()) })
+-	if resumed {
+-		items = slices.DeleteFunc(items, func(i reviewRequestItem) bool { return i.position().compare(after) <= 0 })
+-	}
+-	return server.WritePage(w, page, items, func(i reviewRequestItem) any { return i.position() })
++	return writeRecordedPage(w, page, items)
+ }
+ 
+ // waitingFor are the entries of the changes that wait for the agent, the
+@@ -288,15 +323,12 @@ func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, num
+ 	if i < 0 {
+ 		return reviewRequestItem{}, false, nil
+ 	}
+-	v, found, err := c.deps.Changes.ReadVersion(ctx, q, slug, number, ch.Version)
++	recorded, err := c.recordedAt(ctx, q, ch)
+ 	if err != nil {
+ 		return reviewRequestItem{}, false, err
+ 	}
+-	if !found {
+-		return reviewRequestItem{}, false, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
+-	}
+ 	return reviewRequestItem{
+ 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
+-		Rules: waiting[i].Rules, recorded: v.CreatedAt.UnixNano(),
++		Rules: waiting[i].Rules, recorded: recorded,
+ 	}, true, nil
+ }
