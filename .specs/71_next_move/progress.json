@@ -3,7 +3,7 @@
   "spec_id": "71",
   "spec_name": "next_move",
   "schema_version": 3,
-  "updated_at": "2027-01-01T09:22:42Z",
+  "updated_at": "2027-01-01T09:25:17Z",
   "activation": {
     "profile": "full",
     "intent_hash": "f70b8828e32cb7763bc647a53afad18442d07c34ada27b5f76dba57097f690f3",
@@ -864,7 +864,48 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "started_from": "6915733fa8bf0decc4329822b30e2d89ee31d1c0",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestInbox_AnAgentIsShownOnlyWhatNeedsItAndTheOwnerTheRest",
+              "passed": {
+                "at": "2027-01-01T09:25:13Z",
+                "tree": "6aa6b37d3898b4e705bde3ae9abb15a34387d63a"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/inbox_test.go",
+              "red": "1fcda6659ca8201fe1da26a428dfce3613048884199534e579357b6ea0521c61"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestInbox_AnApprovalTakesTheChangeOutOfTheInbox",
+              "passed": {
+                "at": "2027-01-01T09:25:13Z",
+                "tree": "6aa6b37d3898b4e705bde3ae9abb15a34387d63a"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/inbox_test.go",
+              "red": "1fcda6659ca8201fe1da26a428dfce3613048884199534e579357b6ea0521c61"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
