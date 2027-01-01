@@ -70,12 +70,32 @@ type Rule struct {
 // AfterLandingRule is a rule for after landing: the branches its Targets
 // match, or the workspace's default branch when Targets is nil, are good
 // while every check of Checks, reported on their commits, passed. It
-// selects no change and asks nothing of one.
+// selects no change and asks nothing of one. With Pause it holds back,
+// while such a branch is broken, the changes into it that touch a file
+// Paths select and Exclude does not.
 type AfterLandingRule struct {
 	Name    string   `json:"name"`
 	Targets []string `json:"targets,omitempty"`
 	Checks  []string `json:"checks"`
+	Pause   bool     `json:"pause"`
+	Paths   []string `json:"paths"`
+	Exclude []string `json:"exclude"`
 }
+
+// UnmarshalJSON reads a stored rule, one stored before a rule could pause
+// as one that does not.
+func (r *AfterLandingRule) UnmarshalJSON(raw []byte) error {
+	type plain AfterLandingRule
+	p := plain{Paths: allPaths(), Exclude: []string{}}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	*r = AfterLandingRule(p)
+	return nil
+}
+
+// allPaths is the Paths of a rule for after landing that names none.
+func allPaths() []string { return []string{"**"} }
 
 // Matches reports whether the rule is about branch in a workspace whose
 // default branch is defaultBranch.
@@ -261,7 +281,8 @@ func afterLandingRules(top map[string]any) ([]AfterLandingRule, error) {
 }
 
 // afterLandingRule checks the rule for after landing at index i, in the
-// order name, targets, checks, members it does not know by name. Unlike a
+// order name, targets, checks, pause, paths, exclude, members it does not
+// know by name. Unlike a
 // rule's, an unknown member is refused: one that seems to ask something of
 // a change would be taken for a requirement. seen holds the names of the
 // earlier rules and gets this one's.
@@ -309,8 +330,11 @@ func afterLandingRule(item any, i int, seen map[string]bool) (AfterLandingRule, 
 		}
 	}
 	r.Checks = checks
+	if field, reason := pause(obj, &r); field != "" {
+		return fail(field, reason)
+	}
 	for _, member := range slices.Sorted(maps.Keys(obj)) {
-		if !slices.Contains([]string{"name", "targets", "checks"}, member) {
+		if !slices.Contains([]string{"name", "targets", "checks", "pause", "paths", "exclude"}, member) {
 			return fail(member, "is no member of a rule for after landing")
 		}
 	}
@@ -394,6 +418,40 @@ func (v validator) rule(item any, i int, seen map[string]bool) (Rule, error) {
 		return Rule{}, err
 	}
 	return r, nil
+}
+
+// pause reads what a rule for after landing holds back into r. Paths and
+// exclude mean nothing without pause, so they are refused then, but for
+// the defaults, with which a stored document is written.
+func pause(obj map[string]any, r *AfterLandingRule) (field, reason string) {
+	if v, present := obj["pause"]; present {
+		on, ok := v.(bool)
+		if !ok {
+			return "pause", "is not a boolean"
+		}
+		r.Pause = on
+	}
+	_, given := obj["paths"]
+	if r.Paths, field, reason = globs(obj, "paths", given); field != "" {
+		return field, reason
+	}
+	if !given {
+		r.Paths = allPaths()
+	}
+	if r.Exclude, field, reason = globs(obj, "exclude", false); field != "" {
+		return field, reason
+	}
+	switch {
+	case r.Exclude == nil:
+		r.Exclude = []string{}
+	case r.Pause:
+	case len(r.Exclude) > 0:
+		return "exclude", "has no effect without pause"
+	}
+	if !r.Pause && !slices.Equal(r.Paths, allPaths()) {
+		return "paths", "has no effect without pause"
+	}
+	return "", ""
 }
 
 // globs reads the path-glob list member of obj: each entry 1 to 255

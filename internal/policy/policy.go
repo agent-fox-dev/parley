@@ -42,6 +42,9 @@ type Deps struct {
 type Component struct {
 	EvidenceSlot
 	deps Deps
+	// states is where the states of the branches are read from
+	// (RegisterBranchStates), nil for nowhere.
+	states BranchStates
 }
 
 // Bind gives the component its dependencies. It is called once, before the

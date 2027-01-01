@@ -64,6 +64,7 @@ type WorkspaceReader interface {
 // Every call goes through the caller's querier or transaction.
 type Changes interface {
 	DraftAndOpen(ctx context.Context, q change.Querier, workspace string) ([]int64, error)
+	RevertLanded(ctx context.Context, q change.Querier, workspace string, number int64) (bool, error)
 	ReadChange(ctx context.Context, q change.Querier, workspace string, number int64) (change.Change, error)
 	WithNext(ctx context.Context, q change.Querier, ch change.Change) (change.Change, error)
 	ReadVersions(ctx context.Context, q change.Querier, workspace string, number int64) ([]change.Version, error)
@@ -101,6 +102,11 @@ type ChangeFacts struct {
 	// unrelated_history), nil when there is none. A draft is blocked for
 	// being a draft whatever Cause holds.
 	Cause *string
+	// Reverts is the number of the change this one reverts, nil for none.
+	Reverts *int64
+	// red are the rules for after landing under which the target branch is
+	// broken.
+	red []redRule
 }
 
 // ChangeFiles reads, through q, the files the current version of a change

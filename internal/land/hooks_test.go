@@ -97,7 +97,7 @@ func TestRun_EndsTheAttemptAsTheTargetGuardSays(t *testing.T) {
 			}
 			wantBlocked := map[string]any(nil)
 			if c.blocked {
-				wantBlocked = map[string]any{"change": float64(ch.Number), "status": "blocked", "requirements": []any{}}
+				wantBlocked = map[string]any{"change": float64(ch.Number), "status": "blocked", "requirements": []any{}, "paused": []any{}}
 			}
 			if got, _ := asJSON(t, a)["blocked"].(map[string]any); !reflect.DeepEqual(got, wantBlocked) {
 				t.Errorf("blocked = %v, want %v", got, wantBlocked)

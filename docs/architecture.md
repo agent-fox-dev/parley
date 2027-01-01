@@ -1051,7 +1051,9 @@ the hub registers the policy as its **next mover**
 produced the other members. The hub's own reads of a change go without.
 `GET /user/inbox` (`internal/policy/inbox.go`) derives the next move of
 every draft and open change the caller can read and keeps the reasons
-addressed to them, in one snapshot of the store.
+addressed to them, in one snapshot of the store. It adds the landed changes
+that can have broken a branch, which have no next move, from the stored
+states of the branches.
 
 Approvals and checks attach to a **version**, so evidence refers to exact
 commits. An **approval** is a user's verdict on a version. It counts when
@@ -1084,7 +1086,7 @@ token can never override.
 `internal/branchhealth` answers what landing leaves open: whether a branch
 is good after the lands. Runners report named checks on the commits of a
 branch, and the policy's `after_landing` rules say which checks decide for
-which branch. The landing of a change never reads them.
+which branch.
 
 A state is computed on every read, from three things: the results in the
 store, the branch's commits as git orders them, and the landed-commit
@@ -1098,9 +1100,21 @@ A report also has to announce a change of state exactly once, also when
 two arrive together. Git must not hold the store's write lock, so it is
 asked before the transaction; the state is judged inside it, from the
 results the transaction sees. When one of them is on a commit git was not
-asked about, the report starts over. What the last report found is stored
-per branch and rule: the next one compares with it, and a read takes from
-it when the state began.
+asked about, the report starts over. What was last found is stored per
+branch and rule, beside what was last announced: the next report compares
+with both, and a read takes from it when the state began.
+
+A rule with `pause` also holds changes back. The policy reads the stored
+states through a source the hub registers on it (`BranchStates`,
+`internal/policy/branch_pause.go`, the pattern of
+[ADR 08](adr/08-register-the-push-collaborators-on-the-ref-writer.md)), so
+that an evaluation never waits for git. A report that changes such a state
+has the policy evaluate the changes into that branch in the report's
+transaction. Two moments need the state of now and not the last one found:
+a new policy, whose rules nobody has judged yet, and a land, because a
+forced move tells nobody. Both ask git before their transaction, store what
+they find without announcing it, evaluate the changes again that it
+concerns, and start over when a report came in between.
 
 Reference: [api.md](api.md#landing) and
 [api.md](api.md#landing-policy-approvals-and-checks).

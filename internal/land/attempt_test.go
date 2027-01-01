@@ -65,7 +65,7 @@ func TestAttempt_StoresAndEncodesEveryMember(t *testing.T) {
 		{"a block names its change with requirements never null", blocked, `{"id":"` + attemptID(3) + `","workspace_slug":"api",
 			"target_branch":"main","changes":[5],"status":"blocked","trigger":"manual","strategy":"rebase","attempts":1,
 			"onto_sha":null,"landed_sha":null,"noop":false,"commits":[],"conflict":null,
-			"blocked":{"change":5,"status":"pending","requirements":[]},"error":null,"override":null,"policy_revision":null,
+			"blocked":{"change":5,"status":"pending","requirements":[],"paused":[]},"error":null,"override":null,"policy_revision":null,
 			"requested_by":{"actor_type":"api_key","actor_id":null,"username":null},"session_id":null,
 			"created_at":"2026-11-01T12:00:05Z","finished_at":"2026-11-01T12:01:05Z"}`},
 	}

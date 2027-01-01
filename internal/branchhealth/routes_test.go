@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
+	"github.com/agent-fox-dev/parley/internal/hubtest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -359,22 +360,73 @@ func TestReport_JudgesWithAResultStoredWhileGitWasAsked(t *testing.T) {
 	w.rules(t, `{"name": "r", "checks": ["build"]}`)
 	// While git is asked for the order of the commits, after the head of
 	// main and the results were read, main gains a commit that failed.
-	var done atomic.Bool
-	between := func(args []string) {
-		// The report in between asks git too.
-		if !slices.Contains(args, "merge-base") || !done.CompareAndSwap(false, true) {
-			return
-		}
+	w.whileGitIsAsked(func() {
 		next := gitrepotest.CommitOn(t, w.api, "main", w.c[4], "5", map[string]string{"5": "5"})
 		if status, answer := w.send(t, http.MethodPut, "api/commits/"+next+"/checks/build", w.ci, map[string]any{"status": "failed"}); status != http.StatusOK {
 			t.Errorf("the report in between = %d %v, want 200", status, answer)
 		}
-	}
-	w.onGit.Store(&between)
+	})
 	w.reported(t, "c3 passed")
 	w.wantAnnounced(t, "after a good result of an older commit than the failed one", "r red")
 	if got := w.main(t); got["state"] != "red" {
 		t.Errorf("main is %v, want it red", got)
+	}
+}
+
+// whileGitIsAsked runs fn once, when the component next asks git for the
+// order of commits, which fn may make it do again.
+func (w *world) whileGitIsAsked(fn func()) {
+	var done atomic.Bool
+	between := func(args []string) {
+		if slices.Contains(args, "merge-base") && done.CompareAndSwap(false, true) {
+			fn()
+		}
+	}
+	w.onGit.Store(&between)
+}
+
+// stateOf is the state last stored of branch under the rule r.
+func (w *world) stateOf(t *testing.T, branch string) string {
+	t.Helper()
+	var state string
+	if err := w.Store.Main().QueryRow(`SELECT state FROM branch_states WHERE branch = ? AND rule = 'r'`, branch).Scan(&state); err != nil {
+		t.Fatalf("the state of %s: %v", branch, err)
+	}
+	return state
+}
+
+func TestMeasure_SeesTheFirstReportOfABranchWhileGitWasAsked(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const rule = `{"name": "r", "checks": ["build"], "targets": ["main", "release/*"], "pause": true}`
+	w.rules(t, rule)
+	w.reported(t, "c3 passed")
+	w.whileGitIsAsked(func() { w.report(t, w.c[2], "build", "failed", "release/1") })
+	w.rules(t, rule)
+	if got := w.stateOf(t, "release/1"); got != "red" {
+		t.Errorf("the branch first reported on while the policy was replaced is %s, want red", got)
+	}
+}
+
+func TestMeasure_JudgesALandWithAReportMadeAfterItWasAsked(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"], "pause": true}`)
+	w.reported(t, "c3 passed")
+	gitrepotest.CommitOn(t, w.api, "work", w.c[4], "w", map[string]string{"w": "w"})
+	status, opened := w.send(t, http.MethodPost, "api/changes", w.key, map[string]any{"source": map[string]any{"branch": "work"}, "intent": "why"})
+	if status != http.StatusCreated {
+		t.Fatalf("open = %d %v, want 201", status, opened)
+	}
+	path := fmt.Sprint("api/changes/", opened["number"])
+	hubtest.Eventually(t, "the mergeability is known", func() bool {
+		_, ch := w.send(t, http.MethodGet, path, w.key, nil)
+		return ch["mergeable"] == "clean"
+	})
+	w.whileGitIsAsked(func() { w.reported(t, "c4 failed") })
+	status, answer := w.send(t, http.MethodPost, path+"/land?wait=10", w.key, nil)
+	if typ, _ := errorOf(answer); status != http.StatusConflict || typ != "policy_blocked" {
+		t.Errorf("the land asked before the report that broke the branch = %d %v, want 409 policy_blocked", status, answer)
 	}
 }
 

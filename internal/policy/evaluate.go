@@ -63,11 +63,14 @@ func targetMatches(globs []string, branch string) bool {
 }
 
 // Result is the landing of a change: its status, the structural reason it
-// is blocked for (null otherwise), and one requirement per selected rule.
+// is blocked for (null otherwise), one requirement per selected rule, and
+// the rules for after landing that hold it back while its target branch is
+// broken.
 type Result struct {
 	Status       string        `json:"status"`
 	Reason       *string       `json:"reason"`
 	Requirements []Requirement `json:"requirements"`
+	Paused       []Pause       `json:"paused"`
 }
 
 // Requirement is what one selected rule, or the default, demands of a
@@ -129,9 +132,9 @@ type Check struct {
 // draft, or a change with a structural cause, is blocked whatever its
 // requirements say, and they are still listed. A failure to read the files
 // or the evidence, or the end of ctx, fails the evaluation as a whole, with
-// the zero Result. The document's rules for after landing select no change
-// and are not read here: they say what a branch is judged by once changes
-// landed on it.
+// the zero Result. The document's rules for after landing make no
+// requirement: those of ch that pause and under which the target branch is
+// broken keep a change that meets every requirement pending.
 func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, files ChangeFiles, ev Evidence) (Result, error) {
 	if s, ok := ev.(sessionSource); ok {
 		ev = s.session()
@@ -160,7 +163,7 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
 	if ch.State == change.StateDraft {
 		cause = new(reasonDraft)
 	}
-	return result(reqs, cause), nil
+	return result(reqs, cause, pauses(ch.red, ch, paths)), nil
 }
 
 // Preview computes what the files would need on a change into target under
@@ -178,7 +181,7 @@ func Preview(ctx context.Context, doc *Document, target string, files []string) 
 	for _, g := range groups {
 		reqs = append(reqs, requirement(g, EvidenceAnswer{}))
 	}
-	return result(reqs, nil), nil
+	return result(reqs, nil, []Pause{}), nil
 }
 
 // Landing is r as the change record stores it.
@@ -191,14 +194,25 @@ func (r Result) Landing() (change.Landing, error) {
 		}
 		reqs = append(reqs, b)
 	}
-	return change.Landing{Status: r.Status, Reason: r.Reason, Requirements: reqs}, nil
+	paused := make([]json.RawMessage, 0, len(r.Paused))
+	for _, p := range r.Paused {
+		b, err := json.Marshal(p)
+		if err != nil {
+			return change.Landing{}, err
+		}
+		paused = append(paused, b)
+	}
+	return change.Landing{Status: r.Status, Reason: r.Reason, Requirements: reqs, Paused: paused}, nil
 }
 
-// MarshalJSON writes the result with requirements never null.
+// MarshalJSON writes the result with requirements and paused never null.
 func (r Result) MarshalJSON() ([]byte, error) {
 	type plain Result
 	if r.Requirements == nil {
 		r.Requirements = []Requirement{}
+	}
+	if r.Paused == nil {
+		r.Paused = []Pause{}
 	}
 	return json.Marshal(plain(r))
 }
@@ -318,15 +332,17 @@ func distinct(names []string) []string {
 
 // result derives the status of reqs: blocked with cause when there is one,
 // else blocked when a requirement blocks, pending when one is unsatisfied,
-// ready when every one is satisfied or there is none.
-func result(reqs []Requirement, cause *string) Result {
-	res := Result{Status: change.LandingReady, Requirements: reqs}
+// ready when every one is satisfied or there is none. A change that paused
+// holds back is pending where it would be ready, so that the owner may land
+// it with an override, as past a missing approval.
+func result(reqs []Requirement, cause *string, paused []Pause) Result {
+	res := Result{Status: change.LandingReady, Requirements: reqs, Paused: paused}
 	switch {
 	case cause != nil:
 		res.Status, res.Reason = change.LandingBlocked, cause
 	case slices.ContainsFunc(reqs, func(r Requirement) bool { return r.Block }):
 		res.Status = change.LandingBlocked
-	case slices.ContainsFunc(reqs, func(r Requirement) bool { return !r.Satisfied }):
+	case len(paused) > 0 || slices.ContainsFunc(reqs, func(r Requirement) bool { return !r.Satisfied }):
 		res.Status = change.LandingPending
 	}
 	return res

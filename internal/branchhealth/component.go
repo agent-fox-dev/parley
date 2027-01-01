@@ -1,9 +1,9 @@
 // Package branchhealth says whether a branch is good after changes landed
 // on it. Runners report named checks on the commits of a branch, and the
 // rules for after landing of the workspace's policy say which of them
-// decide. Landing is neither slowed nor held back by it: a branch can be
-// red for a while, and the package says since when, and which landed
-// changes came in between.
+// decide. The package says since when a branch is red and which landed
+// changes came in between; the policy reads that from it, and holds changes
+// back where a rule asks for it.
 package branchhealth
 
 import (
@@ -58,6 +58,10 @@ type Deps struct {
 	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 	// Changes reads the landed changes.
 	Changes ChangeReader
+	// Changed is told, in the report's transaction, that a report found a
+	// branch red under a rule that holds changes back, or no longer red, or
+	// broken by something else. Its error fails the report. nil is nobody.
+	Changed func(ctx context.Context, tx *sql.Tx, slug, branch string) error
 	// Events takes the events.
 	Events EventWriter
 	// Now is the hub's clock; nil is time.Now.
@@ -74,6 +78,9 @@ type Component struct{ deps Deps }
 func (c *Component) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Changed == nil {
+		d.Changed = func(context.Context, *sql.Tx, string, string) error { return nil }
 	}
 	c.deps = d
 }

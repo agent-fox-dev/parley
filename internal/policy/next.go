@@ -2,17 +2,20 @@ package policy
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/agent-fox-dev/parley/internal/change"
 )
 
 // standing is what the next move of a draft or open change is derived from:
-// the change as it is stored, the requirements of its landing, and what is
-// below it in its stack.
+// the change as it is stored, the requirements of its landing, what holds it
+// back while its target branch is broken, and what is below it in its stack.
 type standing struct {
 	change change.Change
 	reqs   []Requirement
+	paused []Pause
 	below  change.Below
 }
 
@@ -35,6 +38,9 @@ const (
 	reasonQuestion = "question"
 	reasonBlocked  = "blocked"
 	reasonLand     = "land"
+	// reasonBrokeBranch is the one reason of a landed change, which has no
+	// next move: the inbox alone gives it.
+	reasonBrokeBranch = "broke_branch"
 )
 
 // reasonKinds are the kinds of reason, in the order next lists them: by the
@@ -122,6 +128,14 @@ var reasonKinds = []reasonKind{
 		}
 		return []change.Reason{{Number: *s.below.Held}}
 	}},
+	// Nobody acts on a held change: it lets go once the branch is repaired.
+	{"paused", change.WhoHub, func(s standing) []change.Reason {
+		var out []change.Reason
+		for _, p := range s.paused {
+			out = append(out, change.Reason{Rule: p.Rule, Branch: p.Branch, Checks: p.Checks})
+		}
+		return out
+	}},
 	{"auto_land", change.WhoHub, when(func(s standing) bool { return s.lands() && s.change.AutoLand })},
 	{reasonLand, change.WhoReady, when(func(s standing) bool { return s.lands() && !s.change.AutoLand })},
 }
@@ -145,6 +159,19 @@ func nextMove(ch change.Change, below change.Below) (*change.NextMove, error) {
 		return nil, err
 	}
 	s := standing{change: ch, reqs: reqs, below: below}
+	for _, raw := range ch.Landing.Paused {
+		// A Pause shows its time in a form that is written only, and no
+		// reason names it.
+		var p struct {
+			Rule   string   `json:"rule"`
+			Branch string   `json:"branch"`
+			Checks []string `json:"checks"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("decode what pauses %s: %w", ch.Ref, err)
+		}
+		s.paused = append(s.paused, Pause{Rule: p.Rule, Branch: p.Branch, Checks: p.Checks})
+	}
 	next := &change.NextMove{Reasons: []change.Reason{}}
 	for _, k := range reasonKinds {
 		if ch.State == change.StateDraft && k.who != change.WhoAuthor {

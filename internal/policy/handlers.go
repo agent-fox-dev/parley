@@ -122,39 +122,63 @@ func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
 	}
 	p, _ := identity.PrincipalOf(ctx)
 	by := WriterOf(p)
+	// The landings are evaluated with the state each rule for after landing
+	// gives a branch now, which takes git, so git is asked before the
+	// transaction, and again when a commit is reported in between.
 	var rev Revision
-	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
-		ws, found, err := c.deps.Workspaces.Workspace(ctx, tx, slug)
-		switch {
-		case err != nil:
+	for {
+		branches, err := c.branchStates().Measure(ctx, slug, "", doc.AfterLanding)
+		if err != nil {
 			return err
-		case !found:
-			return server.NotFound("workspace not found")
-		case ws.Status == string(workspace.StatusArchived):
-			return server.WorkspaceArchived(fmt.Sprintf("workspace %q is archived", slug))
 		}
-		rev, err = Replace(ctx, tx, slug, *doc, ifMatch, by, c.deps.Now())
-		if errors.Is(err, ErrRevisionMismatch) {
-			return server.NewError("revision_mismatch", http.StatusPreconditionFailed,
-				"the policy has been replaced since the revision named in If-Match; read it again")
+		err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) (err error) {
+			rev, err = c.replacePolicy(ctx, tx, slug, *doc, ifMatch, by, branches)
+			return err
+		})
+		if errors.Is(err, ErrBranchOvertaken) {
+			continue
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := c.deps.Events.Emit(ctx, tx, event.Input{
-			Type: eventUpdate, Workspace: &slug, ActorType: by.ActorType, ActorID: by.ActorID,
-			ResourceType: "policy", ResourceID: slug,
-			Metadata: map[string]any{"revision": rev.Number, "rules": len(doc.Rules)},
-		}); err != nil {
-			return err
-		}
-		return c.ReevaluateWorkspace(ctx, tx, slug)
-	})
-	if err != nil {
-		return err
+		break
 	}
 	writeRevision(w, rev)
 	return nil
+}
+
+// replacePolicy stores doc as the policy of the workspace slug in tx, with
+// its event, then the states branches gives the rules for after landing,
+// and evaluates every draft and open change again against both.
+func (c *Component) replacePolicy(ctx context.Context, tx *sql.Tx, slug string, doc Document, ifMatch *int64, by Writer, branches BranchMeasure) (Revision, error) {
+	ws, found, err := c.deps.Workspaces.Workspace(ctx, tx, slug)
+	switch {
+	case err != nil:
+		return Revision{}, err
+	case !found:
+		return Revision{}, server.NotFound("workspace not found")
+	case ws.Status == string(workspace.StatusArchived):
+		return Revision{}, server.WorkspaceArchived(fmt.Sprintf("workspace %q is archived", slug))
+	}
+	rev, err := Replace(ctx, tx, slug, doc, ifMatch, by, c.deps.Now())
+	if errors.Is(err, ErrRevisionMismatch) {
+		return Revision{}, server.NewError("revision_mismatch", http.StatusPreconditionFailed,
+			"the policy has been replaced since the revision named in If-Match; read it again")
+	}
+	if err != nil {
+		return Revision{}, err
+	}
+	if _, err := c.deps.Events.Emit(ctx, tx, event.Input{
+		Type: eventUpdate, Workspace: &slug, ActorType: by.ActorType, ActorID: by.ActorID,
+		ResourceType: "policy", ResourceID: slug,
+		Metadata: map[string]any{"revision": rev.Number, "rules": len(doc.Rules)},
+	}); err != nil {
+		return Revision{}, err
+	}
+	if _, err := branches.Store(ctx, tx); err != nil {
+		return Revision{}, err
+	}
+	return rev, c.ReevaluateWorkspace(ctx, tx, slug)
 }
 
 // maxEvaluatePaths is how many paths an evaluation takes, as many as a
@@ -172,6 +196,7 @@ type evaluation struct {
 	PolicyRevision int64         `json:"policy_revision"`
 	Status         string        `json:"status"`
 	Requirements   []Requirement `json:"requirements"`
+	Paused         []Pause       `json:"paused"`
 }
 
 // evaluatePolicy answers what the paths of the body, on a change into its
@@ -243,7 +268,7 @@ func (c *Component) evaluatePolicy(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	server.WriteJSON(w, http.StatusOK, evaluation{PolicyRevision: stored.Number, Status: res.Status, Requirements: res.Requirements})
+	server.WriteJSON(w, http.StatusOK, evaluation{PolicyRevision: stored.Number, Status: res.Status, Requirements: res.Requirements, Paused: res.Paused})
 	return nil
 }
 

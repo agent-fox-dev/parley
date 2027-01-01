@@ -243,7 +243,7 @@ func TestOpen_WritesTheVersionEventAndTheOpenEventUnlessDraft(t *testing.T) {
 		if status != http.StatusCreated || got["state"] != "draft" || got["intent"] != "" {
 			t.Fatalf("POST a draft = %d with state %v and intent %q, want 201, draft and an empty intent", status, got["state"], got["intent"])
 		}
-		if want := map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{}}; !reflect.DeepEqual(got["landing"], want) {
+		if want := map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{}, "paused": []any{}}; !reflect.DeepEqual(got["landing"], want) {
 			t.Errorf("landing = %v, want %v", got["landing"], want)
 		}
 		events := w.eventsAfter(t, seq)
@@ -351,7 +351,7 @@ func TestOpen_RunsTheCollaboratorsInOrderInTheCallersTransaction(t *testing.T) {
 		got := w.mustPost(t, map[string]any{"source": map[string]any{"branch": "plain"}})
 		want := map[string]any{"depends_on": nil, "dependants": []any{}, "mergeable": "unknown", "conflict": nil,
 			"needs_restack": false, "restack_reason": nil, "landed": nil, "reverts": nil, "reverted_by": nil,
-			"landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}}}
+			"landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}, "paused": []any{}}}
 		for member, v := range want {
 			if !reflect.DeepEqual(got[member], v) {
 				t.Errorf("%s = %#v, want %#v", member, got[member], v)
@@ -381,7 +381,7 @@ func TestOpen_RunsTheCollaboratorsInOrderInTheCallersTransaction(t *testing.T) {
 		if !reflect.DeepEqual(o.versions, []int64{1}) || !reflect.DeepEqual(o.creds, wantCred) || !reflect.DeepEqual(o.landings, []string{"pending"}) {
 			t.Errorf("the observer saw versions %v by %v with landings %v, want [1] by %v with [pending]", o.versions, o.creds, o.landings, wantCred)
 		}
-		landing := map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"name": "r"}}}
+		landing := map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"name": "r"}}, "paused": []any{}}
 		if got["depends_on"] != 7.0 || got["base_sha"] != baseX || !reflect.DeepEqual(got["landing"], landing) {
 			t.Errorf("depends_on = %v, base_sha = %v, landing = %v; want 7, %s and %v", got["depends_on"], got["base_sha"], got["landing"], baseX, landing)
 		}

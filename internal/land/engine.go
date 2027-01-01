@@ -189,7 +189,7 @@ func (c *Component) judge(ctx context.Context, a Attempt) (revision int64, block
 				continue
 			}
 		}
-		return revision, &Blocked{Change: cov.Number, Status: answer.Status, Requirements: answer.Requirements,
+		return revision, &Blocked{Change: cov.Number, Status: answer.Status, Requirements: answer.Requirements, Paused: answer.Paused,
 			reason: answer.Reason}, overridden, nil
 	}
 	return revision, nil, overridden, nil

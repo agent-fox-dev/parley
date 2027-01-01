@@ -1410,6 +1410,19 @@ parley change list demo --next ready
 parley change land demo 12
 ```
 
+A change of yours that landed and can have broken its branch is listed too,
+with the reason `broke_branch`. Revert it; the revert lands although the
+branch is broken, and the changes the policy
+[held back](api.md#holding-changes-back-while-a-branch-is-broken) land after
+the next good build:
+
+```sh
+parley inbox --as author |
+  jq -r '.items[] | select(any(.reasons[]; .kind == "broke_branch")) | .ref'
+parley change revert demo 13
+parley change land demo 16 --wait
+```
+
 | Flag | Effect |
 |---|---|
 | `--as <role>` | only what is asked of you as `author`, `reviewer`, `approver` or `owner`; repeatable |

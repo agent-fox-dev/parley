@@ -27,12 +27,13 @@ type GateInput struct {
 // GateAnswer is the policy gate's answer for one change: its status, one
 // of change.LandingReady, change.LandingPending and change.LandingBlocked,
 // the reason of an answer that is not ready (nil for none), the landing
-// requirements, each a JSON object the policy writes, and the revision of
-// the policy that answered.
+// requirements and what paused the change, each a list of JSON objects the
+// policy writes, and the revision of the policy that answered.
 type GateAnswer struct {
 	Status       string
 	Reason       *string
 	Requirements []json.RawMessage
+	Paused       []json.RawMessage
 	Revision     int64
 }
 

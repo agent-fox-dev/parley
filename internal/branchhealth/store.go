@@ -72,6 +72,42 @@ var SchemaStep = store.Step{
 	},
 }
 
+// StatesStep splits what was last found of a branch from what was last
+// announced of it. A policy that is replaced and a land that is judged find
+// a state too, and announce nothing. broken says, per failed check, what
+// the branch is broken by: the last good commit, the first bad one and the
+// changes that can have broken it. A row written before holds that of its
+// first failed check alone, and the next report writes it whole.
+var StatesStep = store.Step{
+	Name:   "branch_health_found",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`ALTER TABLE branch_states RENAME TO branch_states_old`,
+			`CREATE TABLE branch_states (
+	workspace_slug TEXT NOT NULL,
+	branch         TEXT NOT NULL,
+	rule           TEXT NOT NULL,
+	state          TEXT NOT NULL CHECK (state IN ('green', 'red', 'unknown')),
+	since          INTEGER NOT NULL,
+	broken         TEXT NOT NULL,
+	announced      TEXT CHECK (announced IN ('green', 'red')),
+	PRIMARY KEY (workspace_slug, branch, rule)
+)`,
+			`INSERT INTO branch_states (workspace_slug, branch, rule, state, since, broken, announced)
+SELECT workspace_slug, branch, rule, state, since, CASE state WHEN 'red' THEN json_array(json_object(
+	'check', json_extract(checks, '$[0]'), 'last_green', last_green, 'first_red', first_red, 'suspects', json(suspects)))
+	ELSE '[]' END, state FROM branch_states_old`,
+			`DROP TABLE branch_states_old`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}
+
 // stored is the result of the check Name on the commit SHA of a branch as
 // it was reported last.
 type stored struct {
@@ -150,44 +186,88 @@ AND sha NOT IN (SELECT sha FROM branch_checks WHERE workspace_slug = ?1 AND bran
 	return err
 }
 
-// announced is a state as the last report about it found it. Checks are
-// the failed ones, LastGreen and FirstRed those of the first of them, and
-// Suspects the numbers of the changes that can have broken any.
-type announced struct {
-	state               string
-	since               time.Time
-	checks              []string
-	lastGreen, firstRed *string
-	suspects            []int64
+// found is what was last found of a branch under a rule: its state, since
+// when it holds, what it is broken by while it is red, and the state last
+// announced, "" for none.
+type found struct {
+	state     string
+	since     time.Time
+	broken    []policy.BrokenCheck
+	announced string
 }
 
-// readAnnounced is the state last announced of branch under the rule, read
-// through q; found is false when a report never decided it.
-func readAnnounced(ctx context.Context, q policy.Querier, workspace, branch, rule string) (a announced, found bool, err error) {
+// readFound is what was last found of branch under the rule, read through
+// q, the zero value when nothing was.
+func readFound(ctx context.Context, q policy.Querier, workspace, branch, rule string) (f found, err error) {
 	var since int64
-	err = q.QueryRowContext(ctx, `SELECT state, since FROM branch_states
-WHERE workspace_slug = ? AND branch = ? AND rule = ?`, workspace, branch, rule).Scan(&a.state, &since)
+	var broken string
+	var announced sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT state, since, broken, announced FROM branch_states
+WHERE workspace_slug = ? AND branch = ? AND rule = ?`, workspace, branch, rule).Scan(&f.state, &since, &broken, &announced)
 	if errors.Is(err, sql.ErrNoRows) {
-		return announced{}, false, nil
+		return found{}, nil
 	}
-	a.since = time.Unix(0, since).UTC()
-	return a, err == nil, err
+	if err != nil {
+		return found{}, err
+	}
+	f.since, f.announced = time.Unix(0, since).UTC(), announced.String
+	return f, json.Unmarshal([]byte(broken), &f.broken)
 }
 
-// writeAnnounced stores a in tx as the state last announced.
-func writeAnnounced(ctx context.Context, tx *sql.Tx, workspace, branch, rule string, a announced) error {
-	checks, err := json.Marshal(a.checks)
+// writeFound stores f in tx.
+func writeFound(ctx context.Context, tx *sql.Tx, workspace, branch, rule string, f found) error {
+	broken, err := json.Marshal(append([]policy.BrokenCheck{}, f.broken...))
 	if err != nil {
 		return err
 	}
-	suspects, err := json.Marshal(a.suspects)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO branch_states
-(workspace_slug, branch, rule, state, since, checks, last_green, first_red, suspects) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		workspace, branch, rule, a.state, a.since.UnixNano(), string(checks), a.lastGreen, a.firstRed, string(suspects))
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO branch_states (workspace_slug, branch, rule, state, since, broken, announced)
+VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))`, workspace, branch, rule, f.state, f.since.UnixNano(), string(broken), f.announced)
 	return err
+}
+
+// RedBranches are the branches of the workspace slug last found red, by
+// branch and rule name, that branch alone unless it is "" (policy.BranchStates).
+func (c *Component) RedBranches(ctx context.Context, q policy.Querier, slug, branch string) ([]policy.RedBranch, error) {
+	rows, err := q.QueryContext(ctx, `SELECT branch, rule, since, broken FROM branch_states
+WHERE workspace_slug = ?1 AND (?2 = '' OR branch = ?2) AND state = 'red' ORDER BY branch, rule`, slug, branch)
+	if err != nil {
+		return nil, fmt.Errorf("read the red branches of %s: %w", slug, err)
+	}
+	defer rows.Close()
+	var out []policy.RedBranch
+	for rows.Next() {
+		var r policy.RedBranch
+		var since int64
+		var broken string
+		if err := rows.Scan(&r.Branch, &r.Rule, &since, &broken); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(broken), &r.Checks); err != nil {
+			return nil, err
+		}
+		r.Since = time.Unix(0, since).UTC()
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// reportedBranches are the branches of the workspace slug that have a
+// passed or failed result.
+func reportedBranches(ctx context.Context, q policy.Querier, slug string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT branch FROM branch_checks WHERE workspace_slug = ? AND decided IS NOT NULL ORDER BY branch`, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var b string
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 // WorkspaceDeleted deletes every result and state of the workspace slug in

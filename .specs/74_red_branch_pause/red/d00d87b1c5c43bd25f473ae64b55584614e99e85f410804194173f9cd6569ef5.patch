@@ -1,0 +1,110 @@
+diff --git a/internal/policy/branch_pause_test.go b/internal/policy/branch_pause_test.go
+index a3b0d58e..a053fef7 100644
+--- a/internal/policy/branch_pause_test.go
++++ b/internal/policy/branch_pause_test.go
+@@ -9,6 +9,7 @@ import (
+ 
+ 	"github.com/agent-fox-dev/parley/internal/change"
+ 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++	"github.com/agent-fox-dev/parley/internal/hubtest"
+ )
+ 
+ // apiPauses is a policy that holds back the changes of api/ while build
+@@ -221,3 +222,97 @@ func TestEvaluatePolicy_LeavesTheStateOfTheBranchOut(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestBranchPause_AReportEvaluatesTheChangesIntoTheBranchAgain(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, apiPauses)
++	commit(t, w.api, "release/1", w.base, map[string]string{"r": "r"})
++	w.built(t, "main", w.base, "build", "passed")
++	_, sha := w.landsFile(t, "culprit", "api/culprit.go")
++	release := func(in *change.OpenInput) { in.TargetBranch = new("release/1") }
++	first, second := w.openChecked(t, "api/a.go"), w.openChecked(t, "api/b.go")
++	docs, elsewhere := w.openChecked(t, "docs/a.md"), w.openChecked(t, "api/c.go", release)
++
++	w.built(t, "main", sha, "build", "failed")
++	w.wantPaused(t, "red", first, change.LandingPending, "main-build")
++	w.wantPaused(t, "red", second, change.LandingPending, "main-build")
++	w.wantPaused(t, "red", docs, change.LandingReady)
++	w.wantPaused(t, "red", elsewhere, change.LandingReady)
++
++	seq := w.seq(t)
++	w.built(t, "main", sha, "build", "passed")
++	for _, n := range []int64{first, second, docs, elsewhere} {
++		w.wantPaused(t, "green", n, change.LandingReady)
++	}
++	for n, want := range map[int64]int{first: 1, second: 1, docs: 0, elsewhere: 0} {
++		if got := len(w.readyEvents(t, seq, n)); got != want {
++			t.Errorf("the report that repaired main announced %s %d times, want %d", change.Ref("api", n), got, want)
++		}
++	}
++}
++
++func TestBranchPause_AReportFailsWithTheEvaluationItCauses(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sha := w.brokenByLand(t, apiPauses)
++	n := w.openChecked(t, "api/x.go")
++	seq := w.seq(t)
++	w.readyGate.fail.Store(true)
++	path := "/api/v1/workspaces/api/commits/" + sha + "/checks/build"
++	r := w.send(t, http.MethodPut, path, w.danaKey, map[string]any{"status": "passed"}, nil)
++	if e, _ := r.json["error"].(map[string]any); r.status != http.StatusInternalServerError || e["error_type"] != "internal" {
++		t.Errorf("the report = %d %s, want 500 internal", r.status, r.body)
++	}
++	w.wantPaused(t, "after the failed report", n, change.LandingPending, "main-build")
++	if events := w.eventsAfter(t, seq, ""); len(events) != 0 {
++		t.Errorf("the failed report left the events %v, want none", events)
++	}
++	health := w.get(t, "/api/v1/workspaces/api/branch-health", w.danaKey)
++	if state := health.json["items"].([]any)[0].(map[string]any)["state"]; state != "red" {
++		t.Errorf("after the failed report main is %v, want red", state)
++	}
++
++	w.readyGate.fail.Store(false)
++	w.built(t, "main", sha, "build", "passed")
++	w.wantPaused(t, "after the repeated report", n, change.LandingReady)
++}
++
++func TestBranchPause_LandsAHeldChangeByItselfOnceTheBranchIsGreen(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sha := w.brokenByLand(t, apiPauses)
++	n := w.openChecked(t, "api/x.go", func(in *change.OpenInput) { in.AutoLand = new(true) })
++	w.wantPaused(t, "while main is red", n, change.LandingPending, "main-build")
++	seq := w.seq(t)
++	w.built(t, "main", sha, "build", "passed")
++	hubtest.Eventually(t, "the held change lands", func() bool { return w.readChange(t, "api", n).State == change.StateLanded })
++	if got := len(w.readyEvents(t, seq, n)); got != 1 {
++		t.Errorf("the change was announced %d times, want once", got)
++	}
++	lands := w.get(t, changePath("api", n)+"/lands", w.danaKey).json["items"].([]any)
++	if a := lands[0].(map[string]any); len(lands) != 1 || a["trigger"] != "auto_land" || a["override"] != nil {
++		t.Errorf("the change has the lands %v, want one by auto_land without an override", lands)
++	}
++}
++
++func TestBranchPause_ANewPolicyHoldsAndReleasesAtOnce(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.brokenByLand(t, `{"after_landing": [{"name": "main-build", "checks": ["build"]}]}`)
++	n := w.openChecked(t, "api/x.go")
++	w.wantPaused(t, "under a rule that only tells", n, change.LandingReady)
++	for _, tc := range []struct {
++		name, doc, status string
++		rules             []string
++	}{
++		{"the rule is given pause", apiPauses, change.LandingPending, []string{"main-build"}},
++		{"another rule takes its place", `{"after_landing": [{"name": "other", "checks": ["build"], "pause": true}]}`, change.LandingPending, []string{"other"}},
++		{"the rule asks another check", `{"after_landing": [{"name": "other", "checks": ["lint"], "pause": true}]}`, change.LandingReady, nil},
++		{"the rule pauses again", apiPauses, change.LandingPending, []string{"main-build"}},
++		{"the rule is removed", `{}`, change.LandingReady, nil},
++	} {
++		w.putPolicy(t, tc.doc)
++		w.wantPaused(t, tc.name, n, tc.status, tc.rules...)
++	}
++}

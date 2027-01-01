@@ -208,29 +208,37 @@ type Stats struct {
 }
 
 // Landing says whether a change may land: its status, the reason it is
-// blocked (null otherwise) and the requirements of the workspace's policy,
-// each a JSON object the landing evaluator writes.
+// blocked (null otherwise), the requirements of the workspace's policy and
+// what holds the change back while its target branch is broken, each of the
+// two a list of JSON objects the landing evaluator writes.
 type Landing struct {
 	Status       string            `json:"status"`
 	Reason       *string           `json:"reason"`
 	Requirements []json.RawMessage `json:"requirements"`
+	Paused       []json.RawMessage `json:"paused"`
 }
 
-// MarshalJSON writes the landing with requirements never null.
+// MarshalJSON writes the landing with requirements and paused never null,
+// paused also for a landing stored before there was one.
 func (l Landing) MarshalJSON() ([]byte, error) {
 	type plain Landing
 	if l.Requirements == nil {
 		l.Requirements = []json.RawMessage{}
 	}
+	if l.Paused == nil {
+		l.Paused = []json.RawMessage{}
+	}
 	return json.Marshal(plain(l))
 }
 
 // readyLanding is the landing of an open change without an evaluator.
-func readyLanding() Landing { return Landing{Status: LandingReady, Requirements: []json.RawMessage{}} }
+func readyLanding() Landing {
+	return Landing{Status: LandingReady, Requirements: []json.RawMessage{}, Paused: []json.RawMessage{}}
+}
 
 // blockedLanding is the landing blocked for reason.
 func blockedLanding(reason string) Landing {
-	return Landing{Status: LandingBlocked, Reason: &reason, Requirements: []json.RawMessage{}}
+	return Landing{Status: LandingBlocked, Reason: &reason, Requirements: []json.RawMessage{}, Paused: []json.RawMessage{}}
 }
 
 // Landed is how a change landed: the commit its landing made the target's
