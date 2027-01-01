@@ -122,6 +122,7 @@ func newChangeCommand() *cobra.Command {
 		}.build(), true, "version", "against"),
 		newChangeVerdictCommand("approve", "Approve a version of a change"),
 		newChangeVerdictCommand("reject", "Reject a version of a change, saying why"),
+		newChangeEscalateCommand(),
 		newChangeApprovalsCommand(),
 		newChangeCheckCommand(),
 		newChangeChecksCommand(),

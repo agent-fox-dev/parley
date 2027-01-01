@@ -48,6 +48,9 @@ type Reason struct {
 	Missing   int      `json:"missing,omitempty"`
 	Approvers []string `json:"approvers,omitempty"`
 	Number    int64    `json:"number,omitempty"`
+	// ApprovalID is the id of the verdict that asks Question.
+	ApprovalID string `json:"approval_id,omitempty"`
+	Question   string `json:"question,omitempty"`
 }
 
 // Below is what the changes under a change in its stack do to its land, each

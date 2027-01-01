@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -23,7 +24,8 @@ const versionUsage = "the version of the change, a positive integer (default: it
 
 // newChangeVerdictCommand builds parley change approve or reject: a
 // verdict on a version of a change. A rejection needs a comment that says
-// why, so reject requires a --comment that is not empty.
+// why, so reject requires a --comment that is not empty. Either may answer
+// the questions agents asked on the version, one --answer each.
 func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 	reject := verdict == "reject"
 	cmd := declare(command{
@@ -36,6 +38,7 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("version", "", versionUsage)
 			fs.String("comment", "", "a comment on the verdict")
+			fs.StringArray("answer", nil, "the id of a question an agent asked on the version, which the verdict answers: approve says yes; repeatable")
 			if reject {
 				// It fails only for a flag the set does not hold, and the
 				// line above adds it.
@@ -49,6 +52,9 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 			if fs.Changed("comment") {
 				body["comment"], _ = fs.GetString("comment")
 			}
+			if fs.Changed("answer") {
+				body["answers"], _ = fs.GetStringArray("answer")
+			}
 			return sendWith(c, nil, body)
 		},
 	})
@@ -56,8 +62,53 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 		if err := checkVersion(cmd); err != nil {
 			return err
 		}
+		// GetStringArray reads the values back from their text, which loses a
+		// single empty one.
+		if answers := cmd.Flags().Lookup("answer").Value.(pflag.SliceValue).GetSlice(); slices.Contains(answers, "") {
+			return usageError("%s takes --answer <id>, not an empty one", cmd.CommandPath())
+		}
 		if comment, _ := cmd.Flags().GetString("comment"); reject && comment == "" {
 			return usageError("%s takes a --comment that says why, not an empty one", cmd.CommandPath())
+		}
+		return nil
+	})
+}
+
+// newChangeEscalateCommand builds parley change escalate: an agent's verdict
+// that asks a person a question instead of approving or rejecting.
+func newChangeEscalateCommand() *cobra.Command {
+	cmd := declare(command{
+		Name:        "escalate",
+		Description: "As an agent, ask a person a yes-or-no question on a version of a change instead of approving or rejecting it",
+		Method:      http.MethodPost,
+		Path:        approvalsPath,
+		Args:        []argSpec{slugArg, numberArg},
+		Auth:        authUser,
+		Flags: func(fs *pflag.FlagSet) {
+			fs.String("question", "", "the question, one line that ends with ?; yes has to mean that the version may land")
+			// It fails only for a flag the set does not hold, and the line
+			// above adds it.
+			_ = cobra.MarkFlagRequired(fs, "question")
+			fs.String("comment", "", "what the person should know to answer")
+			fs.String("version", "", versionUsage)
+		},
+		Run: func(c *call) error {
+			fs := c.cmd.Flags()
+			body := map[string]any{"verdict": "needs_person"}
+			body["question"], _ = fs.GetString("question")
+			addVersion(fs, body)
+			if fs.Changed("comment") {
+				body["comment"], _ = fs.GetString("comment")
+			}
+			return sendWith(c, nil, body)
+		},
+	})
+	return checkFlags(withNumbers(cmd, true), func(cmd *cobra.Command) error {
+		if err := checkVersion(cmd); err != nil {
+			return err
+		}
+		if q, _ := cmd.Flags().GetString("question"); strings.ContainsAny(q, "\n\v\f\r\u0085\u2028\u2029") || !strings.HasSuffix(q, "?") {
+			return usageError("%s takes a --question of one line that ends with ?, got %q", cmd.CommandPath(), q)
 		}
 		return nil
 	})

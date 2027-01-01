@@ -1097,6 +1097,7 @@ parley change land demo 12 --wait
 | `parley change resolve <slug> <number>` | restack, supplying the resolved files |
 | `parley change approve <slug> <number>` | approve a version |
 | `parley change reject <slug> <number> --comment <text>` | reject a version, saying why |
+| `parley change escalate <slug> <number> --question <text>` | as a review agent, ask a person instead of deciding |
 | `parley change approvals <slug> <number>` | list the verdicts on a version, or withdraw one |
 | `parley change check <slug> <number> <name> --status <s>` | report the result of a named check |
 | `parley change checks <slug> <number>` | list the check results of a version |
@@ -1174,7 +1175,20 @@ parley change review-requests --json
 parley change diff demo 12 --version 2 --patch
 parley change approve demo 12 --version 2 --comment "no secret is read"
 # or: parley change reject demo 12 --version 2 --comment "deploy/x reads the key"
+# or: parley change escalate demo 12 --version 2 --question "May deploy/x read the key?"
 ```
+
+`escalate` is for an agent that cannot decide. Its question is one line that
+ends with `?`, and yes has to mean that the version may land. The change then
+waits for a person, in whose `parley inbox` the question appears with its
+`approval_id`. The person says yes with that id, and no with a rejection:
+
+```sh
+parley change approve demo 12 --answer 0b6a1c52-7d0e-4c43-9a57-2f0f3f5b7f11
+```
+
+`--answer` is repeatable, and `reject` takes it too. An approval without it
+leaves the question open.
 
 The hub also writes a `parley.change.review_requested` event each time a
 version starts to wait for an agent, once per agent and version (see
@@ -1186,10 +1200,13 @@ was down for longer than the event log is kept.
 | Command | Flag | Effect |
 |---|---|---|
 | `approve`, `reject` | `--comment <text>` | a comment; required for `reject` |
+| `approve`, `reject` | `--answer <id>` | the id of an agent's question on the version, which the verdict answers; repeatable |
+| `escalate` | `--question <text>` | required: the question, one line that ends with `?` |
+| `escalate` | `--comment <text>` | what the person should know to answer |
 | `approvals` | `--withdraw <id>` | withdraw this verdict instead of listing |
 | `check` | `--status pending\|passed\|failed` | required: the check's result |
 | `check` | `--summary <text>`, `--url <url>` | a short result and a link to the details |
-| all five | `--version <n>` | the version it applies to |
+| all six | `--version <n>` | the version it applies to |
 
 ### Conflicts and restacking
 
@@ -1988,8 +2005,8 @@ not hold or cannot use:
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
 starts. A session may serve at most 150 tools. Every group that can be
-named, taken together, is 151 tools, so a session cannot have all of them;
-the default selection is 76.
+named, taken together, is 152 tools, so a session cannot have all of them;
+the default selection is 77.
 
 `change_review_requests` is served with the group `change`, by default and
 with `--read-only`. It takes no workspace, also in a session started with

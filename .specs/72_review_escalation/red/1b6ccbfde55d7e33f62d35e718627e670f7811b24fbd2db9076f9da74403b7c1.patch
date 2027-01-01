@@ -1,0 +1,395 @@
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index a1d0c458..d2c200e3 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -47,6 +47,7 @@ func composePolicy(c *Composition) {
+ 	c.AddSchemaStep(policy.SchemaStep)
+ 	c.AddSchemaStep(policy.ReviewStep)
+ 	c.AddSchemaStep(policy.ReviewRequestsStep)
++	c.AddSchemaStep(policy.EscalationStep)
+ 	comp.RegisterEvidence(comp.Facts())
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+diff --git a/internal/policy/approval_routes_test.go b/internal/policy/approval_routes_test.go
+index 4069ae34..fa3fa9b6 100644
+--- a/internal/policy/approval_routes_test.go
++++ b/internal/policy/approval_routes_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"database/sql"
+ 	"encoding/json"
++	"maps"
+ 	"net/http"
+ 	"net/url"
+ 	"reflect"
+@@ -32,10 +33,10 @@ const (
+ // wholeSecondsUTC is a time as the routes write it.
+ var wholeSecondsUTC = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
+ 
+-// verdictEvents are the approve and reject events after seq.
++// verdictEvents are the events of the verdicts after seq, by type.
+ func (w *world) verdictEvents(t *testing.T, seq int64) []event.Record {
+ 	t.Helper()
+-	return append(w.eventsAfter(t, seq, eventApprove), w.eventsAfter(t, seq, eventReject)...)
++	return slices.Concat(w.eventsAfter(t, seq, eventApprove), w.eventsAfter(t, seq, eventReject), w.eventsAfter(t, seq, eventNeedsPerson))
+ }
+ 
+ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+@@ -87,7 +88,7 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
+ 					want := map[string]any{
+ 						"change": float64(ch.number), "version": 1.0, "verdict": b.body["verdict"], "comment": comment,
+ 						"by":           map[string]any{"actor_type": c.actorType, "actor_id": c.id, "username": c.username},
+-						"carried_from": nil,
++						"carried_from": nil, "question": nil, "answers": []any{},
+ 					}
+ 					for k, v := range want {
+ 						if !reflect.DeepEqual(a[k], v) {
+@@ -148,6 +149,7 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
+ 	forked := w.openTouching(t, "forked", "f.txt", func(in *change.OpenInput) { in.SourceWorkspace = "api--f1" })
+ 	melNoScope := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:read", "changes:write"}})
+ 	boundToFork := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}, Workspace: "api--f1"})
++	_, sec := w.agent(t, w.dana, "sec")
+ 	approve := map[string]any{"verdict": "approve"}
+ 	path := func(slug, number string) string {
+ 		return "/api/v1/workspaces/" + slug + "/changes/" + number + "/approvals"
+@@ -185,6 +187,13 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
+ 		{"number 0", path("api", "0"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
+ 		{"unknown change with an invalid body", path("api", "99"), w.danaKey, map[string]any{"verdict": "maybe"}, http.StatusNotFound, "change_not_found"},
+ 		{"version the change does not have", at1, w.danaKey, map[string]any{"verdict": "approve", "version": 7}, http.StatusNotFound, "not_found"},
++
++		{"question with the admin token", at1, w.Token, asks("May it?"), http.StatusForbidden, "forbidden"},
++		{"question with a PAT without changes:approve", at1, melNoScope, asks("May it?"), http.StatusForbidden, "insufficient_scope"},
++		{"question of an outsider", at1, w.ozKey, asks("May it?"), http.StatusNotFound, "not_found"},
++		{"question on an unknown change", path("api", "99"), sec, asks("May it?"), http.StatusNotFound, "change_not_found"},
++		{"question on a version the change does not have", at1, sec,
++			map[string]any{"verdict": "needs_person", "question": "May it?", "version": 7}, http.StatusNotFound, "not_found"},
+ 	}
+ 	if n != 1 {
+ 		t.Fatalf("the change is number %d, want 1", n)
+@@ -249,7 +258,7 @@ WHERE workspace_slug = ? AND number = ? AND version = ? AND name = ?`, *in.Works
+ 		p.results = append(p.results, [2]any{status, updated / 1e9})
+ 		p.mu.Unlock()
+ 	}
+-	if in.Type == eventApprove || in.Type == eventReject {
++	if in.Type == eventApprove || in.Type == eventReject || in.Type == eventNeedsPerson {
+ 		raw, err := json.Marshal(in.Metadata)
+ 		if err != nil {
+ 			return event.Record{}, err
+@@ -280,17 +289,26 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
+ 	})
+ 	n := w.openPushed(t, "work").number
+ 	melPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:approve"}})
++	secID, sec := w.agent(t, w.dana, "sec")
++	answers := map[string]any{"answers": []any{}}
+ 	cases := []struct {
+-		name, credential, verdict, eventType, actorType, actorID string
++		name, credential string
++		body             map[string]any
++		eventType        string
++		actorType        string
++		actorID          string
++		// more is the metadata besides that of every verdict.
++		more map[string]any
+ 	}{
+-		{"approve by dana's API key", w.danaKey, "approve", eventApprove, "api_key", w.dana},
+-		{"reject by mel's PAT", melPAT, "reject", eventReject, "pat", w.mel},
+-		{"replacement by dana", w.danaKey, "reject", eventReject, "api_key", w.dana},
++		{"approve by dana's API key", w.danaKey, approves, eventApprove, "api_key", w.dana, answers},
++		{"reject by mel's PAT", melPAT, rejects, eventReject, "pat", w.mel, answers},
++		{"replacement by dana", w.danaKey, rejects, eventReject, "api_key", w.dana, answers},
++		{"question of an agent", sec, asks("May it?"), eventNeedsPerson, "pat", secID, map[string]any{"agent": "sec", "question": "May it?"}},
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			seq := w.seq(t)
+-			r := w.postVerdict(t, n, tc.credential, map[string]any{"verdict": tc.verdict})
++			r := w.postVerdict(t, n, tc.credential, tc.body)
+ 			if r.status != http.StatusCreated && r.status != http.StatusOK {
+ 				t.Fatalf("= %d %s, want the approval", r.status, r.body)
+ 			}
+@@ -300,7 +318,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
+ 			}
+ 			e := evs[0]
+ 			if e.Type != tc.eventType || e.Workspace == nil || *e.Workspace != "api" || e.ResourceType != "change" ||
+-				e.ResourceID != "1" || e.Action != tc.verdict || e.ActorType != tc.actorType ||
++				e.ResourceID != "1" || e.Action != tc.body["verdict"] || e.ActorType != tc.actorType ||
+ 				e.ActorID == nil || *e.ActorID != tc.actorID || e.SessionID != nil {
+ 				t.Errorf("event = %+v, want %s of api change 1 by %s %s with no session", e, tc.eventType, tc.actorType, tc.actorID)
+ 			}
+@@ -310,6 +328,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
+ 			}
+ 			want := map[string]any{"version": 1.0, "approval_id": r.json["id"], "counts_for": r.json["counts_for"],
+ 				"number": 1.0, "ref": change.Ref("api", 1)}
++			maps.Copy(want, tc.more)
+ 			if !reflect.DeepEqual(meta, want) {
+ 				t.Errorf("metadata = %v, want %v", meta, want)
+ 			}
+@@ -535,6 +554,7 @@ func TestDeleteApproval_RefusesAndRemovesNothing(t *testing.T) {
+ func TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
+ 	landed, abandoned, open := w.openPushed(t, "landed").number, w.openPushed(t, "abandoned").number, w.openPushed(t, "open").number
+ 	verdicts := map[int64]string{}
+ 	for _, n := range []int64{landed, abandoned, open} {
+@@ -574,6 +594,12 @@ func TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace(t *testing.T) {
+ 			}
+ 			return w.postVerdict(t, number, w.danaKey, body)
+ 		}, true},
++		{"POST approvals with a question", func(number int64, invalid bool) answer {
++			if invalid {
++				return w.postVerdict(t, number, sec, asks("It may."))
++			}
++			return w.postVerdict(t, number, sec, asks("May it?"))
++		}, true},
+ 		{"PUT checks", func(number int64, invalid bool) answer {
+ 			body := map[string]any{"status": "passed"}
+ 			if invalid {
+diff --git a/internal/policy/escalation_test.go b/internal/policy/escalation_test.go
+new file mode 100644
+index 00000000..6d89f0e7
+--- /dev/null
++++ b/internal/policy/escalation_test.go
+@@ -0,0 +1,119 @@
++package policy_test
++
++import (
++	"fmt"
++	"net/http"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/identity"
++)
++
++// eventNeedsPerson is the type of the event a question writes.
++const eventNeedsPerson = "parley.change.needs_person"
++
++// asks is the body of an agent's question on the current version.
++func asks(question string) map[string]any {
++	return map[string]any{"verdict": "needs_person", "question": question}
++}
++
++// verdicts are the verdicts on version version of the change number of
++// api, as dana lists them, newest first.
++func (w *world) verdicts(t *testing.T, number, version int64) []map[string]any {
++	t.Helper()
++	r := w.get(t, fmt.Sprintf("%s?version=%d", approvalsPath(number), version), w.danaKey)
++	if r.status != http.StatusOK {
++		t.Fatalf("list the verdicts of %d = %d %s, want 200", number, r.status, r.body)
++	}
++	out := []map[string]any{}
++	for _, item := range r.json["items"].([]any) {
++		out = append(out, item.(map[string]any))
++	}
++	return out
++}
++
++func TestEscalation_AQuestionIsTheAgentsOneVerdictOnTheVersion(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	n := w.openPushed(t, "work").number
++	for _, s := range []struct {
++		name   string
++		body   map[string]any
++		status int
++		// question is the one the verdict shows, nil for none.
++		question any
++	}{
++		{"a question", asks("May a retry be free?"), http.StatusCreated, "May a retry be free?"},
++		{"a second question", asks("May it be free twice?"), http.StatusOK, "May it be free twice?"},
++		{"an approval instead", approves, http.StatusOK, nil},
++	} {
++		r := w.postVerdict(t, n, sec, s.body)
++		if r.status != s.status || r.json["verdict"] != s.body["verdict"] || r.json["version"] != 1.0 {
++			t.Fatalf("%s = %d %s, want %d with the verdict on version 1", s.name, r.status, r.body, s.status)
++		}
++		question, present := r.json["question"]
++		if !present || question != s.question || !reflect.DeepEqual(r.json["answers"], []any{}) {
++			t.Errorf("%s is answered %s, want the question %v and no answers", s.name, r.body, s.question)
++		}
++		if got := w.verdicts(t, n, 1); !reflect.DeepEqual(got, []map[string]any{r.json}) {
++			t.Errorf("after %s the verdicts are %v, want only %s", s.name, got, r.body)
++		}
++	}
++}
++
++func TestEscalation_RefusesAQuestionThatIsNotOneLineOrNotAnAgents(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	n := w.openPushed(t, "work").number
++	danaPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}})
++	longest := strings.Repeat("é", 299) + "?"
++	with := func(body map[string]any, question any) map[string]any {
++		return map[string]any{"verdict": body["verdict"], "question": question}
++	}
++	accepted := w.postVerdict(t, n, sec, asks(longest))
++	if accepted.status != http.StatusCreated {
++		t.Errorf("a question of 300 characters = %d, want 201", accepted.status)
++	}
++	stored := accepted.json
++	seq := w.seq(t)
++	for _, tc := range []struct {
++		name, credential string
++		body             any
++		status           int
++		errorType        string
++	}{
++		{"no question", sec, map[string]any{"verdict": "needs_person"}, http.StatusBadRequest, "invalid_request"},
++		{"an empty question", sec, asks(""), http.StatusBadRequest, "invalid_request"},
++		{"a question of 301 characters", sec, asks("é" + longest), http.StatusBadRequest, "invalid_request"},
++		{"a question with a line feed", sec, asks("May it\nbe free?"), http.StatusBadRequest, "invalid_request"},
++		{"a question with a carriage return", sec, asks("May it\rbe free?"), http.StatusBadRequest, "invalid_request"},
++		{"a question with a line separator", sec, asks("May it\u2028be free?"), http.StatusBadRequest, "invalid_request"},
++		{"a statement", sec, asks("It may be free."), http.StatusBadRequest, "invalid_request"},
++		{"a question that is no string", sec, with(asks(""), 1), http.StatusBadRequest, "invalid_request"},
++		{"an approval with a question", sec, with(approves, "May it?"), http.StatusBadRequest, "invalid_request"},
++		{"a rejection with a question", sec, with(rejects, "May it?"), http.StatusBadRequest, "invalid_request"},
++
++		{"the owner with an API key", w.danaKey, asks("May it?"), http.StatusForbidden, "forbidden"},
++		{"the owner with a PAT", danaPAT, asks("May it?"), http.StatusForbidden, "forbidden"},
++		{"a member", w.melKey, asks("May it?"), http.StatusForbidden, "forbidden"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := w.postVerdict(t, n, tc.credential, tc.body)
++			if r.status != tc.status || r.errorType() != tc.errorType {
++				t.Errorf("= %d %s, want %d %s", r.status, r.body, tc.status, tc.errorType)
++			}
++			if tc.status == http.StatusBadRequest && !strings.Contains(string(r.body), "question") {
++				t.Errorf("the refusal %s does not name question", r.body)
++			}
++			if got := w.verdicts(t, n, 1); !reflect.DeepEqual(got, []map[string]any{stored}) {
++				t.Errorf("the verdicts are %v, want only the one before: %v", got, stored)
++			}
++			if evs := w.verdictEvents(t, seq); len(evs) != 0 {
++				t.Errorf("%d verdict events written, want none", len(evs))
++			}
++		})
++	}
++}
+diff --git a/internal/policy/facts_test.go b/internal/policy/facts_test.go
+index 7bdb87b9..4b36e9c5 100644
+--- a/internal/policy/facts_test.go
++++ b/internal/policy/facts_test.go
+@@ -545,6 +545,7 @@ func TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack(t *testing.T) {
+ 	writer := &downWriter{}
+ 	w := newWorld(t, func(d *policy.Deps) { writer.EventWriter, d.Events = d.Events, writer })
+ 	w.putPolicy(t, `{"default": {"approvals": 1, "approvers": ["owner"], "checks": ["test"]}}`)
++	_, sec := w.agent(t, w.dana, "sec")
+ 	n := w.openPushed(t, "work").number
+ 	approved := w.give(t, n, w.danaKey, approves)["id"].(string)
+ 	w.report(t, n, "test", map[string]any{"status": "passed"})
+@@ -594,6 +595,7 @@ func TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack(t *testing.T) {
+ 		send  func(t *testing.T) answer
+ 	}{
+ 		{"record a verdict", true, func(t *testing.T) answer { return w.postVerdict(t, n, w.danaKey, rejects) }},
++		{"record a question", true, func(t *testing.T) answer { return w.postVerdict(t, n, sec, asks("May it?")) }},
+ 		{"withdraw a verdict", false, func(t *testing.T) answer { return w.withdraw(t, n, approved, w.danaKey) }},
+ 		{"report a check", true, func(t *testing.T) answer {
+ 			return w.putCheck(t, n, "test", w.danaKey, map[string]any{"status": "failed"})
+diff --git a/internal/policy/review_schema.go b/internal/policy/review_schema.go
+index 98c207b5..55a8db18 100644
+--- a/internal/policy/review_schema.go
++++ b/internal/policy/review_schema.go
+@@ -88,3 +88,18 @@ var ReviewRequestsStep = store.Step{
+ 		return err
+ 	},
+ }
++
++// EscalationStep lets a verdict be needs_person, with its question, and
++// creates the record of the questions each verdict answers. The check on
++// the verdicts cannot be altered in SQLite, so the table is made anew with
++// every row of the old one, and applies after ReviewStep. An answer joins
++// two verdicts on one version and goes with either, by the foreign keys,
++// whichever statement deletes it.
++var EscalationStep = store.Step{
++	Name:   "change_approvals_questions",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		// stub
++		return nil
++	},
++}
+diff --git a/internal/policy/store_test.go b/internal/policy/store_test.go
+index 65fc67de..565c7171 100644
+--- a/internal/policy/store_test.go
++++ b/internal/policy/store_test.go
+@@ -16,14 +16,18 @@ import (
+ )
+ 
+ // openStore opens a store with nothing but the schema of the policy
+-// revisions, of the verdicts and check results and of the review requests
+-// written.
++// component.
+ func openStore(t *testing.T) *store.Store {
+ 	t.Helper()
+-	dir := t.TempDir()
++	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
++}
++
++// openStoreIn opens the store of the directory dir with steps.
++func openStoreIn(t *testing.T, dir string, steps ...store.Step) *store.Store {
++	t.Helper()
+ 	s, err := store.Open(context.Background(), store.Options{
+ 		DatabasePath: filepath.Join(dir, "parley.db"), WorkspaceRoot: filepath.Join(dir, "workspaces"),
+-	}, []store.Step{policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep})
++	}, steps)
+ 	if err != nil {
+ 		t.Fatalf("open store: %v", err)
+ 	}
+@@ -31,6 +35,52 @@ func openStore(t *testing.T) *store.Store {
+ 	return s
+ }
+ 
++func TestEscalationStep_KeepsTheVerdictsGivenBefore(t *testing.T) {
++	dir := t.TempDir()
++	// rows is the verdicts s holds, each as one line.
++	rows := func(s *store.Store) []string {
++		t.Helper()
++		rs, err := s.Main().Query(`SELECT concat_ws(' ', id, workspace_slug, number, version, user_id, username, credential_type,
++	credential_id, verdict, comment, carried_from, created_at) FROM change_approvals ORDER BY id`)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer rs.Close()
++		var out []string
++		for rs.Next() {
++			var row string
++			if err := rs.Scan(&row); err != nil {
++				t.Fatal(err)
++			}
++			out = append(out, row)
++		}
++		return out
++	}
++	const insert = `INSERT INTO change_approvals (id, workspace_slug, number, version, user_id, username, credential_type,
++	credential_id, verdict, comment, carried_from, created_at) VALUES (?, 'api', 1, ?, 'u1', 'dana', 'pat', 't1', ?, 'why', ?, 7)`
++	before := openStoreIn(t, dir, policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep)
++	for _, v := range [][]any{{"a", 1, "approve", nil}, {"b", 2, "reject", 1}} {
++		if _, err := before.Main().Exec(insert, v...); err != nil {
++			t.Fatal(err)
++		}
++	}
++	want := rows(before)
++	if err := before.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	after := openStoreIn(t, dir, policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
++	if got := rows(after); len(got) != 2 || !reflect.DeepEqual(got, want) {
++		t.Errorf("the verdicts after the step are %q, want %q", got, want)
++	}
++	if _, err := after.Main().Exec(insert, "c", 1, "approve", nil); err == nil {
++		t.Error("a second verdict of the user on the version is stored, want the unique key kept")
++	}
++	if _, err := after.Main().Exec(`INSERT INTO change_answers (approval_id, question_id) VALUES ('a', 'gone')`); err == nil {
++		t.Error("an answer to a verdict that is not there is stored, want it refused")
++	}
++}
++
+ func TestWorkspaceDeleted_DropsThePolicyAndEvidenceOfTheWorkspaceOnly(t *testing.T) {
+ 	s, ctx, at := openStore(t), context.Background(), time.Now()
+ 	by := policy.Writer{ActorType: "admin_token"}

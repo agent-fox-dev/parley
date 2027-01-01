@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"slices"
 
 	"github.com/agent-fox-dev/parley/internal/change"
 )
@@ -82,7 +83,7 @@ func (s *factsSession) Evidence(ctx context.Context, q Querier, in EvidenceQuery
 			a.RejectionOutstanding = true
 		}
 	}
-	if a.Agents, err = agentStatuses(ctx, k, in, verdicts); err != nil {
+	if a.Agents, a.Questions, err = agentStatuses(ctx, k, in, verdicts); err != nil {
 		return EvidenceAnswer{}, err
 	}
 	return a, nil
@@ -128,22 +129,24 @@ func (s *factsSession) counter(ctx context.Context, q Querier, in EvidenceQuery)
 
 // agentStatuses is the status of each agent in.Agents names that has a
 // verdict among verdicts, those on in.Version: approved or rejected after
-// it. A name is left out, which the evaluator reads as pending, when it
+// it, and for a question approved once an approval that counts toward
+// in.Approvers names it, else needs_person, with the question in the second
+// answer. A name is left out, which the evaluator reads as pending, when it
 // names no agent assigned to in.Workspace, when that agent has no verdict
 // there, and, with in.FreshAgents, when its verdict is a copy carried from
 // another version. The verdict is matched by the agent's user id, never by
 // the username stored on it, so that an agent created later under the
 // username of a deleted one does not take over its verdicts. The agents
 // are looked up through k, the counter of in.Version.
-func agentStatuses(ctx context.Context, k *counter, in EvidenceQuery, verdicts []storedVerdict) (map[string]string, error) {
+func agentStatuses(ctx context.Context, k *counter, in EvidenceQuery, verdicts []storedVerdict) (map[string]string, map[string]OpenQuestion, error) {
 	if len(in.Agents) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	out := map[string]string{}
+	out, open := map[string]string{}, map[string]OpenQuestion{}
 	for _, name := range in.Agents {
 		id, err := k.assignedAgent(ctx, name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if id == "" {
 			continue
@@ -155,10 +158,34 @@ func agentStatuses(ctx context.Context, k *counter, in EvidenceQuery, verdicts [
 				out[name] = agentApproved
 			case v.Verdict == verdictReject:
 				out[name] = agentRejected
+			case v.Question != nil:
+				yes, err := answered(ctx, k, in, verdicts, v.ID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if yes {
+					out[name] = agentApproved
+				} else {
+					out[name], open[name] = agentNeedsPerson, OpenQuestion{ApprovalID: v.ID, Question: *v.Question}
+				}
 			}
 		}
 	}
-	return out, nil
+	return out, open, nil
+}
+
+// answered reports whether an approval among verdicts that counts toward a
+// requirement whose approvers are in.Approvers answers the question.
+func answered(ctx context.Context, k *counter, in EvidenceQuery, verdicts []storedVerdict, question string) (bool, error) {
+	for _, v := range verdicts {
+		if v.Verdict != verdictApprove || !slices.Contains(v.Answers, question) {
+			continue
+		}
+		if ok, err := k.counts(ctx, v, in.Approvers); err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 // checkStatuses is the status of each check in.Checks names that has a

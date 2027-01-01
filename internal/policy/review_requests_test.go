@@ -839,6 +839,11 @@ func TestReviewRequests_ListAChangeExactlyWhileItWaitsForTheAgent(t *testing.T) 
 
 	given(t, "reject")
 	listed(t, "once sec rejected", false)
+	w.ask(t, n, sec, "May it?")
+	listed(t, "once sec asked a person", false)
+	if got := len(w.requests(t, 0)); got != 1 {
+		t.Errorf("%d review requests after the question, want the 1 of the open", got)
+	}
 
 	w.newVersion(t, "work", n, map[string]string{"deploy/work": "work again\n"})
 	listed(t, "after a new version", true)

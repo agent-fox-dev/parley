@@ -1388,7 +1388,7 @@ A change is listed exactly while it waits for you: it is `open`, its
 `landing.status` is `pending`, its target workspace is one you are assigned
 to and is not archived, and your entry is `pending` in at least one
 requirement. So it leaves the list when you approve or reject the current
-version, when the change becomes a draft, is blocked, lands or is
+version or ask a person about it, when the change becomes a draft, is blocked, lands or is
 abandoned, and when your assignment is removed; and it is listed again when
 you withdraw your verdict, when a new version needs a new one, and when
 what took it off the list is undone. The list is read from the landings,
@@ -1452,7 +1452,7 @@ A reason is addressed to you in these roles:
 |---|---|
 | `author` | of a change you opened: every reason with `who` `author`, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
 | `reviewer` | `verdict` naming you, an agent assigned to the workspace |
-| `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version |
+| `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version, and `question` when you are among its `approvers`, until it is answered, also when you have approved already |
 | `owner` | in a workspace you own: `blocked`, and `land` when the change's author may not land it |
 
 | Parameter | Effect |
@@ -4602,6 +4602,7 @@ open change always has at least one reason.
 | `check_pending` | `runner` | a required check has no result, or a pending one | `name`, `rules` |
 | `verdict` | `reviewer` | a required agent has given no verdict | `agent`, `rules` |
 | `approval` | `person` | a requirement counts fewer approvals than it needs | `rule`, `missing`, `approvers` |
+| `question` | `person` | a required agent asked a person, and no counted approval has answered | `agent`, `rules`, `approvers` of all those rules, `approval_id`, `question` |
 | `blocked` | `person` | a rule with `block` governs the change | `rule` |
 | `mergeability` | `hub` | `mergeable` is `unknown` | |
 | `restacking` | `hub` | `needs_restack` is true and names no `restack_reason`. The hub names one whenever it sets the flag today | |
@@ -4609,8 +4610,8 @@ open change always has at least one reason.
 | `auto_land` | `hub` | the change is landable and `auto_land` is on | |
 | `land` | `ready` | the change is landable and `auto_land` is off | |
 
-The reasons are in the order of this table. A check or an agent that
-several rules name is one reason with all their names in `rules`; `approval`
+The reasons are in the order of this table. A check, an agent or a question
+that several rules wait for is one reason with all their names in `rules`; `approval`
 and `blocked` have one reason per rule. A draft lists only reasons for its
 author: nobody else is asked about a draft. A change flagged
 `auto_restack_off` or `stack_too_deep` may still be landable, and then lists
@@ -5661,7 +5662,8 @@ A rule can also need the verdict of a named **review agent**
 ([an agent](#agents-users-that-only-review) assigned to the workspace), in
 `agents`. That is a requirement of its own, apart from `approvals`: an
 agent's verdict counts only where a rule names that agent and never as a
-person's approval, and a person's approval never stands in for the agent's.
+person's approval, and a person's approval stands in for the agent's only
+where the agent [asked a person](#when-an-agent-asks-a-person).
 So a rule can say "one person and the security agent", and assigning a
 reviewer to a workspace satisfies no rule that was written for people.
 
@@ -5764,10 +5766,13 @@ Each requirement says what is missing:
 | `checks` | each check with its `status`: `passed`, `failed` or `pending` (no result yet) |
 | `block` | the rule's `block` |
 | `satisfied` | `true` when the rule does not block, enough approvals count, no counted rejection is outstanding, every check passed and every agent approved |
-| `agents` | each agent the rule names, in the rule's order, as `{"username", "status"}`; `[]` for a rule that names none |
+| `agents` | each agent the rule names, in the rule's order, as `{"username", "status"}`, with `approval_id` and `question` too while the status is `needs_person`; `[]` for a rule that names none |
 
 An agent's `status` is `approved` or `rejected` after the verdict the agent
-has on this version, and `pending` when it has none. A verdict carried from
+has on this version, and `pending` when it has none. An agent that
+[asked a person](#when-an-agent-asks-a-person) has the status
+`needs_person` until an approval that counts toward this requirement
+answers the question, and `approved` from then on. A verdict carried from
 a patch-equivalent version gives the status too, unless the rule has
 `fresh_agents`: then the entry is `pending` until the agent gives a verdict
 on the version itself. An entry is also `pending`, whatever verdicts were
@@ -5839,8 +5844,9 @@ or approved.
   agent assigned to the workspace at that moment (the agent was unassigned
   or deleted) asks nobody either; when the agent is assigned again, the
   request is written then.
-- **Only `pending` asks.** An agent that rejected a version has given its
-  verdict and is asked again by the next version.
+- **Only `pending` asks.** An agent that rejected a version, or asked a
+  person about it, has given its verdict and is asked again by the next
+  version.
 
 The request is written in the same transaction as the operation's own
 events and usually before them: its `seq` is as a rule lower than that of
@@ -5999,8 +6005,9 @@ for a change that does not exist or that a fork-bound token may not see.
 
 ### `POST /api/v1/workspaces/{slug}/changes/{number}/approvals`
 
-Records your verdict on a version: `approve` or `reject`. A person or a
-review agent calls it after reading the diff of that version.
+Records your verdict on a version: `approve` or `reject`, or, for an agent,
+`needs_person`. A person or a review agent calls it after reading the diff
+of that version.
 
 **Who may call it:** any user who can read the change, an org member
 included. A PAT needs `changes:approve`, which no other scope implies. The
@@ -6009,7 +6016,9 @@ token bound to a task fork (`403` `token_bound`).
 
 | Member | Meaning |
 |---|---|
-| `verdict` | required: `approve` or `reject` |
+| `verdict` | required: `approve`, `reject` or `needs_person`, which only an agent gives (`403` `forbidden` for a person) |
+| `question` | required with `needs_person` and refused with the others: one line of at most 300 characters that ends with `?` |
+| `answers` | with `approve` and `reject` of a person: at most 20 ids of `needs_person` verdicts on the same version, which yours answers |
 | `comment` | at most 16,000 characters |
 | `version` | the version the verdict is on; default the current version. Name the version you reviewed, so that a push in between does not get your approval |
 
@@ -6030,24 +6039,30 @@ approver form: it is never part of `approvals.counted`, whether the form is
 `owner`, `member` or a `user:` entry stored before its username became an
 agent's, and its `reject` is no outstanding rejection there. It gives the
 status of the agent's own entry in the `agents` of each requirement whose
-rule names the agent, and nothing else. A person's verdict changes no entry
-of `agents`. An agent gives, replaces and withdraws its verdict with these
+rule names the agent, and nothing else. A person's verdict changes an entry
+of `agents` only by [answering](#when-an-agent-asks-a-person) the agent's
+question. An agent gives, replaces and withdraws its verdict with these
 same routes; its token needs `changes:approve`, and `changes:read` to read
 the change it judges.
 
 You have one verdict per version: the first is answered `201`, a later one
 replaces it and is answered `200`. A verdict on an earlier version that the
 current one is patch-equivalent to is carried forward to the current
-version. The hub writes `parley.change.approve` or `parley.change.reject`.
+version. The hub writes `parley.change.approve`, `parley.change.reject` or
+`parley.change.needs_person`. The metadata of the first two holds `answers`,
+that of the last the `agent` and its `question`.
 
 ```json
 {"id":"7192e863-b4a0-4a41-8357-49ca6ca19a64","change":1,"version":2,
  "verdict":"approve","comment":"",
  "by":{"actor_type":"api_key",
        "actor_id":"53874e1f-8c16-48ae-a95a-51563b197fc7","username":"dev"},
- "counts_for":["default"],"carried_from":1,
+ "counts_for":["default"],"carried_from":1,"question":null,"answers":[],
  "created_at":"2026-11-16T11:13:37Z"}
 ```
+
+`question` is `null` but for `needs_person`, and `answers` holds the ids of
+the questions the verdict answers.
 
 `counts_for` lists the rules of the change's requirements this verdict
 counts toward, `[]` when it counts for none or is not on the current
@@ -6060,7 +6075,50 @@ a copy carried to a patch-equivalent version; else `null`.
 Errors: `404` `change_not_found`; `404` `not_found` for a version the
 change does not have; `409` `change_closed` for a landed or abandoned
 change; `409` `workspace_archived`; `400` `invalid_request` for a bad body,
-an unknown member included.
+an unknown member included, for `answers` of an agent and for an id in
+`answers` that is no question on the version.
+
+#### When an agent asks a person
+
+A review agent that cannot decide gives the verdict `needs_person` with a
+question, in place of a guess. Write it so that yes means the version may
+land: an approval is the only yes there is.
+
+```sh
+curl -sS -X POST "$PARLEY_URL/api/v1/workspaces/demo/changes/1/approvals" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"verdict":"needs_person","comment":"charge() now retries after a timeout",
+       "question":"May a failed charge be retried without a limit?"}'
+```
+
+Where a rule names the agent, its entry then reads
+
+```json
+{"username":"sec-review","status":"needs_person",
+ "approval_id":"0b6a1c52-7d0e-4c43-9a57-2f0f3f5b7f11",
+ "question":"May a failed charge be retried without a limit?"}
+```
+
+and the landing stays `pending`, also under a rule with `approvals` `0`.
+Where no rule names it, the question is stored and holds nothing back.
+
+- **Yes** is an approval with the id in `answers`, from a person whose
+  approval counts toward that requirement. An approval that names no
+  question leaves every question open, so that nobody answers one unread.
+- **No** is a rejection. It may name the question in `answers`, which
+  records what it replies to; the question stays open.
+- An approval keeps the answers of the approval of yours it replaces. Any
+  other replacement takes the answers along, and so does a withdrawal. An
+  agent that gives another verdict, or asks anew, drops its question with
+  the answers to it.
+- A question and its answers are carried to a patch-equivalent version like
+  every verdict, with new ids: read them from the current version. As for
+  every approval, an answer stops counting there when the credential it was
+  given with had the new version made, by asking for the restack. Under
+  `fresh_agents` the agent is asked again. A version with other content
+  starts without questions.
+- An override lands the change past an open question, as past every
+  `pending` landing.
 
 ### `GET /api/v1/workspaces/{slug}/changes/{number}/approvals`
 
@@ -8760,6 +8818,7 @@ actor is the caller unless the meaning says the hub acts on its own
 | `parley.change.restack` | a change is rebased onto its moved base |
 | `parley.change.overlap` | two open changes start to touch the same paths |
 | `parley.change.approve`, `.reject` | a review approves or rejects a change |
+| `parley.change.needs_person` | a review agent asks a person a question about a version |
 | `parley.change.check` | a check result is reported on a change |
 | `parley.change.land` | a change lands |
 | `parley.change.land_fail` | a land attempt fails or is blocked |

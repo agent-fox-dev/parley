@@ -3,7 +3,7 @@
   "spec_id": "72",
   "spec_name": "review_escalation",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2027-01-01T10:05:32Z",
   "activation": {
     "profile": "full",
     "intent_hash": "bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489",
@@ -15,23 +15,902 @@
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "started_from": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "changed_after_red": "only the count of an approval's members in TestListApprovals_ListsTheVerdictsNewestFirst, a test no entry names, became 11",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AQuestionIsTheAgentsOneVerdictOnTheVersion",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            },
+            {
+              "test": "./internal/policy:TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d24c18a6fc4f6bab63d04b6eec6cbe0353ed1ae8b1951880d9377313c1ae104b"
+            },
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "734034f175ec5ecdd6b01a7ca242f87dbb32ff349d35ac93d11ef0f4048050f4",
+              "green": "7615914147c2364bd7891417c314d9d1f4bd516559cb9a72c8228b4d6908fb71"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_RefusesAQuestionThatIsNotOneLineOrNotAnAgents",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d24c18a6fc4f6bab63d04b6eec6cbe0353ed1ae8b1951880d9377313c1ae104b"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_RefusesAQuestionThatIsNotOneLineOrNotAnAgents",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d24c18a6fc4f6bab63d04b6eec6cbe0353ed1ae8b1951880d9377313c1ae104b"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "changed_after_red": "only the count of an approval's members in TestListApprovals_ListsTheVerdictsNewestFirst, a test no entry names, became 11",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_WritesOneEventInTheVerdictsTransaction",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "734034f175ec5ecdd6b01a7ca242f87dbb32ff349d35ac93d11ef0f4048050f4",
+              "green": "7615914147c2364bd7891417c314d9d1f4bd516559cb9a72c8228b4d6908fb71"
+            },
+            {
+              "path": "internal/policy/facts_test.go",
+              "red": "4a7fd01ddfbf02831e9532eae028d9ed18ae1eec2ef7d11de7d6111d5a6b0ee3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "changed_after_red": "only the count of an approval's members in TestListApprovals_ListsTheVerdictsNewestFirst, a test no entry names, became 11",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPostApproval_RefusesAndStoresNothing",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace",
+              "failed": {
+                "at": "2027-01-01T09:46:13Z",
+                "tree": "8818f96e61562065637cb31f2f744f846b3baee4",
+                "commit": "3844f2ccc2c0ccc2225aa7f585cdce1275e6cf84",
+                "patch": "1b6ccbfde55d7e33f62d35e718627e670f7811b24fbd2db9076f9da74403b7c1"
+              },
+              "passed": {
+                "at": "2027-01-01T09:49:09Z",
+                "tree": "b33ed1c7723c04af461a8acf2af5a55b03339199"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/approval_routes_test.go",
+              "red": "734034f175ec5ecdd6b01a7ca242f87dbb32ff349d35ac93d11ef0f4048050f4",
+              "green": "7615914147c2364bd7891417c314d9d1f4bd516559cb9a72c8228b4d6908fb71"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "8123a9debac95d3219ba5578cc3a7503c27c2b88d9cb3c8e734561150db6f1f2"
+        },
+        {
+          "path": "internal/policy/approval.go",
+          "sha256": "e329ee14e4610515dadaf3aff25217972fffc4a36f89d8a8925693c210d5d6dd"
+        },
+        {
+          "path": "internal/policy/approval_routes.go",
+          "sha256": "9aee5201844317f0a617559b2e5f1855aa342bc39eae2a8d2fc8dc2bb7dd6e7c"
+        },
+        {
+          "path": "internal/policy/approval_routes_test.go",
+          "sha256": "734034f175ec5ecdd6b01a7ca242f87dbb32ff349d35ac93d11ef0f4048050f4"
+        },
+        {
+          "path": "internal/policy/escalation_test.go",
+          "sha256": "d24c18a6fc4f6bab63d04b6eec6cbe0353ed1ae8b1951880d9377313c1ae104b"
+        },
+        {
+          "path": "internal/policy/facts_test.go",
+          "sha256": "4a7fd01ddfbf02831e9532eae028d9ed18ae1eec2ef7d11de7d6111d5a6b0ee3"
+        },
+        {
+          "path": "internal/policy/helpers_test.go",
+          "sha256": "c90b9aa6f0f634c77c2608c1b351f434e0403eff1329a7a3a350cd7eec5e9e52"
+        },
+        {
+          "path": "internal/policy/review_schema.go",
+          "sha256": "5c158e223bf400d0cfeb7d8c1f29e92b0cdb13ba53f89dd5fbf493140e72b089"
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "started_from": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AQuestionHoldsTheLandingUntilACountedApprovalNamesIt",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "the verdict is stored since the task before and no requirement reads a question of an agent it does not name; the test guards that the new status stays with the named agents",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AQuestionOfAnAgentNoRuleNamesHoldsNothing",
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestReviewRequests_ListAChangeExactlyWhileItWaitsForTheAgent",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/review_requests_test.go",
+              "red": "2584241c799ba7597a16a78795ffde69f303c8979c74c15cf15b4e3d5594ddf3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestPolicy_AnOverrideLandsAChangeThatWaitsForAnAgentAndNeverABlockedOne",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/agents_test.go",
+              "red": "b7b36b0e80b534f95f92699c7c8dd394b6b6664fa93f6f542166d4b01623b252"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AQuestionHoldsTheLandingUntilACountedApprovalNamesIt",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AQuestionHoldsTheLandingUntilACountedApprovalNamesIt",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_OnlyAnApprovalThatCountsForTheRuleAnswersIt",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_ARejectionWithAnswersKeepsTheQuestionOpen",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AnotherApprovalOfThePersonKeepsTheirAnswers",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.6",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AnAnswerGoesWithEitherVerdict",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.7",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_RefusesAnswersThatNameNoQuestionOfTheVersion",
+              "failed": {
+                "at": "2027-01-01T09:49:45Z",
+                "tree": "46e8d0e603b6c30b1fdd822e8b826e7b4eb2e309",
+                "commit": "37ee12d72740be4e19271a37f7a9f9b7aa184aa3",
+                "patch": "ebd44c40170cb2179dd670f9229ce2333d175c4322830d1daca3a737378dfa14"
+              },
+              "passed": {
+                "at": "2027-01-01T09:52:22Z",
+                "tree": "a48a88000c8336cfd0b08a045be189e3bfb32413"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "8123a9debac95d3219ba5578cc3a7503c27c2b88d9cb3c8e734561150db6f1f2"
+        },
+        {
+          "path": "docs/architecture.md",
+          "sha256": "2523cf1d8840fa0dea61b23fbaba9ab98ea81137bd3d7c03c916d88d763790f2"
+        },
+        {
+          "path": "internal/policy/agents_test.go",
+          "sha256": "b7b36b0e80b534f95f92699c7c8dd394b6b6664fa93f6f542166d4b01623b252"
+        },
+        {
+          "path": "internal/policy/approval.go",
+          "sha256": "39eafd3abeba63477472b20e6b576d672e1d693fda74c70e3fb1f80e9485248e"
+        },
+        {
+          "path": "internal/policy/approval_routes.go",
+          "sha256": "53f6c19a5f304aa2873369f513c53ceb1cae8f0d4d087736c6528f3f98d32777"
+        },
+        {
+          "path": "internal/policy/counting.go",
+          "sha256": "79d93ce9569ed467e963e29eb8135f624bdab225ff1dc9643faccf8abe4b8e37"
+        },
+        {
+          "path": "internal/policy/escalation_test.go",
+          "sha256": "4de449cc6a72ff562cb24e379c4fd41270e0a1e3e47e22023349a33f23fab2ab"
+        },
+        {
+          "path": "internal/policy/evaluate.go",
+          "sha256": "2605e15830c25574333b570206c869d9f70b14bcba76d972fbc44e7903821ea8"
+        },
+        {
+          "path": "internal/policy/facts.go",
+          "sha256": "15a9f3f7358a5ef58a90a438333847f9801212ea08adb4fed1be1fe404329ab7"
+        },
+        {
+          "path": "internal/policy/review_requests_test.go",
+          "sha256": "2584241c799ba7597a16a78795ffde69f303c8979c74c15cf15b4e3d5594ddf3"
+        },
+        {
+          "path": "internal/policy/review_schema.go",
+          "sha256": "766df5031b9c753e33a24223afae8d49f39bea3e612529065a283e141e00e3d9"
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "started_from": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_ARebaseCarriesTheQuestionWithItsAnswer",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_ARebaseCarriesTheQuestionWithItsAnswer",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "no_red": "no verdict is carried to a version with other content, so its questions never were; the test guards that carrying the answers leaves it so",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AVersionWithOtherContentStartsWithoutQuestions",
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEscalation_AnAnswerOnAnEarlierVersionCountsOnTheCurrentOne",
+              "failed": {
+                "at": "2027-01-01T09:52:39Z",
+                "tree": "7ae8ee1cc4a0d1bbef46d2e3cbc3e59679d8c94d",
+                "commit": "45a617d2b4ef527d5a558abc0a6b8cacd22fd576",
+                "patch": "0414af6513dad8771f52358d228da11fd9cf67d3e1de79e8f5d563953a1a1e36"
+              },
+              "passed": {
+                "at": "2027-01-01T09:58:35Z",
+                "tree": "b116d2baad42e52e75e1e2baa4365cbd786b6931"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/escalation_test.go",
+              "red": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "internal/policy/carry.go",
+          "sha256": "a0fb31a21e7a00f03b9120df0a40575a0b0fc698c5849ab63fd01ed5f57893f3"
+        },
+        {
+          "path": "internal/policy/escalation_test.go",
+          "sha256": "d700a5754df44126101a45307a7e45466e719d8069dd78444e99de94bbe81dd2"
+        },
+        {
+          "path": "internal/policy/facts.go",
+          "sha256": "6a62e570faf33a404c09dbbdff0156a4d529b725e5f5a2f6b1452518e1765a1e"
+        },
+        {
+          "path": "internal/policy/facts_test.go",
+          "sha256": "4a7fd01ddfbf02831e9532eae028d9ed18ae1eec2ef7d11de7d6111d5a6b0ee3"
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "started_from": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+      "evidence": [
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            },
+            {
+              "test": "./internal/policy:TestNextMove_ListsWhatEachRequirementWaitsFor",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/next_test.go",
+              "red": "5cd748e2a068b20d58e3450fdec4be2584a4e86481e74313b2c4e53ad24e7131"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestInbox_KeepsAQuestionUntilAPersonWhoseApprovalCountsAnswersIt",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/inbox_test.go",
+              "red": "9c4fce72148d4d272c4aa378f062319404f1230a3681fd452d00449c026078bd"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-6.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_SendTheOneRequestOfTheirRoute",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "cb9ae58edaf9a4b24739eb4fee416cd3a2e11d990619e615fc2d9c323bac553f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-6.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_SendTheOneRequestOfTheirRoute",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "cb9ae58edaf9a4b24739eb4fee416cd3a2e11d990619e615fc2d9c323bac553f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-6.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/change_review_test.go",
+              "red": "cb9ae58edaf9a4b24739eb4fee416cd3a2e11d990619e615fc2d9c323bac553f"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-6.4",
+          "changed_after_red": "one name was added to what --read-only must not serve, a guard that the new command is a writing one",
+          "tests": [
+            {
+              "test": "./internal/cli:TestMCPList_PrintsTheDefaultSelectionAsTools",
+              "failed": {
+                "at": "2027-01-01T09:58:57Z",
+                "tree": "4d2dc16d2c0ce6c0429729bca7977ac102f9801c",
+                "commit": "034f585de3ff9db72d8ee918d2d8a5e6bfaa6572",
+                "patch": "32c002252ac0da7558d3a67689c86ec737a0571d90961e34b17fb629300d29d1"
+              },
+              "passed": {
+                "at": "2027-01-01T10:02:11Z",
+                "tree": "3cac78ad3e5ba9f67fb223f4df99c500185ac5fc"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/cli/mcp_test.go",
+              "red": "f4751b9839c6a5d85607a8beb2cdc10b9ea9730b722399cb30d4ae5fcc42915a",
+              "green": "1427c2f4f26bced57f93169c2e1a04f33a4c0b8d35b7672ce38ad1144878af75"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "8123a9debac95d3219ba5578cc3a7503c27c2b88d9cb3c8e734561150db6f1f2"
+        },
+        {
+          "path": "docs/cli.md",
+          "sha256": "0cbe0f730b672686c20569de5bfa0b0e8cc9a310636bbff3ddd205d9d754eb3d"
+        },
+        {
+          "path": "internal/cli/change.go",
+          "sha256": "d5fe35ad66ece3f5716283a0890c847c93d82a845726e3e669510ba2ce5427ce"
+        },
+        {
+          "path": "internal/cli/change_review.go",
+          "sha256": "8c8b832197a662b1186d920f68191bf5d9460d96ba0867944853b2b488882c86"
+        },
+        {
+          "path": "internal/cli/change_review_test.go",
+          "sha256": "cb9ae58edaf9a4b24739eb4fee416cd3a2e11d990619e615fc2d9c323bac553f"
+        },
+        {
+          "path": "internal/cli/mcp_test.go",
+          "sha256": "f4751b9839c6a5d85607a8beb2cdc10b9ea9730b722399cb30d4ae5fcc42915a"
+        },
+        {
+          "path": "internal/policy/inbox.go",
+          "sha256": "65956591bd899299a8c61550aca6b734b4acc97395de173fbe107a3c19f9b840"
+        },
+        {
+          "path": "internal/policy/inbox_test.go",
+          "sha256": "9c4fce72148d4d272c4aa378f062319404f1230a3681fd452d00449c026078bd"
+        },
+        {
+          "path": "internal/policy/next.go",
+          "sha256": "e365b2d2549315664bb69197b242e2954d56f6b15149acd9cb74f009f04e09f1"
+        },
+        {
+          "path": "internal/policy/next_test.go",
+          "sha256": "5cd748e2a068b20d58e3450fdec4be2584a4e86481e74313b2c4e53ad24e7131"
+        },
+        {
+          "path": "test/e2e/escalation_test.go",
+          "absent": true
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "started_from": "9df51cfcfca3be6a60580b1b6dee868c5f132c2f",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestEscalation_AnAgentsQuestionHoldsAChangeUntilAPersonAnswersIt",
+              "passed": {
+                "at": "2027-01-01T10:05:28Z",
+                "tree": "30a3a166b22fcd8f4ad475b391f8836840b990de"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/escalation_test.go",
+              "red": "bf7bc4df977027cb898dec95a42c32b6b399300b569b5d79fdf0a6c01ff231e9"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestEscalation_AnAnsweredQuestionSurvivesARebase",
+              "passed": {
+                "at": "2027-01-01T10:05:28Z",
+                "tree": "30a3a166b22fcd8f4ad475b391f8836840b990de"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/escalation_test.go",
+              "red": "bf7bc4df977027cb898dec95a42c32b6b399300b569b5d79fdf0a6c01ff231e9"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

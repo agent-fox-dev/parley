@@ -16,19 +16,69 @@ import (
 )
 
 // openStore opens a store with nothing but the schema of the policy
-// revisions, of the verdicts and check results and of the review requests
-// written.
+// component.
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	dir := t.TempDir()
+	return openStoreIn(t, t.TempDir(), policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
+}
+
+// openStoreIn opens the store of the directory dir with steps.
+func openStoreIn(t *testing.T, dir string, steps ...store.Step) *store.Store {
+	t.Helper()
 	s, err := store.Open(context.Background(), store.Options{
 		DatabasePath: filepath.Join(dir, "parley.db"), WorkspaceRoot: filepath.Join(dir, "workspaces"),
-	}, []store.Step{policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep})
+	}, steps)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func TestEscalationStep_KeepsTheVerdictsGivenBefore(t *testing.T) {
+	dir := t.TempDir()
+	// rows is the verdicts s holds, each as one line.
+	rows := func(s *store.Store) []string {
+		t.Helper()
+		rs, err := s.Main().Query(`SELECT concat_ws(' ', id, workspace_slug, number, version, user_id, username, credential_type,
+	credential_id, verdict, comment, carried_from, created_at) FROM change_approvals ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Close()
+		var out []string
+		for rs.Next() {
+			var row string
+			if err := rs.Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, row)
+		}
+		return out
+	}
+	const insert = `INSERT INTO change_approvals (id, workspace_slug, number, version, user_id, username, credential_type,
+	credential_id, verdict, comment, carried_from, created_at) VALUES (?, 'api', 1, ?, 'u1', 'dana', 'pat', 't1', ?, 'why', ?, 7)`
+	before := openStoreIn(t, dir, policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep)
+	for _, v := range [][]any{{"a", 1, "approve", nil}, {"b", 2, "reject", 1}} {
+		if _, err := before.Main().Exec(insert, v...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := rows(before)
+	if err := before.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	after := openStoreIn(t, dir, policy.SchemaStep, policy.ReviewStep, policy.ReviewRequestsStep, policy.EscalationStep)
+	if got := rows(after); len(got) != 2 || !reflect.DeepEqual(got, want) {
+		t.Errorf("the verdicts after the step are %q, want %q", got, want)
+	}
+	if _, err := after.Main().Exec(insert, "c", 1, "approve", nil); err == nil {
+		t.Error("a second verdict of the user on the version is stored, want the unique key kept")
+	}
+	if _, err := after.Main().Exec(`INSERT INTO change_answers (approval_id, question_id) VALUES ('a', 'gone')`); err == nil {
+		t.Error("an answer to a verdict that is not there is stored, want it refused")
+	}
 }
 
 func TestWorkspaceDeleted_DropsThePolicyAndEvidenceOfTheWorkspaceOnly(t *testing.T) {

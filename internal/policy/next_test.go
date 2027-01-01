@@ -59,9 +59,13 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 	check := func(status string) func(*Requirement) {
 		return func(r *Requirement) { r.Checks = []Check{{"ci", status}} }
 	}
-	pendingAgent := func(r *Requirement) { r.Agents = []AgentStatus{{"sec", agentPending}} }
+	pendingAgent := func(r *Requirement) { r.Agents = []AgentStatus{{Username: "sec", Status: agentPending}} }
 	missing := func(r *Requirement) { r.Approvals.Required = 1 }
 	unknown := func(ch *change.Change) { ch.Mergeable = change.MergeableUnknown }
+	asked := func(r *Requirement) {
+		r.Agents = []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
+	}
+	const question = `{"kind":"question","who":"person","agent":"sec","rules":["a"],"approvers":["owner"],"approval_id":"q1","question":"May it?"}`
 	const approval = `{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}`
 	for _, tc := range []struct {
 		name  string
@@ -75,6 +79,10 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 		{"a pending check and a pending agent",
 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); pendingAgent(r) }))), 0,
 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]}]}`},
+		{"an open question", landable(requiring(t, unsatisfied("a", asked))), 0, `{"who":"person","reasons":[` + question + `]}`},
+		{"a pending check, a missing approval and an open question",
+			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); missing(r); asked(r) }))), 0,
+			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},` + approval + `,` + question + `]}`},
 		{"a pending agent and a missing approval",
 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { pendingAgent(r); missing(r) }))), 0,
 			`{"who":"reviewer","reasons":[{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]},` + approval + `]}`},
@@ -92,8 +100,9 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 }
 
 func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
+	asked := []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
 	both := func(r *Requirement) {
-		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{"sec", agentPending}}
+		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
 	}
 	for _, tc := range []struct {
 		name string
@@ -102,7 +111,7 @@ func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
 	}{
 		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", checkPassed}} })},
 			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]}]}`},
-		{"an agent that rejected", []Requirement{unsatisfied("a", func(r *Requirement) { r.Agents = []AgentStatus{{"sec", agentRejected}} })},
+		{"an agent that rejected", []Requirement{unsatisfied("a", func(r *Requirement) { r.Agents = []AgentStatus{{Username: "sec", Status: agentRejected}} })},
 			`{"who":"author","reasons":[{"kind":"agent_rejected","who":"author","agent":"sec","rules":["a"]}]}`},
 		{"a person's rejection in two rules", []Requirement{
 			unsatisfied("a", func(r *Requirement) { r.Approvals.Rejected = true }), {Rule: "b", Satisfied: true},
@@ -113,6 +122,10 @@ func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
 		{"two rules that block", []Requirement{
 			unsatisfied("a", func(r *Requirement) { r.Block = true }), unsatisfied("b", func(r *Requirement) { r.Block = true })},
 			`{"who":"person","reasons":[{"kind":"blocked","who":"person","rule":"a"},{"kind":"blocked","who":"person","rule":"b"}]}`},
+		{"two rules that wait for the same question", []Requirement{
+			unsatisfied("a", func(r *Requirement) { r.Agents = asked }),
+			unsatisfied("b", func(r *Requirement) { r.Agents, r.Approvals.Approvers = asked, []string{"owner", "user:mel"} })},
+			`{"who":"person","reasons":[{"kind":"question","who":"person","agent":"sec","rules":["a","b"],"approvers":["owner","user:mel"],"approval_id":"q1","question":"May it?"}]}`},
 		{"two rules that name the same check and agent", []Requirement{unsatisfied("a", both), unsatisfied("b", both)},
 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a","b"]},` +
 				`{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a","b"]}]}`},

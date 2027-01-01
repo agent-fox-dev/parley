@@ -95,10 +95,14 @@ func (r Requirement) MarshalJSON() ([]byte, error) {
 
 // AgentStatus is an agent a requirement names, by the username the rule
 // gives, with the status of its verdict on the version evaluated:
-// "approved", "rejected", or "pending" while it has none that counts.
+// "approved", "rejected", "needs_person" while the question it asked is
+// open, with the id of that verdict and the question, or "pending" while
+// it has none that counts. An agent whose question is answered approved.
 type AgentStatus struct {
-	Username string `json:"username"`
-	Status   string `json:"status"`
+	Username   string `json:"username"`
+	Status     string `json:"status"`
+	ApprovalID string `json:"approval_id,omitempty"`
+	Question   string `json:"question,omitempty"`
 }
 
 // Approvals is how many approvals a requirement needs, from whom, how many
@@ -242,7 +246,7 @@ func group(ctx context.Context, doc *Document, target string, files []string) ([
 // requirement is the requirement of a selection given its evidence. A named
 // check with no result is pending, and so is a named agent with no status.
 // It is satisfied only when every agent approved as well: an agent that is
-// pending or rejected holds the requirement back as a missing approval
+// pending, rejected or needs a person holds the requirement back as a missing approval
 // does, so that the landing is pending and never blocked for it.
 func requirement(g selection, a EvidenceAnswer) Requirement {
 	r := Requirement{
@@ -273,7 +277,8 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 			status = agentPending
 		}
 		passed = passed && status == agentApproved
-		r.Agents = append(r.Agents, AgentStatus{Username: name, Status: status})
+		asked := a.Questions[name]
+		r.Agents = append(r.Agents, AgentStatus{Username: name, Status: status, ApprovalID: asked.ApprovalID, Question: asked.Question})
 	}
 	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed
 	return r
@@ -294,6 +299,8 @@ const (
 	agentApproved = "approved"
 	agentRejected = "rejected"
 	agentPending  = "pending"
+	// agentNeedsPerson is the status of one whose question is open.
+	agentNeedsPerson = "needs_person"
 )
 
 // distinct is names with each name once, at its first position.

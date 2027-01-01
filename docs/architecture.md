@@ -1062,7 +1062,11 @@ the status of that agent's entry in the `agents` of a requirement whose
 rule names it, resolved at each evaluation to the agent of exactly that
 username assigned to the change's workspace and matched by user id, so
 that a later agent of the same username inherits nothing. With
-`fresh_agents` a carried copy gives no status. A
+`fresh_agents` a carried copy gives no status. An agent may ask a person
+instead of deciding: its entry is then open until an approval that counts
+toward that requirement names the question. What a verdict answers is a row
+of `change_answers` that points at both verdicts and goes with either, so
+that no answer outlives its question. A
 **check** is a named result reported by an external runner; the hub runs
 no builds. Both carry over to a patch-equivalent version, so a rebase or
 restack does not discard review.

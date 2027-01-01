@@ -88,3 +88,51 @@ var ReviewRequestsStep = store.Step{
 		return err
 	},
 }
+
+// EscalationStep lets a verdict be needs_person, with its question, and
+// creates the record of the questions each verdict answers. The check on
+// the verdicts cannot be altered in SQLite, so the table is made anew with
+// every row of the old one, and applies after ReviewStep. An answer joins
+// two verdicts on one version and goes with either, by the foreign keys,
+// whichever statement deletes it.
+var EscalationStep = store.Step{
+	Name:   "change_approvals_questions",
+	Target: store.Main,
+	Apply: func(ctx context.Context, tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE change_approvals_new (
+	id              TEXT PRIMARY KEY,
+	workspace_slug  TEXT NOT NULL,
+	number          INTEGER NOT NULL,
+	version         INTEGER NOT NULL CHECK (version > 0),
+	user_id         TEXT NOT NULL,
+	username        TEXT NOT NULL,
+	credential_type TEXT NOT NULL,
+	credential_id   TEXT NOT NULL,
+	verdict         TEXT NOT NULL CHECK (verdict IN ('approve', 'reject', 'needs_person')),
+	comment         TEXT NOT NULL,
+	carried_from    INTEGER,
+	created_at      INTEGER NOT NULL,
+	question        TEXT CHECK ((question IS NOT NULL) = (verdict = 'needs_person')),
+	UNIQUE (workspace_slug, number, version, user_id)
+)`,
+			`INSERT INTO change_approvals_new
+(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at)
+SELECT id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at
+FROM change_approvals`,
+			`DROP TABLE change_approvals`,
+			`ALTER TABLE change_approvals_new RENAME TO change_approvals`,
+			`CREATE TABLE change_answers (
+	approval_id TEXT NOT NULL REFERENCES change_approvals (id) ON DELETE CASCADE,
+	question_id TEXT NOT NULL REFERENCES change_approvals (id) ON DELETE CASCADE,
+	PRIMARY KEY (approval_id, question_id)
+)`,
+			`CREATE INDEX change_answers_question ON change_answers (question_id)`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}
