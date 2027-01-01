@@ -1435,25 +1435,26 @@ curl "$H/user/inbox?now=true" -H "Authorization: Bearer $PARLEY_TOKEN"
 ```
 
 The answer is the [list envelope](#lists-and-paging). An entry is one draft
-or open change that has at least one reason addressed to you:
+or open change that has at least one reason addressed to you, or a landed
+one that can have [broken its branch](#is-the-branch-still-good):
 
 | Member | Meaning |
 |---|---|
 | `workspace`, `number`, `ref`, `title`, `author` | the change, in its target workspace |
 | `version`, `head_sha`, `session_id` | its current version, with its head and session |
 | `as` | the roles you are asked in, in the order `author`, `reviewer`, `approver`, `owner` |
-| `who` | the change's own [`next.who`](#the-next-move) |
+| `who` | the change's own [`next.who`](#the-next-move); `author` for a landed change, whose `next` is `null` |
 | `now` | `true` when one of the entry's reasons has that `who`: it is your move already. `false` means it will be, after somebody else's |
-| `reasons` | the reasons of the change's `next` that are addressed to you, and no others |
+| `reasons` | the reasons of the change's `next` that are addressed to you, and no others; of a landed change one `broke_branch` per red rule that suspects it, with `rule`, `branch`, the failed `checks` and `sha`, the first commit they fail on |
 
 A reason is addressed to you in these roles:
 
 | Role | Reasons |
 |---|---|
-| `author` | of a change you opened: every reason with `who` `author`, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
+| `author` | of a change you opened: every reason with `who` `author`, `broke_branch` included, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
 | `reviewer` | `verdict` naming you, an agent assigned to the workspace |
 | `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version, and `question` when you are among its `approvers`, until it is answered, also when you have approved already |
-| `owner` | in a workspace you own: `blocked`, and `land` when the change's author may not land it |
+| `owner` | in a workspace you own: `blocked`, `broke_branch`, and `land` when the change's author may not land it |
 
 | Parameter | Effect |
 |---|---|
@@ -4533,7 +4534,7 @@ it from their own fork. One branch is the source of at most one draft or
 open change.
 
 ```json
-{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[]}]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
+{"workspace_slug":"demo","number":1,"ref":"demo#1","title":"Add x","intent":"Because y","state":"open","target_branch":"main","source":{"workspace_slug":"demo","branch":"feat"},"version":1,"head_sha":"0b86db2bc73da0f067ec404140cfc00060162383","base_sha":"dc54adf9e0607cad9039738e34a4c3061a859f17","depends_on":null,"dependants":[],"author":{"actor_type":"api_key","actor_id":"bce9bb4d-cbcb-47c3-ab7a-d18f4b5ab95a","username":"owner"},"session_id":null,"sessions":[],"mergeable":"unknown","conflict":null,"needs_restack":false,"restack_reason":null,"stats":{"commits":1,"files_changed":1,"insertions":1,"deletions":0},"paths":["feat.txt"],"paths_truncated":false,"landing":{"status":"ready","reason":null,"requirements":[{"rule":"default","paths":["feat.txt"],"approvals":{"required":0,"counted":0,"approvers":["owner"],"rejected":false},"checks":[],"block":false,"satisfied":true,"agents":[]}],"paused":[]},"auto_land":false,"next":{"who":"hub","reasons":[{"kind":"mergeability","who":"hub"}]},"labels":["docs"],"landed":null,"reverts":null,"reverted_by":null,"created_at":"2026-11-15T13:12:13Z","updated_at":"2026-11-15T13:12:13Z"}
 ```
 
 | Member | Meaning |
@@ -4607,6 +4608,7 @@ open change always has at least one reason.
 | `mergeability` | `hub` | `mergeable` is `unknown` | |
 | `restacking` | `hub` | `needs_restack` is true and names no `restack_reason`. The hub names one whenever it sets the flag today | |
 | `below` | `hub` | a change below it in its [stack](#stacks) is not landable | `number`: the lowest such change, left out for a token bound to a task fork that the change does not come from |
+| `paused` | `hub` | its target branch is broken and a rule [holds it back](#holding-changes-back-while-a-branch-is-broken); one per rule | `rule`, `branch`, `checks` |
 | `auto_land` | `hub` | the change is landable and `auto_land` is on | |
 | `land` | `ready` | the change is landable and `auto_land` is off | |
 
@@ -5449,7 +5451,7 @@ Every member is always present, `null` where the attempt has no value.
 | `noop` | `true` when every commit was on the target already: the target did not move, and the change is `landed` at that head |
 | `commits` | each landed commit: `change`, `version_sha` (the commit of the version) and `landed_sha` (the commit it landed as); one entry per change with `squash` |
 | `conflict` | the conflict report of a `conflict` attempt (below) |
-| `blocked` | for a `blocked` attempt: the `change` that stopped it, its landing `status` and its `requirements` (see [The landing of a change](#the-landing-of-a-change)) |
+| `blocked` | for a `blocked` attempt: the `change` that stopped it, its landing `status`, its `requirements` and what has `paused` it (see [The landing of a change](#the-landing-of-a-change)) |
 | `error` | why a `failed` attempt failed: `contention`, `timeout`, `origin_rejected` or `internal` |
 | `override` | `{"reason": …}` when an override let at least one change pass |
 | `policy_revision` | the revision of the policy that judged the attempt |
@@ -5718,7 +5720,7 @@ commits.
 | Member | Meaning |
 |---|---|
 | `rules` | at most 200 rules; absent is none |
-| `after_landing` | at most 20 rules that say when a branch is good [after landing](#is-the-branch-still-good); absent is none. They ask nothing of a change |
+| `after_landing` | at most 20 rules that say when a branch is good [after landing](#is-the-branch-still-good); absent is none. One with `pause` holds changes back while its branch is broken |
 | `default` | the requirement of a file no rule selects; absent requires nothing |
 | `name` | lower-case letters, digits, `_` and `-`, at most 63 characters, unique, not `default` |
 | `paths` | required: path globs, each 1 to 255 characters, not starting with `/`. A glob matches the whole path: `*` any run without `/`, `**` any run including `/`, `?` one character other than `/` |
@@ -5748,14 +5750,18 @@ parent's policy.
 ### The landing of a change
 
 Every draft and open change carries its `landing`: the policy's current
-answer for its current version. It has a `status`, the `requirements`, and
-a `reason` when a structural cause blocks it.
+answer for its current version. It has a `status`, the `requirements`, what
+has `paused` it, and a `reason` when a structural cause blocks it.
 
 | `status` | Meaning |
 |---|---|
-| `ready` | every requirement is satisfied, or there is none |
-| `pending` | a requirement lacks approvals, a passed check or the approval of a required agent, or has an outstanding rejection, an agent's included. It can become `ready`, and the owner may land over it with an `override` |
+| `ready` | every requirement is satisfied, or there is none, and nothing has paused it |
+| `pending` | a requirement lacks approvals, a passed check or the approval of a required agent, or has an outstanding rejection, an agent's included; or a broken branch [holds the change back](#holding-changes-back-while-a-branch-is-broken). It can become `ready`, and the owner may land over it with an `override` |
 | `blocked` | a requirement has `block`, the change is a draft (`reason` `draft`), or the change cannot land as it is (`reason` `target_not_found`, `nothing_to_land`, `unrelated_history` or `merge_commits`). No approval or override lifts it |
+
+`paused` has one entry per rule for after landing that holds the change
+back, `{"rule", "branch", "checks", "since"}` with the checks that fail, in
+the policy's order; `[]` for none.
 
 Each requirement says what is missing:
 
@@ -5882,7 +5888,7 @@ Under the document above, stored as revision 1:
   "approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},
   "checks":[{"name":"test","status":"pending"},
             {"name":"billing-e2e","status":"pending"}],
-  "block":false,"satisfied":false,"agents":[]}]}
+  "block":false,"satisfied":false,"agents":[]}],"paused":[]}
 ```
 
 Once the change is open as `demo#1`, the CI runner reports its result with
@@ -6189,7 +6195,9 @@ Changes land side by side, each judged by the checks of its own version.
 Two changes that pass alone can break the branch together. So a runner
 builds the branch after a land and reports the result on the landed commit,
 and the hub answers whether the branch is good and, when it is not, which
-landed changes can have broken it. Nothing here holds back a land.
+landed changes can have broken it. A rule may also
+[hold back](#holding-changes-back-while-a-branch-is-broken) further changes
+until the branch is repaired.
 
 Which checks decide about which branch is part of the
 [policy](#how-policy-is-written-and-evaluated), in `after_landing`:
@@ -6206,8 +6214,12 @@ Which checks decide about which branch is part of the
 | `name` | as a rule's name, unique in the list |
 | `targets` | branch globs; absent means the workspace's default branch alone |
 | `checks` | 1 to 20 check names, each once |
+| `pause` | `true` holds back changes into a branch that is `red`; absent is `false` |
+| `paths` | with `pause`, the path globs of the changes it holds back, written as a rule's; absent is every path |
+| `exclude` | with `pause`, path globs it does not hold back; absent is none |
 
-Any other member is refused. Each rule gives every existing branch it
+`paths` and `exclude` without `pause` are refused, except for the values the
+hub itself writes for them, `["**"]` and `[]`. Any other member is refused. Each rule gives every existing branch it
 matches one **state**. For each check the hub takes the latest result that
 is `passed` or `failed`: the one on the commit no other reported commit
 descends from, and of several such commits the one reported last.
@@ -6315,6 +6327,51 @@ without a result has `null` in every member but `name`. For a failed check:
 
 The suspects are a range and no verdict. To narrow it, build a commit in the
 middle and report the result.
+
+While a landed change is a suspect of a red rule of its target branch, it is
+in the [inbox](#get-apiv1userinbox) of its author and of the workspace's
+owner, with the reason `broke_branch`. It leaves when the rule is green,
+when a result clears it, or when a change that reverts it has landed.
+
+### Holding changes back while a branch is broken
+
+Every land on a broken branch makes the cause harder to find. A rule of
+`after_landing` with `pause` stops them:
+
+```json
+{"after_landing": [
+  {"name": "main-build", "checks": ["build"],
+   "pause": true, "paths": ["api/**"], "exclude": ["api/docs/**"]}
+]}
+```
+
+While `main-build` is `red` on a branch, every draft and open change into
+that branch with a file that `paths` selects and `exclude` does not shows
+the rule in `paused` of its [landing](#the-landing-of-a-change):
+
+```json
+{"status":"pending","reason":null,"requirements":[…],
+ "paused":[{"rule":"main-build","branch":"main","checks":["build"],
+   "since":"2026-12-21T11:13:37Z"}]}
+```
+
+A change that would be `ready` is `pending`; one that is `blocked` stays so.
+Nobody has to do anything for it. The report that turns the rule green
+evaluates every change into the branch again in its own transaction, writes
+`parley.change.ready` for those that can land, and those with `auto_land`
+land. If one of these changes cannot be stored, the report fails as a whole
+with `500` and can be sent again. `unknown` holds nothing back.
+
+Two ways lead past a pause:
+
+- A change that [reverts](#post-apiv1workspacesslugchangesnumberrevert) a
+  suspect of the rule is not held by it.
+- The owner lands any other repair with an `override` and a reason.
+
+A new policy takes effect on every change at once, with the state its rules
+give each branch at that moment. A branch moved by force evaluates no
+change, so a landing may show an old pause until the next report; the land
+itself is judged by the branch as it is then.
 
 ## Awareness
 
