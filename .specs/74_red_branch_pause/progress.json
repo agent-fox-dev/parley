@@ -3,7 +3,7 @@
   "spec_id": "74",
   "spec_name": "red_branch_pause",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2027-01-01T10:55:02Z",
   "activation": {
     "profile": "full",
     "intent_hash": "32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591",
@@ -15,7 +15,72 @@
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "started_from": "a9221194143101b72a084635af34456bf9be4fe4",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_AcceptsADocumentAndReturnsItsNormalForm",
+              "failed": {
+                "at": "2027-01-01T10:52:28Z",
+                "tree": "9d33a268431471a655473d7b8fb4f94aacdba15a",
+                "commit": "a9221194143101b72a084635af34456bf9be4fe4",
+                "patch": "910555012f379b9aa80ac3b74885343bba78a66d6b3c5bfbd53500b5665361f8"
+              },
+              "passed": {
+                "at": "2027-01-01T10:55:01Z",
+                "tree": "33f181dda116eee15c240736f9af78237bfcbacd"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/document_test.go",
+              "red": "f0ad1006484125c4575c5cc5fecf922e6d8c42a210aa02a522f12b431a66c85c"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestValidate_RefusesADocumentThatBreaksTheFormat",
+              "failed": {
+                "at": "2027-01-01T10:52:28Z",
+                "tree": "9d33a268431471a655473d7b8fb4f94aacdba15a",
+                "commit": "a9221194143101b72a084635af34456bf9be4fe4",
+                "patch": "910555012f379b9aa80ac3b74885343bba78a66d6b3c5bfbd53500b5665361f8"
+              },
+              "passed": {
+                "at": "2027-01-01T10:55:01Z",
+                "tree": "33f181dda116eee15c240736f9af78237bfcbacd"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/document_test.go",
+              "red": "f0ad1006484125c4575c5cc5fecf922e6d8c42a210aa02a522f12b431a66c85c"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "d1a54865d2399f156a03f8cfe7818e539754540860bf38959801f2b028e9546f"
+        },
+        {
+          "path": "internal/policy/document.go",
+          "sha256": "2a67282baf0da8637a7277d21b4b0ae81e974131fceef49295cf74be38a00ed7"
+        },
+        {
+          "path": "internal/policy/document_test.go",
+          "sha256": "f0ad1006484125c4575c5cc5fecf922e6d8c42a210aa02a522f12b431a66c85c"
+        }
+      ]
     },
     {
       "id": 2,

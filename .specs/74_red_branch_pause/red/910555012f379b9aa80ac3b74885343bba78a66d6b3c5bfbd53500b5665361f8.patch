@@ -1,0 +1,62 @@
+diff --git a/internal/policy/document.go b/internal/policy/document.go
+index ef21dd75..a154bc4c 100644
+--- a/internal/policy/document.go
++++ b/internal/policy/document.go
+@@ -75,6 +75,9 @@ type AfterLandingRule struct {
+ 	Name    string   `json:"name"`
+ 	Targets []string `json:"targets,omitempty"`
+ 	Checks  []string `json:"checks"`
++	Pause   bool     `json:"pause"`
++	Paths   []string `json:"paths"`
++	Exclude []string `json:"exclude"`
+ }
+ 
+ // Matches reports whether the rule is about branch in a workspace whose
+diff --git a/internal/policy/document_test.go b/internal/policy/document_test.go
+index 3f80e2f1..2a08b350 100644
+--- a/internal/policy/document_test.go
++++ b/internal/policy/document_test.go
+@@ -94,10 +94,10 @@ func validate(t *testing.T, raw string) (*policy.Document, error) {
+ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
+ 	long := strings.Repeat("n", 63)
+ 	glob := strings.Repeat("g", 255)
+-	none := []policy.AfterLandingRule{}
++	none, all := []policy.AfterLandingRule{}, []string{"**"}
+ 	var twenty []policy.AfterLandingRule
+ 	for i := range 20 {
+-		twenty = append(twenty, policy.AfterLandingRule{Name: fmt.Sprintf("r%d", i)})
++		twenty = append(twenty, policy.AfterLandingRule{Name: fmt.Sprintf("r%d", i), Paths: all, Exclude: []string{}})
+ 		for k := range 20 {
+ 			twenty[i].Checks = append(twenty[i].Checks, fmt.Sprintf("c%d", k))
+ 		}
+@@ -138,7 +138,14 @@ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
+ 				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}}, Rules: []policy.Rule{}}},
+ 		{"rules for after landing", `{"after_landing": [{"name": "build", "checks": ["build", "e2e"]}, {"name": "default", "targets": ["release/*", "main"], "checks": ["build"]}]}`,
+ 			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{
+-				{Name: "build", Checks: []string{"build", "e2e"}}, {Name: "default", Targets: []string{"release/*", "main"}, Checks: []string{"build"}}}}},
++				{Name: "build", Checks: []string{"build", "e2e"}, Paths: all, Exclude: []string{}},
++				{Name: "default", Targets: []string{"release/*", "main"}, Checks: []string{"build"}, Paths: all, Exclude: []string{}}}}},
++		{"rules for after landing that pause", `{"after_landing": [{"name": "all", "checks": ["c"], "pause": true}, {"name": "api", "checks": ["c"], "pause": true, "paths": ["api/**"], "exclude": ["**/*.md"]}]}`,
++			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{
++				{Name: "all", Checks: []string{"c"}, Pause: true, Paths: all, Exclude: []string{}},
++				{Name: "api", Checks: []string{"c"}, Pause: true, Paths: []string{"api/**"}, Exclude: []string{"**/*.md"}}}}},
++		{"the defaults of a rule that does not pause written out", inAfterLanding(`"name": "b", "checks": ["c"], "pause": false, "paths": ["**"], "exclude": []`),
++			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{{Name: "b", Checks: []string{"c"}, Paths: all, Exclude: []string{}}}}},
+ 		{"twenty rules of twenty checks for after landing", afterLanding(20, 20), policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: twenty}},
+ 	}
+ 	for _, tc := range cases {
+@@ -269,6 +276,14 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
+ 		{"21 checks for after landing", afterLanding(1, 21), at("r0", 0, "after_landing.checks")},
+ 		{"a malformed check for after landing", inAfterLanding(`"name": "b", "checks": ["c", "No"]`), at("b", 0, "after_landing.checks[1]")},
+ 		{"a repeated check for after landing", inAfterLanding(`"name": "b", "checks": ["c", "d", "c"]`), at("b", 0, "after_landing.checks[2]")},
++		{"a pause that is no boolean", inAfterLanding(`"name": "b", "checks": ["c"], "pause": "yes"`), at("b", 0, "after_landing.pause")},
++		{"a paused path that starts with /", inAfterLanding(`"name": "b", "checks": ["c"], "pause": true, "paths": ["a", "/b"]`), at("b", 0, "after_landing.paths[1]")},
++		{"a paused path of 256 characters", inAfterLanding(`"name": "b", "checks": ["c"], "pause": true, "paths": ["` + strings.Repeat("é", 256) + `"]`), at("b", 0, "after_landing.paths[0]")},
++		{"no paused paths", inAfterLanding(`"name": "b", "checks": ["c"], "pause": true, "paths": []`), at("b", 0, "after_landing.paths")},
++		{"a paused exclude that is no list", inAfterLanding(`"name": "b", "checks": ["c"], "pause": true, "exclude": "a"`), at("b", 0, "after_landing.exclude")},
++		{"an empty paused exclude entry", inAfterLanding(`"name": "b", "checks": ["c"], "pause": true, "exclude": [""]`), at("b", 0, "after_landing.exclude[0]")},
++		{"paths without pause", inAfterLanding(`"name": "b", "checks": ["c"], "paths": ["a"]`), at("b", 0, "after_landing.paths")},
++		{"exclude without pause", inAfterLanding(`"name": "b", "checks": ["c"], "pause": false, "exclude": ["a"]`), at("b", 0, "after_landing.exclude")},
+ 		{"an unknown member for after landing", inAfterLanding(`"name": "b", "checks": ["c"], "require": {}`), at("b", 0, "after_landing.require")},
+ 	}
+ 	// Each requirement violation once inside a rule and once in default.
