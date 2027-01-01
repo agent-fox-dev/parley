@@ -24,6 +24,7 @@ each section links to the part it drives.
 | [`parley scm`](#parley-scm) | Reading and writing a repository without a clone |
 | [`parley change`](#parley-change) | Opening, reading, reviewing, restacking and landing changes |
 | [`parley land` and `parley policy`](#parley-land-and-parley-policy) | Land attempts of a workspace and its landing policy |
+| [`parley inbox`](#parley-inbox) | Finding the changes in which you have to act |
 | [`parley activity` and `parley claim`](#parley-activity-and-parley-claim) | Seeing who else touches a set of paths, and announcing your own work |
 | [`parley patch` and `parley rebuild`](#parley-patch-and-parley-rebuild) | Carry-patch workspaces: patches, rebuilds, remembered resolutions |
 | [`parley secrets` and `parley vars`](#parley-secrets-and-parley-vars) | Secrets and variables per user, organization and workspace |
@@ -1134,6 +1135,7 @@ parley change land demo 12 --wait
 | `list` | `--target <branch>`, `--author <id>\|me`, `--session <id>`, `--label <l>` | narrow the list |
 | `list` | `--path <glob>` | only changes that touch matching files |
 | `list` | `--mergeable <m>`, `--landing-status <s>` | only changes whose `mergeable` is `clean`, `conflict` or `unknown`, or whose landing status is `ready`, `pending` or `blocked` |
+| `list` | `--next <who>` | only draft and open changes whose next move is this party's: `author`, `runner`, `reviewer`, `person`, `hub` or `ready`; repeatable |
 | `list` | `--stack-of <n>` | only the changes in the stack of change `<n>` |
 | `show` | `--include <list>` | extra members to add to the change, separated by commas, such as `versions` |
 | `diff` | `--version <n>\|latest` | the version to show; the latest when not given |
@@ -1341,6 +1343,42 @@ broken pipe must not install it. And `--if-revision` makes an edit safe
 against a concurrent one: read the policy, note its `revision`, and `set`
 with that number; if someone changed it in between, the hub answers
 `revision_mismatch` and nothing is replaced.
+
+## `parley inbox`
+
+`parley inbox` lists the changes in which you have to act, in every
+workspace your credential reaches, each with the reasons addressed to you
+(see [api.md](api.md#get-apiv1userinbox)). It takes no workspace argument
+and sends one request.
+
+An agent that returns to its task fork asks what its changes need. With the
+fork's token it sees the changes it opened from there, and only what an
+author can do about them:
+
+```sh
+export PARLEY_API_KEY=$FORK_TOKEN
+parley inbox
+# … "as":["author"],"who":"author","now":true,
+#   "reasons":[{"kind":"check_failed","who":"author","name":"test","rules":["default"]}] …
+```
+
+A person starts the day with what is theirs to do already, and leaves out
+the changes that first wait for a check or an agent:
+
+```sh
+parley inbox --now
+parley change approve demo 12
+parley change list demo --next ready
+parley change land demo 12
+```
+
+| Flag | Effect |
+|---|---|
+| `--as <role>` | only what is asked of you as `author`, `reviewer`, `approver` or `owner`; repeatable |
+| `--workspace <slug>` | only the changes of this workspace |
+| `--session <id>` | only the changes of this agent session |
+| `--now` | only the changes whose next move is yours already |
+| `--limit <n>`, `--cursor <c>` | the page |
 
 ## `parley activity` and `parley claim`
 
@@ -1921,7 +1959,7 @@ offer, without starting one.
 | Flag | Effect |
 |---|---|
 | `--list` | print the tools that would be served, as a JSON array of `{name, description, input_schema}`, and exit |
-| `--groups <groups>` | the command groups to serve, separated by commas; `name:read` serves only a group's reading commands. Default: `activity,change,claim,fork,land,sandbox,scm,workspace:read` |
+| `--groups <groups>` | the command groups to serve, separated by commas; `name:read` serves only a group's reading commands. Default: `activity,change,claim,fork,inbox,land,sandbox,scm,workspace:read` |
 | `--read-only` | serve only commands that read from the hub, whatever the groups say |
 | `--workspace <slug>` | make this the default workspace of every tool, so that calls may leave the workspace out; a call may still name another |
 | `--sandbox <id>` | also serve the tools of this sandbox of `--workspace` (searching, editing and running commands inside it) |
@@ -1950,12 +1988,15 @@ not hold or cannot use:
 The flags `--api-key`, `--endpoint-url`, `--json` and `--poll-interval` are
 not parameters: the hub and the credential are fixed when the session
 starts. A session may serve at most 150 tools. Every group that can be
-named, taken together, is exactly 150 tools; the default selection is 75.
+named, taken together, is 151 tools, so a session cannot have all of them;
+the default selection is 76.
 
 `change_review_requests` is served with the group `change`, by default and
 with `--read-only`. It takes no workspace, also in a session started with
 `--workspace`: it answers what waits for the session's credential in every
-workspace, with the parameters `limit` and `cursor`.
+workspace, with the parameters `limit` and `cursor`. `inbox` is served the
+same way; its parameter `workspace` is a filter, which `--workspace` does
+not set.
 
 `--read-only` means the session sends the hub nothing but reads. It does
 not confine the machine `parley mcp` runs on: tools that take a local path

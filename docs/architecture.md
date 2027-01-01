@@ -1037,6 +1037,21 @@ the event log's retention; the rows go with their workspace
 stored landings of the workspaces the caller is assigned to, so it shows
 what waits now.
 
+Who has to act on a change, and why, is its **next move**, the member
+`next`. It is derived when a change is answered and never stored, because
+everything it depends on is stored already and changes in several places.
+The kinds of reason, the party each is addressed to and their order are one
+table, `reasonKinds` in `internal/policy/next.go`; a feature that knows
+another reason adds a row. The change component cannot import the policy, so
+the hub registers the policy as its **next mover**
+(`RegisterNextMover`, the pattern of
+[ADR 08](adr/08-register-the-push-collaborators-on-the-ref-writer.md)), and
+`WithNext` asks it wherever a change object is answered, in the read that
+produced the other members. The hub's own reads of a change go without.
+`GET /user/inbox` (`internal/policy/inbox.go`) derives the next move of
+every draft and open change the caller can read and keeps the reasons
+addressed to them, in one snapshot of the store.
+
 Approvals and checks attach to a **version**, so evidence refers to exact
 commits. An **approval** is a user's verdict on a version. It counts when
 the user is among the rule's approvers and the verdict was not given with
