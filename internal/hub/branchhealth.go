@@ -22,7 +22,8 @@ const branchHealthHook = "branch-health"
 // deletes its results and states in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
 // The policy reads the states from it, to hold changes back while their
-// target branch is broken
+// target branch is broken, and evaluates those changes again when a report
+// finds the branch broken or good again
 // (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
 //
 // Tests change the component's dependencies with AdjustBranchHealth.
@@ -40,6 +41,7 @@ func composeBranchHealth(c *Composition) {
 		git := gitFor(c.env)
 		d := branchhealth.Deps{
 			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Changes: c.changes, Events: c.events, Now: rt.Now,
+			Changed: c.policy.ReevaluateBranch,
 			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
 				return git.Open(ctx, c.workspaces.RepoPath(slug))
 			},

@@ -131,6 +131,19 @@ func (c *Component) reevaluate(ctx context.Context, tx *sql.Tx, ch change.Change
 // governs them is read once, through tx, before the first one: nothing the
 // pass writes changes it.
 func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspace string) error {
+	return c.reevaluateAll(ctx, tx, workspace, "")
+}
+
+// ReevaluateBranch is ReevaluateWorkspace for the changes into branch
+// alone: the pass of a report that finds the branch broken, or good again,
+// under a rule that holds changes back.
+func (c *Component) ReevaluateBranch(ctx context.Context, tx *sql.Tx, workspace, branch string) error {
+	return c.reevaluateAll(ctx, tx, workspace, branch)
+}
+
+// reevaluateAll is ReevaluateWorkspace for the changes into branch, into
+// any for "".
+func (c *Component) reevaluateAll(ctx context.Context, tx *sql.Tx, workspace, branch string) error {
 	numbers, err := c.deps.Changes.DraftAndOpen(ctx, tx, workspace)
 	if err != nil {
 		return fmt.Errorf("list the changes of %s to re-evaluate: %v", workspace, err)
@@ -143,7 +156,7 @@ func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspa
 		return fmt.Errorf("read the policy governing the changes of %s: %v", workspace, err)
 	}
 	for _, n := range numbers {
-		if err := c.reevaluateNumber(ctx, tx, workspace, n, rev); err != nil {
+		if err := c.reevaluateNumber(ctx, tx, workspace, n, branch, rev); err != nil {
 			return fmt.Errorf("re-evaluate %s of the workspace %s: %v", change.Ref(workspace, n), workspace, err)
 		}
 	}
@@ -151,10 +164,11 @@ func (c *Component) ReevaluateWorkspace(ctx context.Context, tx *sql.Tx, workspa
 }
 
 // reevaluateNumber is ReevaluateIn for the change number of the workspace
-// against rev, the revision that governs it, read through tx already.
-func (c *Component) reevaluateNumber(ctx context.Context, tx *sql.Tx, workspace string, number int64, rev Revision) error {
+// against rev, the revision that governs it, read through tx already, when
+// its target is branch or branch is "".
+func (c *Component) reevaluateNumber(ctx context.Context, tx *sql.Tx, workspace string, number int64, branch string, rev Revision) error {
 	ch, err := c.openChange(ctx, tx, workspace, number)
-	if err != nil {
+	if err != nil || branch != "" && ch.TargetBranch != branch {
 		return err
 	}
 	_, _, err = c.reevaluate(ctx, tx, ch, rev)
