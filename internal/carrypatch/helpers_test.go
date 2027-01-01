@@ -61,18 +61,7 @@ type carryHub struct {
 // startCarryHub starts a hub whose git trusts every origin of origins.
 func startCarryHub(t *testing.T, origins ...*gitrepotest.Origin) *carryHub {
 	t.Helper()
-	bundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
-	var pems []byte
-	for _, o := range origins {
-		b, err := os.ReadFile(o.CAFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		pems = append(pems, b...)
-	}
-	if err := os.WriteFile(bundle, pems, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bundle := gitrepotest.CABundle(t, origins...)
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
@@ -495,7 +484,7 @@ func (h *patchHub) trust(t *testing.T, caFile string) {
 	}
 	h.caMu.Lock()
 	defer h.caMu.Unlock()
-	h.cas = append(h.cas, pem...)
+	h.cas = gitrepotest.AddCert(h.cas, pem)
 	next := h.caBundle + ".next"
 	if err := os.WriteFile(next, h.cas, 0o600); err != nil {
 		t.Fatal(err)
