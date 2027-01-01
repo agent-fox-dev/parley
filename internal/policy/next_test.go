@@ -77,11 +77,11 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check("failed")(r); missing(r) }))), 0,
 			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]},` + approval + `]}`},
 		{"a pending check and a pending agent",
-			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); pendingAgent(r) }))), 0,
+			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(CheckPending)(r); pendingAgent(r) }))), 0,
 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]}]}`},
 		{"an open question", landable(requiring(t, unsatisfied("a", asked))), 0, `{"who":"person","reasons":[` + question + `]}`},
 		{"a pending check, a missing approval and an open question",
-			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); missing(r); asked(r) }))), 0,
+			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(CheckPending)(r); missing(r); asked(r) }))), 0,
 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},` + approval + `,` + question + `]}`},
 		{"a pending agent and a missing approval",
 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { pendingAgent(r); missing(r) }))), 0,
@@ -102,14 +102,14 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
 func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
 	asked := []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
 	both := func(r *Requirement) {
-		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
+		r.Checks, r.Agents = []Check{{"ci", CheckPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
 	}
 	for _, tc := range []struct {
 		name string
 		reqs []Requirement
 		want string
 	}{
-		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", checkPassed}} })},
+		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", CheckPassed}} })},
 			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]}]}`},
 		{"an agent that rejected", []Requirement{unsatisfied("a", func(r *Requirement) { r.Agents = []AgentStatus{{Username: "sec", Status: agentRejected}} })},
 			`{"who":"author","reasons":[{"kind":"agent_rejected","who":"author","agent":"sec","rules":["a"]}]}`},
@@ -180,7 +180,7 @@ func TestNextMove_ListsWhatHoldsTheChangeOutsideThePolicy(t *testing.T) {
 
 func TestNextMove_AsksOnlyTheAuthorOfADraft(t *testing.T) {
 	waiting := requiring(t, unsatisfied("a", func(r *Requirement) {
-		r.Checks, r.Approvals.Required = []Check{{"ci", checkPending}}, 1
+		r.Checks, r.Approvals.Required = []Check{{"ci", CheckPending}}, 1
 	}))
 	draft := landable(waiting, func(ch *change.Change) {
 		ch.State, ch.Mergeable = change.StateDraft, change.MergeableConflict

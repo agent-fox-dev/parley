@@ -161,7 +161,8 @@ func TestReplace_KeepsTheFiftyHighestRevisions(t *testing.T) {
 func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	// The text as the store wrote it before a requirement had agents.
+	// The text as the store wrote it before a requirement had agents and a
+	// document rules for after landing.
 	const text = `{"default":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":false},` +
 		`"rules":[{"name":"docs","paths":["docs/**"],"exclude":[],"require":{"approvals":1,"approvers":["owner","member"],"checks":["test"],"fresh_checks":true,"block":false}},` +
 		`{"name":"secrets","paths":["deploy/secrets/**"],"exclude":[],"targets":["main"],"require":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":true}}]}`
@@ -186,8 +187,9 @@ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T
 			map[string]any{"name": "secrets", "paths": []any{"deploy/secrets/**"}, "exclude": []any{}, "targets": []any{"main"},
 				"require": require(0, []any{"owner"}, []any{}, false, true)},
 		},
-		"updated_at": "2026-11-16T10:00:01Z",
-		"updated_by": map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"},
+		"after_landing": []any{},
+		"updated_at":    "2026-11-16T10:00:01Z",
+		"updated_by":    map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"},
 	}
 	for _, query := range []string{"", "?revision=1"} {
 		r := w.get(t, policyPath+query, w.danaKey)

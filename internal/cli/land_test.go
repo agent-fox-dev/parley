@@ -233,7 +233,11 @@ func TestLandReads_SendTheOneGETOfTheCommand(t *testing.T) {
 		answer(http.MethodGet, landWorkspace+"/changes/12/lands", http.StatusOK, hubAnswer).
 		answer(http.MethodGet, landWorkspace+"/lands", http.StatusOK, hubAnswer).
 		answer(http.MethodGet, landPollPath, http.StatusOK, hubAnswer).
-		answer(http.MethodGet, landWorkspace+"/lands/gone", http.StatusNotFound, notFound)
+		answer(http.MethodGet, landWorkspace+"/lands/gone", http.StatusNotFound, notFound).
+		answer(http.MethodGet, landWorkspace+"/commits/"+landedSHA+"/checks", http.StatusOK, hubAnswer).
+		answer(http.MethodGet, landWorkspace+"/branch-health", http.StatusOK, hubAnswer)
+	page := []string{"--branch", "release/1", "--limit", "10", "--cursor", "c1"}
+	paged := url.Values{"branch": {"release/1"}, "limit": {"10"}, "cursor": {"c1"}}
 	since := "2026-01-02T03:04:05Z"
 	tests := []struct {
 		args    []string
@@ -253,6 +257,10 @@ func TestLandReads_SendTheOneGETOfTheCommand(t *testing.T) {
 		},
 		{[]string{"land", "show", "api", landID}, landPollPath, nil, ""},
 		{[]string{"land", "show", "api", "gone"}, landWorkspace + "/lands/gone", nil, notFound},
+		{[]string{"land", "checks", "api", landedSHA}, landWorkspace + "/commits/" + landedSHA + "/checks", nil, ""},
+		{append([]string{"land", "checks", "api", landedSHA}, page...), landWorkspace + "/commits/" + landedSHA + "/checks", paged, ""},
+		{[]string{"land", "health", "api"}, landWorkspace + "/branch-health", nil, ""},
+		{append([]string{"land", "health", "api"}, page...), landWorkspace + "/branch-health", paged, ""},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -307,6 +315,12 @@ func TestLandCommands_RefuseAMalformedCommandLineBeforeAnyRequest(t *testing.T) 
 		{[]string{"land", "list"}, "parley land list needs the argument <slug>"},
 		{[]string{"land", "list", "api", "--limit", "x"}, `"x" for "--limit" flag`},
 		{[]string{"land", "show", "api"}, "parley land show needs the argument <land-id>"},
+		{[]string{"land", "check", "api", landedSHA, "build"}, "parley land check needs the flag --status"},
+		{[]string{"land", "check", "api", landedSHA, "build", "--status", "ok"}, `--status pending, passed or failed, got "ok"`},
+		{[]string{"land", "check", "api", landedSHA, "build", "--status", ""}, `--status pending, passed or failed, got ""`},
+		{[]string{"land", "check", "api", landedSHA, "--status", "passed"}, "parley land check needs the argument <name>"},
+		{[]string{"land", "checks", "api"}, "parley land checks needs the argument <sha>"},
+		{[]string{"land", "health"}, "parley land health needs the argument <slug>"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -319,5 +333,56 @@ func TestLandCommands_RefuseAMalformedCommandLineBeforeAnyRequest(t *testing.T) 
 	}
 	if sent := hub.recorded(); len(sent) != 0 {
 		t.Errorf("the hub got %v, want no request", sent)
+	}
+}
+
+// landedSHA is a commit a land made.
+const landedSHA = "6d2ec0406c25abdbdf0518833eff0667aecbff02"
+
+func TestLandCheck_SendsTheResultWithAMemberForEachFlagGiven(t *testing.T) {
+	t.Parallel()
+	path := landWorkspace + "/commits/" + landedSHA + "/checks/build"
+	hub := newStubHub(t).answer(http.MethodPut, path, http.StatusOK, hubAnswer)
+	for _, tt := range []struct {
+		flags []string
+		body  string
+	}{
+		{[]string{"--status", "pending"}, `{"status":"pending"}`},
+		{[]string{"--status", "failed", "--branch", "release/1", "--summary", "3 errors", "--url", "https://ci.example/9"},
+			`{"status":"failed","branch":"release/1","summary":"3 errors","url":"https://ci.example/9"}`},
+	} {
+		code, stdout, stderr, sent := runOnHub(t, hub, append([]string{"land", "check", "api", landedSHA, "build"}, tt.flags...)...)
+		got := wantOnlyRequest(t, sent, http.MethodPut, path)
+		wantJSONBody(t, got.body, tt.body)
+		wantResult(t, code, stdout, stderr, hubAnswer)
+	}
+}
+
+func TestLandHealth_FailsOnARedBranchWhenAsked(t *testing.T) {
+	t.Parallel()
+	const (
+		green = `{"items":[{"branch":"main","rule":"a","state":"green"},{"branch":"next","rule":"a","state":"unknown"}],"next_cursor":null}`
+		red   = `{"items":[{"branch":"main","rule":"a","state":"red"},{"branch":"main","rule":"b","state":"red"},{"branch":"next","rule":"a","state":"green"},{"branch":"release/1","rule":"a","state":"red"}],"next_cursor":null}`
+	)
+	for _, tt := range []struct {
+		name, body string
+		flags      []string
+		want       int
+	}{
+		{"green with the flag", green, []string{"--fail-on-red"}, 0},
+		{"red without it", red, nil, 0},
+		{"red with the flag", red, []string{"--fail-on-red"}, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			hub := newStubHub(t).answer(http.MethodGet, landWorkspace+"/branch-health", http.StatusOK, tt.body)
+			code, stdout, stderr, _ := runOnHub(t, hub, append([]string{"land", "health", "api"}, tt.flags...)...)
+			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
+			if tt.want != 0 {
+				if _, message, _ := clientEnvelope(t, stderr); !strings.Contains(message, "red: main, release/1") {
+					t.Errorf("the message %q does not name the red branches, each once", message)
+				}
+			}
+		})
 	}
 }

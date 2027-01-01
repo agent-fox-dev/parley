@@ -189,24 +189,13 @@ func newChangeCheckCommand() *cobra.Command {
 		Args:        []argSpec{slugArg, numberArg, {Name: "name", Required: true}},
 		Auth:        authUser,
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("status", "", "the check's status: pending, passed or failed")
-			// It fails only for a flag the set does not hold, and the line
-			// above adds it.
-			_ = cobra.MarkFlagRequired(fs, "status")
+			statusFlag(fs)
 			fs.String("version", "", versionUsage)
-			fs.String("summary", "", "a short summary of the result")
-			fs.String("url", "", "an http or https URL of the check run")
+			resultFlags(fs)
 		},
 		Run: func(c *call) error {
-			fs := c.cmd.Flags()
-			body := map[string]any{}
-			body["status"], _ = fs.GetString("status")
-			addVersion(fs, body)
-			for _, flag := range []string{"summary", "url"} {
-				if fs.Changed(flag) {
-					body[flag], _ = fs.GetString(flag)
-				}
-			}
+			body := checkBody(c.cmd.Flags())
+			addVersion(c.cmd.Flags(), body)
 			return sendWith(c, nil, body)
 		},
 	})
@@ -214,11 +203,43 @@ func newChangeCheckCommand() *cobra.Command {
 		if err := checkVersion(cmd); err != nil {
 			return err
 		}
-		if status, _ := cmd.Flags().GetString("status"); !slices.Contains(checkStatuses, status) {
-			return usageError("%s takes --status pending, passed or failed, got %q", cmd.CommandPath(), status)
-		}
-		return nil
+		return checkStatus(cmd)
 	})
+}
+
+// statusFlag adds the required flag --status of a command that reports a
+// check, resultFlags those that say more about the result.
+func statusFlag(fs *pflag.FlagSet) {
+	fs.String("status", "", "the check's status: pending, passed or failed")
+	// It fails only for a flag the set does not hold, and the line above
+	// adds it.
+	_ = cobra.MarkFlagRequired(fs, "status")
+}
+
+func resultFlags(fs *pflag.FlagSet) {
+	fs.String("summary", "", "a short summary of the result")
+	fs.String("url", "", "an http or https URL of the check run")
+}
+
+// checkStatus refuses a --status the hub does not know.
+func checkStatus(cmd *cobra.Command) error {
+	if status, _ := cmd.Flags().GetString("status"); !slices.Contains(checkStatuses, status) {
+		return usageError("%s takes --status pending, passed or failed, got %q", cmd.CommandPath(), status)
+	}
+	return nil
+}
+
+// checkBody is the body of a check report: the status, and a member for
+// each flag given of --summary, --url and more.
+func checkBody(fs *pflag.FlagSet, more ...string) map[string]any {
+	body := map[string]any{}
+	body["status"], _ = fs.GetString("status")
+	for _, flag := range append(more, "summary", "url") {
+		if fs.Changed(flag) {
+			body[flag], _ = fs.GetString(flag)
+		}
+	}
+	return body
 }
 
 // newChangeChecksCommand builds parley change checks: the check results

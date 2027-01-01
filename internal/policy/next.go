@@ -61,7 +61,7 @@ var reasonKinds = []reasonKind{
 		}
 		return nil
 	}},
-	{"check_failed", change.WhoAuthor, checksThatAre(checkFailed)},
+	{"check_failed", change.WhoAuthor, checksThatAre(CheckFailed)},
 	{"agent_rejected", change.WhoAuthor, agentsThatAre(agentRejected)},
 	{"rejected", change.WhoAuthor, func(s standing) []change.Reason {
 		var rules []string
@@ -75,7 +75,7 @@ var reasonKinds = []reasonKind{
 		}
 		return []change.Reason{{Rules: rules}}
 	}},
-	{"check_pending", change.WhoRunner, checksThatAre(checkPending)},
+	{"check_pending", change.WhoRunner, checksThatAre(CheckPending)},
 	{reasonVerdict, change.WhoReviewer, agentsThatAre(agentPending)},
 	{reasonApproval, change.WhoPerson, func(s standing) []change.Reason {
 		var out []change.Reason
@@ -222,6 +222,6 @@ func rejected(r Requirement) bool {
 		return true
 	}
 	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
-		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != checkPassed }) &&
+		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != CheckPassed }) &&
 		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
 }

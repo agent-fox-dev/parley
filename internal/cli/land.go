@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -100,9 +101,51 @@ func newChangeLandsCommand() *cobra.Command {
 	}.build(), true)
 }
 
-// newLandCommand builds parley land: the land attempts of a workspace.
+// newLandCheckCommand builds parley land check: the result of a check on a
+// commit of a branch, after changes landed on it.
+func newLandCheckCommand() *cobra.Command {
+	cmd := declare(command{
+		Name:        "check",
+		Description: "Report the result of a named check on a commit of a branch, such as one a land made",
+		Method:      http.MethodPut,
+		Path:        "/workspaces/:slug/commits/:sha/checks/:name",
+		Args:        []argSpec{slugArg, {Name: "sha", Required: true}, {Name: "name", Required: true}},
+		Auth:        authUser,
+		Flags: func(fs *pflag.FlagSet) {
+			statusFlag(fs)
+			fs.String("branch", "", "the branch the commit is on (default: the workspace's default branch)")
+			resultFlags(fs)
+		},
+		Run: func(c *call) error { return sendWith(c, nil, checkBody(c.cmd.Flags(), "branch")) },
+	})
+	return checkFlags(cmd, checkStatus)
+}
+
+// redBranches is the condition of parley land health --fail-on-red: a
+// state in the answer is red. The message names the branches, each once.
+func redBranches(result []byte) (bool, string) {
+	var answer struct {
+		Items []struct {
+			Branch string `json:"branch"`
+			State  string `json:"state"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(result, &answer) != nil {
+		return false, ""
+	}
+	var red []string
+	for _, s := range answer.Items {
+		if s.State == "red" && !slices.Contains(red, s.Branch) {
+			red = append(red, s.Branch)
+		}
+	}
+	return len(red) > 0, "red: " + strings.Join(red, ", ")
+}
+
+// newLandCommand builds parley land: the land attempts of a workspace, and
+// whether its branches are good after them.
 func newLandCommand() *cobra.Command {
-	return group("land", "List and show the land attempts of a workspace",
+	return group("land", "Show the land attempts of a workspace, and report and show whether its branches are good after them",
 		scmRead{
 			command: command{Name: "list", Description: "List the land attempts of a workspace, newest first", Path: "/workspaces/:slug/lands", Args: []argSpec{slugArg}},
 			query: []queryFlag{
@@ -114,6 +157,25 @@ func newLandCommand() *cobra.Command {
 		}.build(),
 		scmRead{
 			command: command{Name: "show", Description: "Show one land attempt", Path: "/workspaces/:slug/lands/:land-id", Args: []argSpec{slugArg, {Name: "land-id", Required: true}}},
+		}.build(),
+		newLandCheckCommand(),
+		scmRead{
+			command: command{Name: "checks", Description: "List the results of the checks reported on a commit, by branch and name", Path: "/workspaces/:slug/commits/:sha/checks", Args: []argSpec{slugArg, {Name: "sha", Required: true}}},
+			query: []queryFlag{
+				{name: "branch", param: "branch", usage: "only the results reported for this branch"},
+				limitFlag, cursorFlag,
+			},
+		}.build(),
+		scmRead{
+			command: command{
+				Name: "health", Description: "Show whether the branches are good after the lands, by the policy's rules for after landing, and which landed changes can have broken a red one",
+				Path: "/workspaces/:slug/branch-health", Args: []argSpec{slugArg},
+				FailOn: []failOn{{Name: "red", Description: "exit 3 when a branch in the answer is red", Check: redBranches}},
+			},
+			query: []queryFlag{
+				{name: "branch", param: "branch", usage: "only the states of this branch"},
+				limitFlag, cursorFlag,
+			},
 		}.build(),
 	)
 }

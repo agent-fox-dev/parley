@@ -158,7 +158,7 @@ does not need `secrets:read` or `tokens:manage`.
 | `git:read`, `git:write` | fetch and read source; push and write source, over git and the source control API |
 | `changes:read`, `changes:write` | read changes; open, edit and land them |
 | `changes:approve` | record a verdict on a change |
-| `checks:write` | report a check on a change |
+| `checks:write` | report a check on a change, or on a commit of a branch |
 | `patches:read`, `patches:write` | read and manage the patches of a carry-patch workspace |
 | `rebuilds:read`, `rebuilds:write` | read and run rebuilds of a carry-patch workspace |
 | `secrets:read`, `secrets:write` | read and manage secrets |
@@ -5718,6 +5718,7 @@ commits.
 | Member | Meaning |
 |---|---|
 | `rules` | at most 200 rules; absent is none |
+| `after_landing` | at most 20 rules that say when a branch is good [after landing](#is-the-branch-still-good); absent is none. They ask nothing of a change |
 | `default` | the requirement of a file no rule selects; absent requires nothing |
 | `name` | lower-case letters, digits, `_` and `-`, at most 63 characters, unique, not `default` |
 | `paths` | required: path globs, each 1 to 255 characters, not starting with `/`. A glob matches the whole path: `*` any run without `/`, `**` any run including `/`, `?` one character other than `/` |
@@ -5938,14 +5939,15 @@ included.
    "require":{"approvals":2,"approvers":["owner"],"checks":[],
               "fresh_checks":false,"block":false,
               "agents":[],"fresh_agents":false}}],
+ "after_landing":[],
  "updated_at":"2026-11-16T10:00:03Z",
  "updated_by":{"actor_type":"admin_token","actor_id":null,"username":null}}
 ```
 
 The document comes back in normal form: every requirement member present
 with its default, `targets` only on a rule that gave it. A revision stored
-before the hub knew `agents` and `fresh_agents` reads with `[]` and `false`
-at its unchanged revision. `updated_at` and
+before the hub knew `agents`, `fresh_agents` and `after_landing` reads with
+`[]`, `false` and `[]` at its unchanged revision. `updated_at` and
 `updated_by` are `null` at revision 0. The header `ETag` carries the
 revision in double quotes; send it back as `If-Match` when you replace the
 policy. `?revision=N` answers an earlier revision while it is kept, `404`
@@ -5968,7 +5970,7 @@ one `parley.policy.update` event.
 
 | Error | When |
 |---|---|
-| `400` `invalid_policy` | the document breaks a rule of the format. `error.details` names the first violation: `rule` (the rule's name, `default`, or `null` for the document as a whole), `index` (the rule's zero-based position) and `field` (for example `require.approvals` or `approvers[0]`; a field of a rule's requirement starts with `require.`, one of `default` does not). For agents: `agents` when it is not a list or has more than 10 entries; `agents[i]` for an entry that is not a string, repeats an earlier one, or is not the exact username of an agent assigned to `{slug}` (a username nobody has, a person, an agent that is not assigned here, another letter case: all the same answer); `fresh_agents` when it is not a boolean; `approvers[i]` for a `user:` entry that names an agent |
+| `400` `invalid_policy` | the document breaks a rule of the format. `error.details` names the first violation: `rule` (the rule's name, `default`, or `null` for the document as a whole), `index` (the rule's zero-based position) and `field` (for example `require.approvals` or `approvers[0]`; a field of a rule's requirement starts with `require.`, one of `default` does not). For agents: `agents` when it is not a list or has more than 10 entries; `agents[i]` for an entry that is not a string, repeats an earlier one, or is not the exact username of an agent assigned to `{slug}` (a username nobody has, a person, an agent that is not assigned here, another letter case: all the same answer); `fresh_agents` when it is not a boolean; `approvers[i]` for a `user:` entry that names an agent. The rules of `after_landing` are checked last; `index` is then the place in that list and `field` starts with `after_landing.` |
 | `400` `not_supported_on_fork` | `{slug}` is a task fork: set the policy of its parent |
 | `412` `revision_mismatch` | the policy was replaced since the revision in `If-Match`: read it again, merge, and retry |
 | `409` `workspace_archived` | the workspace is archived |
@@ -6180,6 +6182,139 @@ the version itself. A check no runner reports stays `pending`.
 
 A token bound to a task fork reads the approvals and checks, on the fork's
 parent, of changes whose source is that fork.
+
+### Is the branch still good?
+
+Changes land side by side, each judged by the checks of its own version.
+Two changes that pass alone can break the branch together. So a runner
+builds the branch after a land and reports the result on the landed commit,
+and the hub answers whether the branch is good and, when it is not, which
+landed changes can have broken it. Nothing here holds back a land.
+
+Which checks decide about which branch is part of the
+[policy](#how-policy-is-written-and-evaluated), in `after_landing`:
+
+```json
+{"after_landing": [
+  {"name": "main-build", "checks": ["build", "e2e"]},
+  {"name": "releases", "targets": ["release/*"], "checks": ["build"]}
+]}
+```
+
+| Member | Meaning |
+|---|---|
+| `name` | as a rule's name, unique in the list |
+| `targets` | branch globs; absent means the workspace's default branch alone |
+| `checks` | 1 to 20 check names, each once |
+
+Any other member is refused. Each rule gives every existing branch it
+matches one **state**. For each check the hub takes the latest result that
+is `passed` or `failed`: the one on the commit no other reported commit
+descends from, and of several such commits the one reported last.
+
+| `state` | Meaning |
+|---|---|
+| `red` | the latest result of at least one check is `failed` |
+| `green` | the latest result of every check is `passed` |
+| `unknown` | neither: a check has no result yet |
+
+A `pending` result changes no state, also when it replaces a `failed` one on
+the same commit: a branch stays red until a check passes. A result on a
+commit that is no longer on the branch, after a forced move, counts for
+nothing.
+
+| Route | Scope | What it does |
+|---|---|---|
+| [`PUT /api/v1/workspaces/{slug}/commits/{sha}/checks/{name}`](#put-apiv1workspacesslugcommitsshachecksname) | `checks:write` | reports a check on a commit of a branch |
+| [`GET /api/v1/workspaces/{slug}/commits/{sha}/checks`](#get-apiv1workspacesslugcommitsshachecks) | `changes:read` | lists the results on a commit |
+| [`GET /api/v1/workspaces/{slug}/branch-health`](#get-apiv1workspacesslugbranch-health) | `changes:read` | answers the states of the branches |
+
+A token bound to a task fork reaches none of them on the parent (`403`
+`token_bound`).
+
+### `PUT /api/v1/workspaces/{slug}/commits/{sha}/checks/{name}`
+
+Reports the result of the check `{name}` on the commit `{sha}`, a full
+commit id, of a branch. Who may call it, and the members `status`,
+`summary`, `url` and `details` with their limits, are those of a
+[check on a change](#put-apiv1workspacesslugchangesnumberchecksname). In
+place of `version` the body may name the `branch`; absent is the workspace's
+default branch. There is one result per branch, commit and name, and a
+report replaces the earlier one whole.
+
+```json
+{"branch":"main","sha":"6d2ec0406c25abdbdf0518833eff0667aecbff02",
+ "name":"build","status":"failed","summary":"3 tests failed",
+ "url":"https://ci.example/run/9","details":null,
+ "reported_by":{"actor_type":"pat",
+   "actor_id":"53874e1f-8c16-48ae-a95a-51563b197fc7","username":"dev"},
+ "updated_at":"2026-12-21T11:13:37Z"}
+```
+
+Every report writes `parley.branch.check`. One that finds a state changed
+since the last report writes `parley.branch.red` or `parley.branch.green` in
+the same transaction, one per rule. A branch that is green at its first
+results writes none. A new policy and a forced move of the branch change
+what a read answers and write no event; the next report does, when it finds
+the state different.
+
+The hub keeps the results of the 200 commits reported last per branch and
+check, and always those of the last good and the first bad commit of a red
+branch. The delete of the workspace removes them.
+
+| Error | When |
+|---|---|
+| `400` `invalid_request` | `{sha}` is no full commit id, `{name}` is no check name, or a member breaks its limit or is unknown |
+| `400` `not_supported_on_fork` | `{slug}` is a task fork: report on its parent |
+| `404` `ref_not_found` | the branch does not exist, the repository has no such commit, or the commit is not on the branch; the message says which |
+| `409` `workspace_archived`, `workspace_busy`, `workspace_not_ready` | the workspace is archived, is being cloned or maintained, or its clone failed |
+
+### `GET /api/v1/workspaces/{slug}/commits/{sha}/checks`
+
+Lists the results reported on a commit by branch, then name, in the list
+envelope; `branch` answers those of one branch. A commit without results has
+an empty list; an id that is not written in full is `400`
+`invalid_request`.
+
+### `GET /api/v1/workspaces/{slug}/branch-health`
+
+Answers the states by branch, then the rule's place in the policy, in the
+list envelope; `branch` answers those of one branch. A policy without
+`after_landing` has an empty list. Under one that has rules, a workspace
+that is being cloned or maintained is `409` `workspace_busy`, and one whose
+clone failed `409` `workspace_not_ready`; an archived one is answered.
+
+```json
+{"items":[{"branch":"main","head_sha":"9a41…","rule":"main-build",
+  "state":"red","since":"2026-12-21T11:13:37Z",
+  "checks":[
+    {"name":"build","status":"failed","sha":"6d2e…",
+     "url":"https://ci.example/run/9",
+     "last_green":"51c0…","first_red":"6d2e…",
+     "suspects":{"changes":[{"number":13,"ref":"demo#13",
+         "title":"Cache the sessions",
+         "author":{"actor_type":"api_key","actor_id":"u_1","username":"dana"},
+         "session_id":null,"landed_sha":"6d2e…","reverted_by":null}],
+       "commits":[],"complete":true,"truncated":false}},
+    {"name":"e2e","status":"passed","sha":"51c0…","url":null,
+     "last_green":null,"first_red":null,"suspects":null}]}],
+ "next_cursor":null}
+```
+
+`since` is when the state began, `null` while it is `unknown`. A check
+without a result has `null` in every member but `name`. For a failed check:
+
+| Member | Meaning |
+|---|---|
+| `last_green` | the nearest ancestor of the failing commit on which the check passed, `null` when none did |
+| `first_red` | the earliest commit after it on which the check failed |
+| `suspects.changes` | the landed changes whose commits `first_red` has and `last_green` lacks, newest first, each once |
+| `suspects.commits` | the commits in that range no change landed, such as a direct push |
+| `suspects.complete` | `false` without a `last_green`: then `first_red` alone is looked at |
+| `suspects.truncated` | `true` when the range has more than 100 commits; the newest 100 are answered |
+
+The suspects are a range and no verdict. To narrow it, build a commit in the
+middle and report the result.
 
 ## Awareness
 
@@ -8825,6 +8960,9 @@ actor is the caller unless the meaning says the hub acts on its own
 | `parley.change.abandon`, `.restore` | a change is abandoned or restored |
 | `parley.change.revert` | a reverting change is opened for a landed change (written on the original) |
 | `parley.policy.update` | a landing policy is changed |
+| `parley.branch.check` | a check result is reported on a commit of a branch |
+| `parley.branch.red` | a report finds a branch red under a rule for after landing; the metadata name the `branch`, the `rule`, the failed `checks`, the reported `sha`, and `last_green`, `first_red` and the numbers of up to 100 `suspects` |
+| `parley.branch.green` | a report finds a branch green that was announced red, with the `branch`, the `rule`, its `checks` and the reported `sha` |
 | `parley.claim.create`, `.release`, `.expire` | a claim on paths is made, released, or expired by the hub |
 | `parley.patch.create`, `.update`, `.delete`, `.restore` | a carry patch is added, changed, deleted or restored |
 | `parley.patch.reorder` | the order of the carry patches is changed |

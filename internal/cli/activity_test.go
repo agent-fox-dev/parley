@@ -20,11 +20,11 @@ func runOnHub(t *testing.T, hub *stubHub, args ...string) (code int, stdout, std
 	return code, stdout, stderr, hub.recorded()[before:]
 }
 
-// wantFailOnOverlap checks the run of a command given --fail-on-overlap,
+// wantCondition checks the run of a command given a --fail-on flag,
 // or not, against a hub that answered body: the body on stdout in every
 // case, then exit status 3 and condition_not_met on stderr when want is 3,
 // and exit status 0 and nothing on stderr when it is 0.
-func wantFailOnOverlap(t *testing.T, code int, stdout, stderr, body string, want int) {
+func wantCondition(t *testing.T, code int, stdout, stderr, body string, want int) {
 	t.Helper()
 	if want == 0 {
 		wantResult(t, code, stdout, stderr, body)
@@ -120,7 +120,7 @@ func TestActivity_FailsOnOverlapWhenAChangeOrAClaimTouchesThePaths(t *testing.T)
 			code, stdout, stderr, sent := runOnHub(t, hub, args...)
 
 			wantOnlyRequest(t, sent, http.MethodGet, activityPath)
-			wantFailOnOverlap(t, code, stdout, stderr, tt.body, tt.want)
+			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
 		})
 	}
 }

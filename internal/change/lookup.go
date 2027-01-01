@@ -3,6 +3,7 @@ package change
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -285,4 +286,31 @@ func (c *Component) ReadVersion(ctx context.Context, q Querier, workspace string
 		return Version{}, false, err
 	}
 	return vs[0], true, nil
+}
+
+// LandedBy maps those of shas, given in full, that changes of the workspace
+// landed to the numbers of the changes, the lowest where several landed one
+// commit. It is ChangeOfCommit for many commits at once, without the heads
+// of versions.
+func (c *Component) LandedBy(ctx context.Context, q Querier, workspace string, shas []string) (map[string]int64, error) {
+	in, err := json.Marshal(shas)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.querier(q).QueryContext(ctx, `SELECT landed_sha, MIN(number) FROM change_landed_commits
+WHERE landed_sha IN (SELECT value FROM json_each(?)) AND workspace_slug = ? GROUP BY landed_sha`, string(in), workspace)
+	if err != nil {
+		return nil, fmt.Errorf("find the changes that landed commits of %s: %w", workspace, err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var sha string
+		var number int64
+		if err := rows.Scan(&sha, &number); err != nil {
+			return nil, err
+		}
+		out[sha] = number
+	}
+	return out, rows.Err()
 }

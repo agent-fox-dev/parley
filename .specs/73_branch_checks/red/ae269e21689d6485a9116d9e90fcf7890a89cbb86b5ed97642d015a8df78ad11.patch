@@ -1,0 +1,227 @@
+diff --git a/internal/policy/document.go b/internal/policy/document.go
+index e069ca1b..1ec3d2bd 100644
+--- a/internal/policy/document.go
++++ b/internal/policy/document.go
+@@ -66,6 +66,13 @@ type Rule struct {
+ 	Require Require  `json:"require"`
+ }
+ 
++// AfterLandingRule is a stub.
++type AfterLandingRule struct {
++	Name    string   `json:"name"`
++	Targets []string `json:"targets,omitempty"`
++	Checks  []string `json:"checks"`
++}
++
+ // Document is a policy document in its normal form: Default always present,
+ // every requirement member filled, every Exclude a list, and Targets kept
+ // only where the author gave it. Its JSON encoding validates to an equal
+@@ -73,6 +80,7 @@ type Rule struct {
+ type Document struct {
+ 	Default Require `json:"default"`
+ 	Rules   []Rule  `json:"rules"`
++	AfterLanding []AfterLandingRule `json:"after_landing"`
+ }
+ 
+ // NeverSet is the document of a workspace that never set a policy, revision
+diff --git a/internal/policy/document_test.go b/internal/policy/document_test.go
+index b3072032..3f80e2f1 100644
+--- a/internal/policy/document_test.go
++++ b/internal/policy/document_test.go
+@@ -94,40 +94,52 @@ func validate(t *testing.T, raw string) (*policy.Document, error) {
+ func TestValidate_AcceptsADocumentAndReturnsItsNormalForm(t *testing.T) {
+ 	long := strings.Repeat("n", 63)
+ 	glob := strings.Repeat("g", 255)
++	none := []policy.AfterLandingRule{}
++	var twenty []policy.AfterLandingRule
++	for i := range 20 {
++		twenty = append(twenty, policy.AfterLandingRule{Name: fmt.Sprintf("r%d", i)})
++		for k := range 20 {
++			twenty[i].Checks = append(twenty[i].Checks, fmt.Sprintf("c%d", k))
++		}
++	}
+ 	cases := []struct {
+ 		name string
+ 		raw  string
+ 		want policy.Document
+ 	}{
+ 		{"empty object, the never-set document", `{}`, policy.NeverSet},
+-		{"three rules", threeRules, policy.Document{Default: owner(), Rules: []policy.Rule{
++		{"three rules", threeRules, policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{
+ 			{Name: "docs", Paths: []string{"docs/**", "**/*.md"}, Exclude: []string{"docs/internal/**"}, Require: owner()},
+ 			{Name: "billing", Paths: []string{"billing/**"}, Exclude: []string{}, Targets: []string{"main", "release/*"},
+ 				Require: policy.Require{Approvals: 1, Approvers: []string{"owner", "user:dana"}, Checks: []string{"test", "billing-e2e"}, FreshChecks: true, Agents: []string{}}},
+ 			{Name: "secrets", Paths: []string{"deploy/secrets/**"}, Exclude: []string{}, Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Block: true, Agents: []string{}}},
+ 		}}},
+ 		{"rule of name, paths and an empty require", `{"rules": [{"name": "a", "paths": ["a/**"], "require": {}}]}`,
+-			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a/**"}, Exclude: []string{}, Require: owner()}}}},
++			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a/**"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"members the format does not define", `{"comment": "x", "rules": [{"name": "a", "owner_team": "t", "paths": ["a"], "require": {}}]}`,
+-			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
++			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"ten approvals and a name of 63 characters", `{"rules": [{"name": "` + long + `", "paths": ["a"], "require": {"approvals": 10, "approvers": ["member"]}}]}`,
+-			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: long, Paths: []string{"a"}, Exclude: []string{},
++			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: long, Paths: []string{"a"}, Exclude: []string{},
+ 				Require: policy.Require{Approvals: 10, Approvers: []string{"member"}, Checks: []string{}, Agents: []string{}}}}}},
+ 		{"path glob of 255 characters", `{"rules": [{"name": "a", "paths": ["` + glob + `"], "require": {}}]}`,
+-			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{glob}, Exclude: []string{}, Require: owner()}}}},
++			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{glob}, Exclude: []string{}, Require: owner()}}}},
+ 		{"a requirement that names no agent", `{"default": {"approvals": 1}, "rules": [{"name": "a", "paths": ["a"], "require": {"checks": ["test"]}}]}`,
+-			policy.Document{Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
++			policy.Document{AfterLanding: none, Default: policy.Require{Approvals: 1, Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
+ 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+ 					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{"test"}, Agents: []string{}}}}}},
+ 		{"no agents and fresh_agents false, as written", `{"default": {"agents": [], "fresh_agents": false}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": [], "fresh_agents": false}}]}`,
+-			policy.Document{Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
++			policy.Document{AfterLanding: none, Default: owner(), Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{}, Require: owner()}}}},
+ 		{"agents in the order given, and fresh_agents", `{"default": {"agents": ["rev"]}, "rules": [{"name": "a", "paths": ["a"], "require": {"agents": ["sec", "rev"], "fresh_agents": true}}]}`,
+-			policy.Document{Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
++			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+ 				Rules: []policy.Rule{{Name: "a", Paths: []string{"a"}, Exclude: []string{},
+ 					Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}}}},
+ 		{"ten agents", `{"default": {"agents": ` + agentList(10) + `}}`,
+-			policy.Document{Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{},
++			policy.Document{AfterLanding: none, Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{},
+ 				Agents: []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}}, Rules: []policy.Rule{}}},
++		{"rules for after landing", `{"after_landing": [{"name": "build", "checks": ["build", "e2e"]}, {"name": "default", "targets": ["release/*", "main"], "checks": ["build"]}]}`,
++			policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: []policy.AfterLandingRule{
++				{Name: "build", Checks: []string{"build", "e2e"}}, {Name: "default", Targets: []string{"release/*", "main"}, Checks: []string{"build"}}}}},
++		{"twenty rules of twenty checks for after landing", afterLanding(20, 20), policy.Document{Default: owner(), Rules: []policy.Rule{}, AfterLanding: twenty}},
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
+@@ -188,6 +200,23 @@ func inRule(members string) string {
+ 	return `{"rules": [{"name": "r", "paths": ["a"], ` + members + `}]}`
+ }
+ 
++// afterLanding is a document of rules rules for after landing, r0, r1 and
++// so on, each of the checks c0, c1 and so on.
++func afterLanding(rules, checks int) string {
++	var names, list []string
++	for k := range checks {
++		names = append(names, fmt.Sprintf(`"c%d"`, k))
++	}
++	for i := range rules {
++		list = append(list, fmt.Sprintf(`{"name": "r%d", "checks": [%s]}`, i, strings.Join(names, ",")))
++	}
++	return `{"after_landing": [` + strings.Join(list, ",") + `]}`
++}
++
++// inAfterLanding is a document with one rule for after landing of the
++// members.
++func inAfterLanding(members string) string { return `{"after_landing": [{` + members + `}]}` }
++
+ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
+ 	type row struct {
+ 		name string
+@@ -226,6 +255,21 @@ func TestValidate_RefusesADocumentThatBreaksTheFormat(t *testing.T) {
+ 		{"rule without require", inRule(`"exclude": []`), at("r", 0, "require")},
+ 		{"require a list", inRule(`"require": []`), at("r", 0, "require")},
+ 		{"rule not an object", `{"rules": ["docs"]}`, violation{nil, new(0), "rules[0]"}},
++		{"after_landing an object", `{"after_landing": {}}`, violation{field: "after_landing"}},
++		{"after_landing null", `{"after_landing": null}`, violation{field: "after_landing"}},
++		{"21 rules for after landing", afterLanding(21, 1), violation{field: "after_landing"}},
++		{"a rule for after landing that is no object", `{"after_landing": ["build"]}`, violation{nil, new(0), "after_landing[0]"}},
++		{"a rule for after landing without name", inAfterLanding(`"checks": ["c"]`), violation{nil, new(0), "after_landing.name"}},
++		{"a malformed name for after landing", inAfterLanding(`"name": "Build", "checks": ["c"]`), at("Build", 0, "after_landing.name")},
++		{"a repeated name for after landing", `{"after_landing": [{"name": "b", "checks": ["c"]}, {"name": "b", "checks": ["c"]}]}`, at("b", 1, "after_landing.name")},
++		{"no targets for after landing", inAfterLanding(`"name": "b", "targets": [], "checks": ["c"]`), at("b", 0, "after_landing.targets")},
++		{"a target for after landing that is no glob", inAfterLanding(`"name": "b", "targets": ["main", "a..b"], "checks": ["c"]`), at("b", 0, "after_landing.targets[1]")},
++		{"no checks member for after landing", inAfterLanding(`"name": "b"`), at("b", 0, "after_landing.checks")},
++		{"no check for after landing", inAfterLanding(`"name": "b", "checks": []`), at("b", 0, "after_landing.checks")},
++		{"21 checks for after landing", afterLanding(1, 21), at("r0", 0, "after_landing.checks")},
++		{"a malformed check for after landing", inAfterLanding(`"name": "b", "checks": ["c", "No"]`), at("b", 0, "after_landing.checks[1]")},
++		{"a repeated check for after landing", inAfterLanding(`"name": "b", "checks": ["c", "d", "c"]`), at("b", 0, "after_landing.checks[2]")},
++		{"an unknown member for after landing", inAfterLanding(`"name": "b", "checks": ["c"], "require": {}`), at("b", 0, "after_landing.require")},
+ 	}
+ 	// Each requirement violation once inside a rule and once in default.
+ 	requirements := []struct{ name, members, field string }{
+@@ -360,6 +404,9 @@ func TestValidate_ReportsTheFirstViolation(t *testing.T) {
+ 		{"approvers before checks", `{"default": {"checks": ["A"], "approvers": []}}`, inDefault("approvers")},
+ 		{"block before agents", `{"default": {"agents": "rev", "block": 1}}`, inDefault("block")},
+ 		{"agents before fresh_agents", `{"default": {"fresh_agents": 1, "agents": "rev"}}`, inDefault("agents")},
++		{"the rules before those for after landing", `{"after_landing": [{"name": "X"}], "rules": [{"name": "a", "paths": [], "require": {}}]}`, at("a", 0, "paths")},
++		{"targets before checks for after landing", inAfterLanding(`"name": "b", "checks": [], "targets": []`), at("b", 0, "after_landing.targets")},
++		{"checks before an unknown member for after landing", inAfterLanding(`"name": "b", "checks": [], "a": 1`), at("b", 0, "after_landing.checks")},
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
+diff --git a/internal/policy/handlers_test.go b/internal/policy/handlers_test.go
+index 34242089..28875d37 100644
+--- a/internal/policy/handlers_test.go
++++ b/internal/policy/handlers_test.go
+@@ -49,7 +49,7 @@ func TestGetPolicy(t *testing.T) {
+ 				"approvals": 0.0, "approvers": []any{"owner"}, "checks": []any{}, "fresh_checks": false, "block": false,
+ 				"agents": []any{}, "fresh_agents": false,
+ 			},
+-			"rules": []any{}, "updated_at": nil, "updated_by": nil,
++			"rules": []any{}, "after_landing": []any{}, "updated_at": nil, "updated_by": nil,
+ 		}
+ 		for _, path := range []string{
+ 			"/api/v1/workspaces/web/policy",
+@@ -228,7 +228,8 @@ func TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven(t *testing.T) {
+ 		t.Fatalf("put = %d %s, want 200 at revision 1", r.status, r.body)
+ 	}
+ 	want := policy.Document{
+-		Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
++		AfterLanding: []policy.AfterLandingRule{},
++		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+ 		Rules: []policy.Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
+ 			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}},
+ 	}
+diff --git a/internal/policy/reevaluate_test.go b/internal/policy/reevaluate_test.go
+index 4fcade8d..9d53e1a2 100644
+--- a/internal/policy/reevaluate_test.go
++++ b/internal/policy/reevaluate_test.go
+@@ -168,6 +168,25 @@ func TestPutPolicy_ReevaluatesEveryDraftAndOpenChangeAndLeavesClosedOnes(t *test
+ 	}
+ }
+ 
++func TestPutPolicy_LeavesEveryLandingAsItWasWithRulesForAfterLanding(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	const rules = `"rules": [{"name": "free", "paths": ["free/**"], "require": {"approvals": 0}}]`
++	w.putPolicy(t, `{`+rules+`}`)
++	landings := map[int64]map[string]any{}
++	for branch, path := range map[string]string{"free": "free/x", "held": "x"} {
++		n := w.openTouching(t, branch, path)
++		w.checked(t, "api", n)
++		landings[n] = w.landing(t, n)
++	}
++	w.putPolicy(t, `{`+rules+`, "after_landing": [{"name": "free", "checks": ["test"]}]}`)
++	for n, before := range landings {
++		if got := w.landing(t, n); !reflect.DeepEqual(got, before) {
++			t.Errorf("with a rule for after landing the landing of %d is %v, want %v as without", n, got, before)
++		}
++	}
++}
++
+ func TestPutPolicy_AnnouncesEveryChangeItMakesLandableOnce(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+diff --git a/internal/policy/store_test.go b/internal/policy/store_test.go
+index 565c7171..45b3e6e9 100644
+--- a/internal/policy/store_test.go
++++ b/internal/policy/store_test.go
+@@ -161,7 +161,8 @@ func TestReplace_KeepsTheFiftyHighestRevisions(t *testing.T) {
+ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+-	// The text as the store wrote it before a requirement had agents.
++	// The text as the store wrote it before a requirement had agents and a
++	// document rules for after landing.
+ 	const text = `{"default":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":false},` +
+ 		`"rules":[{"name":"docs","paths":["docs/**"],"exclude":[],"require":{"approvals":1,"approvers":["owner","member"],"checks":["test"],"fresh_checks":true,"block":false}},` +
+ 		`{"name":"secrets","paths":["deploy/secrets/**"],"exclude":[],"targets":["main"],"require":{"approvals":0,"approvers":["owner"],"checks":[],"fresh_checks":false,"block":true}}]}`
+@@ -186,8 +187,9 @@ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T
+ 			map[string]any{"name": "secrets", "paths": []any{"deploy/secrets/**"}, "exclude": []any{}, "targets": []any{"main"},
+ 				"require": require(0, []any{"owner"}, []any{}, false, true)},
+ 		},
+-		"updated_at": "2026-11-16T10:00:01Z",
+-		"updated_by": map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"},
++		"after_landing": []any{},
++		"updated_at":    "2026-11-16T10:00:01Z",
++		"updated_by":    map[string]any{"actor_type": "api_key", "actor_id": w.dana, "username": "dana"},
+ 	}
+ 	for _, query := range []string{"", "?revision=1"} {
+ 		r := w.get(t, policyPath+query, w.danaKey)

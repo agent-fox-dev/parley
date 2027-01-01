@@ -68,7 +68,7 @@ func TestChangeOverlaps_FailsOnOverlapWhenTheListHoldsAnEntry(t *testing.T) {
 			code, stdout, stderr, sent := runOnHub(t, hub, args...)
 
 			wantOnlyRequest(t, sent, http.MethodGet, overlapsPath)
-			wantFailOnOverlap(t, code, stdout, stderr, tt.body, tt.want)
+			wantCondition(t, code, stdout, stderr, tt.body, tt.want)
 		})
 	}
 }

@@ -49,7 +49,7 @@ func TestGetPolicy(t *testing.T) {
 				"approvals": 0.0, "approvers": []any{"owner"}, "checks": []any{}, "fresh_checks": false, "block": false,
 				"agents": []any{}, "fresh_agents": false,
 			},
-			"rules": []any{}, "updated_at": nil, "updated_by": nil,
+			"rules": []any{}, "after_landing": []any{}, "updated_at": nil, "updated_by": nil,
 		}
 		for _, path := range []string{
 			"/api/v1/workspaces/web/policy",
@@ -228,7 +228,8 @@ func TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven(t *testing.T) {
 		t.Fatalf("put = %d %s, want 200 at revision 1", r.status, r.body)
 	}
 	want := policy.Document{
-		Default: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+		AfterLanding: []policy.AfterLandingRule{},
+		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
 		Rules: []policy.Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
 			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}},
 	}

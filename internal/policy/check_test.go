@@ -14,9 +14,9 @@ func TestApplying_IsTheOwnResultElseTheNearestOneThroughPatchEquivalence(t *test
 	result := func(version int64, name, status string) storedCheck {
 		return storedCheck{Version: version, Name: name, Status: status}
 	}
-	reported := []storedCheck{result(1, "test", checkPassed), result(2, "test", checkFailed),
-		result(1, "lint", checkPassed), result(4, "test", checkPending)}
-	ownPending := append(reported[:len(reported):len(reported)], result(3, "test", checkPending))
+	reported := []storedCheck{result(1, "test", CheckPassed), result(2, "test", CheckFailed),
+		result(1, "lint", CheckPassed), result(4, "test", CheckPending)}
+	ownPending := append(reported[:len(reported):len(reported)], result(3, "test", CheckPending))
 	for _, tc := range []struct {
 		name    string
 		results []storedCheck

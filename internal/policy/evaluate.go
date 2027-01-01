@@ -129,7 +129,9 @@ type Check struct {
 // draft, or a change with a structural cause, is blocked whatever its
 // requirements say, and they are still listed. A failure to read the files
 // or the evidence, or the end of ctx, fails the evaluation as a whole, with
-// the zero Result.
+// the zero Result. The document's rules for after landing select no change
+// and are not read here: they say what a branch is judged by once changes
+// landed on it.
 func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, files ChangeFiles, ev Evidence) (Result, error) {
 	if s, ok := ev.(sessionSource); ok {
 		ev = s.session()
@@ -266,9 +268,9 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 	for _, name := range distinct(g.require.Checks) {
 		status, ok := a.Checks[name]
 		if !ok {
-			status = checkPending
+			status = CheckPending
 		}
-		passed = passed && status == checkPassed
+		passed = passed && status == CheckPassed
 		r.Checks = append(r.Checks, Check{Name: name, Status: status})
 	}
 	for _, name := range g.require.Agents {
@@ -290,8 +292,8 @@ const reasonDraft = "draft"
 
 // The statuses of a check.
 const (
-	checkPassed  = "passed"
-	checkPending = "pending"
+	CheckPassed  = "passed"
+	CheckPending = "pending"
 )
 
 // The statuses of an agent a requirement names.
