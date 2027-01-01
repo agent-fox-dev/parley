@@ -12,9 +12,9 @@ import (
 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
 )
 
-// checkFailed is the third status a runner reports, beside checkPassed and
-// checkPending.
-const checkFailed = "failed"
+// CheckFailed is the third status a runner reports, beside CheckPassed and
+// CheckPending.
+const CheckFailed = "failed"
 
 // storedCheck is a check result as the store keeps it: the result of the
 // check Name on version Version of the change Number of Workspace, as

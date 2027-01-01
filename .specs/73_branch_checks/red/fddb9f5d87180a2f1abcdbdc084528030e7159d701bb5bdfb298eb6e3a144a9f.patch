@@ -1,0 +1,1370 @@
+diff --git a/internal/branchhealth/component.go b/internal/branchhealth/component.go
+new file mode 100644
+index 00000000..4f09bfb6
+--- /dev/null
++++ b/internal/branchhealth/component.go
+@@ -0,0 +1,67 @@
++// Package branchhealth says whether a branch is good after changes landed
++// on it. Runners report named checks on the commits of a branch, and the
++// rules for after landing of the workspace's policy say which of them
++// decide. Landing is neither slowed nor held back by it: a branch can be
++// red for a while, and the package says since when, and which landed
++// changes came in between.
++package branchhealth
++
++import (
++	"context"
++	"database/sql"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/store"
++)
++
++// Workspace is what the component knows of a workspace: whether it is a
++// task fork, its default branch, "" for none, and Ready, the refusal of a
++// route that needs its repository, nil when it can serve.
++type Workspace struct {
++	Fork          bool
++	DefaultBranch string
++	Ready         error
++}
++
++// WorkspaceReader reads the record of the workspace slug through q; found
++// is false for a slug no workspace has.
++type WorkspaceReader interface {
++	Workspace(ctx context.Context, q policy.Querier, slug string) (w Workspace, found bool, err error)
++}
++
++// EventWriter takes the component's events in the caller's transaction,
++// which an error from it rolls back.
++type EventWriter interface {
++	Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error)
++}
++
++// Deps are what the component works with.
++type Deps struct {
++	// Store is the hub's store, which holds the results and the states.
++	Store *store.Store
++	// Workspaces reads the workspace records.
++	Workspaces WorkspaceReader
++	// Repos opens the repository of a workspace.
++	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
++	// Events takes the events.
++	Events EventWriter
++	// Now is the hub's clock; nil is time.Now.
++	Now func() time.Time
++}
++
++// Component keeps the results and serves the routes. Its zero value is
++// composed into the hub, and Bind gives it its dependencies before the hub
++// serves.
++type Component struct{ deps Deps }
++
++// Bind gives the component its dependencies. It is called once, before the
++// hub serves.
++func (c *Component) Bind(d Deps) {
++	if d.Now == nil {
++		d.Now = time.Now
++	}
++	c.deps = d
++}
+diff --git a/internal/branchhealth/helpers_test.go b/internal/branchhealth/helpers_test.go
+new file mode 100644
+index 00000000..59f35850
+--- /dev/null
++++ b/internal/branchhealth/helpers_test.go
+@@ -0,0 +1,208 @@
++package branchhealth_test
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"os"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/branchhealth"
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++	"github.com/agent-fox-dev/parley/internal/hub"
++	"github.com/agent-fox-dev/parley/internal/hubtest"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// TestMain runs the package's tests at most hubtest.HubParallel at a time:
++// they start many hubs, which contend for one lock past that (see
++// hubtest.HubParallel).
++func TestMain(m *testing.M) {
++	hubtest.LimitParallel(hubtest.HubParallel)
++	os.Exit(m.Run())
++}
++
++// world is a hub with dana's ready workspace api of the org o1, whose
++// member mel reads it. Its main holds four commits, c[1] to c[4], and
++// release/1 the first two. ci is a token of dana that holds checks:write
++// and changes:read, as a runner's does.
++type world struct {
++	*hubtest.Hub
++	events     *event.Component
++	workspaces *workspace.Service
++	changes    *change.Component
++	// gate is the component's event writer.
++	gate        *gate
++	org         string
++	dana        string
++	key, melKey string
++	ci          string
++	// api is the git directory of api's repository.
++	api string
++	c   [5]string
++}
++
++// newWorld starts the world.
++func newWorld(t *testing.T) *world {
++	t.Helper()
++	w := &world{}
++	w.Hub = hubtest.StartWith(t, hubtest.Config{TOML: "[changes]\nmergeable_debounce = \"0s\"\n", Compose: func(c *hub.Composition) {
++		w.events, w.workspaces, w.changes = c.Events(), c.Workspaces(), c.Changes()
++		c.AdjustBranchHealth(func(d *branchhealth.Deps) {
++			w.gate = &gate{EventWriter: d.Events}
++			d.Events = w.gate
++		})
++	}})
++	w.org = w.CreateOrg(t, "o1")
++	w.dana = w.CreateUser(t, "dana")
++	w.key = w.IssueKey(t, w.dana)
++	w.AddMember(t, w.org, w.dana)
++	mel := w.CreateUser(t, "mel")
++	w.melKey = w.IssueKey(t, mel)
++	w.AddMember(t, w.org, mel)
++	w.ci = w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"checks:write", "changes:read"}})
++	w.addAPI(t)
++	return w
++}
++
++// addAPI stores the workspace api with its repository.
++func (w *world) addAPI(t *testing.T) {
++	t.Helper()
++	now, dir := time.Now().UTC(), w.workspaces.RepoPath("api")
++	gitrepotest.InitBare(t, dir, "main")
++	for i := 1; i <= 4; i++ {
++		file := string(rune('0' + i))
++		w.c[i] = gitrepotest.CommitOn(t, dir, "main", w.c[i-1], file, map[string]string{file: file})
++	}
++	gitrepotest.SetRef(t, dir, "refs/heads/release/1", w.c[2])
++	w.api = dir
++	rec := workspace.Workspace{
++		Slug: "api", Kind: access.KindRepository, Mode: workspace.ModeStandard, DefaultBranch: new("main"),
++		GitURL: new("https://origin.test/api.git"), OwnerID: w.dana, OrgID: w.org, Status: workspace.StatusReady,
++		DisplayName: "api", HeadSHA: new(w.c[4]),
++		Settings:  map[string]json.RawMessage{"changes.auto_restack": json.RawMessage("false")},
++		CreatedAt: now, UpdatedAt: now, InstanceID: workspace.NewInstanceID(),
++	}
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error { return workspace.Insert(ctx, tx, rec) })
++}
++
++// addFork makes a task fork of api owned by dana, and returns a token of
++// hers bound to it with the scopes a runner has.
++func (w *world) addFork(t *testing.T, slug string) string {
++	t.Helper()
++	if err := (gitrepo.Git{}).CreateFork(context.Background(), w.api, w.workspaces.RepoPath(slug)); err != nil {
++		t.Fatal(err)
++	}
++	w.AddWorkspace(t, access.Record{Slug: slug, Kind: access.KindFork, OwnerID: w.dana, OrgID: w.org, ParentSlug: "api", Status: access.StatusReady})
++	return w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"checks:write", "changes:read"}, Workspace: slug})
++}
++
++// inTx runs fn in a store transaction and fails the test on its error.
++func (w *world) inTx(t *testing.T, fn func(ctx context.Context, tx *sql.Tx) error) {
++	t.Helper()
++	ctx := context.Background()
++	if err := w.Store.Tx(ctx, func(tx *sql.Tx) error { return fn(ctx, tx) }); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// send sends the request with credential and returns the status and the
++// decoded answer; it may run outside the test's goroutine.
++func (w *world) send(t *testing.T, method, path, credential string, body any) (int, map[string]any) {
++	t.Helper()
++	status, raw := w.Call(t, method, "/api/v1/workspaces/"+path, credential, body)
++	var out map[string]any
++	if err := json.Unmarshal(raw, &out); err != nil {
++		t.Errorf("%s %s = %d %s: not a JSON object: %v", method, path, status, raw, err)
++	}
++	return status, out
++}
++
++// items is the list GET path answers to dana.
++func (w *world) items(t *testing.T, path string) []map[string]any {
++	t.Helper()
++	status, answer := w.send(t, http.MethodGet, path, w.key, nil)
++	list, ok := answer["items"].([]any)
++	if status != http.StatusOK || !ok {
++		t.Fatalf("GET %s = %d %v, want a list", path, status, answer)
++	}
++	out := []map[string]any{}
++	for _, item := range list {
++		out = append(out, item.(map[string]any))
++	}
++	return out
++}
++
++// report reports the check name on the commit sha of api with status, on
++// branch unless it is "", as the runner, and returns the answer.
++func (w *world) report(t *testing.T, sha, name, status, branch string) map[string]any {
++	t.Helper()
++	body := map[string]any{"status": status}
++	if branch != "" {
++		body["branch"] = branch
++	}
++	code, answer := w.send(t, http.MethodPut, "api/commits/"+sha+"/checks/"+name, w.ci, body)
++	if code != http.StatusOK {
++		t.Fatalf("report %s %s on %s = %d %v, want 200", name, status, sha, code, answer)
++	}
++	return answer
++}
++
++// errorOf is the error_type and the message of an error envelope.
++func errorOf(answer map[string]any) (errorType, message string) {
++	e, _ := answer["error"].(map[string]any)
++	errorType, _ = e["error_type"].(string)
++	message, _ = e["message"].(string)
++	return errorType, message
++}
++
++// count is the number of rows of the store table table.
++func (w *world) count(t *testing.T, table string) int {
++	t.Helper()
++	var n int
++	if err := w.Store.Main().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
++		t.Fatal(err)
++	}
++	return n
++}
++
++// written are the hub's events of the types, oldest first.
++func (w *world) written(t *testing.T, types ...string) []event.Record {
++	t.Helper()
++	recs, _, err := w.events.ReadAfter(context.Background(), 0, 100000)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var out []event.Record
++	for _, r := range recs {
++		for _, typ := range types {
++			if r.Type == typ {
++				out = append(out, r)
++			}
++		}
++	}
++	return out
++}
++
++// gate passes the component's events on, and refuses those of the type
++// fail holds, as a log that cannot be written.
++type gate struct {
++	branchhealth.EventWriter
++	fail atomic.Value
++}
++
++func (g *gate) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Record, error) {
++	if in.Type == g.fail.Load() {
++		return event.Record{}, errors.New("the event log is full")
++	}
++	return g.EventWriter.Emit(ctx, tx, in)
++}
+diff --git a/internal/branchhealth/routes.go b/internal/branchhealth/routes.go
+new file mode 100644
+index 00000000..109cc2a5
+--- /dev/null
++++ b/internal/branchhealth/routes.go
+@@ -0,0 +1,233 @@
++package branchhealth
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"sort"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/event"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/identity"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/server"
++	"github.com/agent-fox-dev/parley/internal/server/timefmt"
++)
++
++// eventCheck is the type of the event a report writes.
++const eventCheck = "parley.branch.check"
++
++// Routes are the component's routes. Reporting needs the scope a runner's
++// token holds for the checks of a change, and write access. No pattern is
++// in the contributor table of internal/access: a token bound to a task
++// fork says nothing of the parent's branches and learns nothing of them.
++func (c *Component) Routes() []server.Route {
++	read := map[string]string{access.MarkNeed: string(access.NeedRead)}
++	_ = []server.Route{{
++		Method: http.MethodPut, Pattern: "/workspaces/:slug/commits/:sha/checks/:name", Scope: "checks:write",
++		Marks: map[string]string{access.MarkNeed: string(access.NeedWrite)}, Handler: c.putCheck,
++	}, {
++		Method: http.MethodGet, Pattern: "/workspaces/:slug/commits/:sha/checks", Scope: "changes:read",
++		Marks: read, Handler: c.getChecks,
++	}}
++	return nil
++}
++
++// checkResult is a result as the routes answer it: details is the object
++// the runner reported, null when it reported none.
++type checkResult struct {
++	Branch     string          `json:"branch"`
++	SHA        string          `json:"sha"`
++	Name       string          `json:"name"`
++	Status     string          `json:"status"`
++	Summary    string          `json:"summary"`
++	URL        *string         `json:"url"`
++	Details    json.RawMessage `json:"details"`
++	ReportedBy policy.Writer   `json:"reported_by"`
++	UpdatedAt  timefmt.Time    `json:"updated_at"`
++}
++
++// resultOf is s as the routes answer it.
++func resultOf(s stored) checkResult {
++	return checkResult{
++		Branch: s.Branch, SHA: s.SHA, Name: s.Name, Status: s.Status, Summary: s.Summary, URL: s.URL, Details: s.Details,
++		ReportedBy: s.By, UpdatedAt: timefmt.Time(s.UpdatedAt),
++	}
++}
++
++// commitID is the commit id the request names, which must be a full one:
++// a runner that reports an abbreviated id may name another commit later.
++func commitID(r *http.Request) (string, error) {
++	sha := server.Param(r, "sha")
++	if !gitrepo.IsCommitID(sha) {
++		return "", server.InvalidRequest(fmt.Sprintf("%q is no full commit id of 40 lower-case hexadecimal digits", sha))
++	}
++	return sha, nil
++}
++
++// putCheck stores the result of the check :name on the commit :sha of a
++// branch and answers it, 200 for a first report as for one that replaces
++// the last. The refusals come in this order: a task fork, which has no
++// policy and so no rule its results could tell about; an id, a name or a
++// body that is not valid; a workspace that is archived or not ready; a
++// branch, a commit or a commit on the branch that is not there. What the
++// branch holds is read from git before the store's transaction is open,
++// since git must not hold the write lock; the result and its events are
++// written in one transaction.
++func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
++	ctx, slug, name := r.Context(), server.Param(r, "slug"), server.Param(r, "name")
++	if d, _ := access.DecisionOf(r); d.Record.Kind == access.KindFork {
++		return server.NotSupportedOnFork(fmt.Sprintf("workspace %q is a task fork, which has no rules for after landing; report on its parent", slug))
++	}
++	sha, err := commitID(r)
++	if err != nil {
++		return err
++	}
++	if err := policy.ValidCheckName(name); err != nil {
++		return err
++	}
++	var body map[string]json.RawMessage
++	if err := server.DecodeJSON(r, &body); err != nil {
++		return err
++	}
++	report, err := policy.ReadCheckReport(body, "branch")
++	if err != nil {
++		return err
++	}
++	var branch string
++	if raw, given := body["branch"]; given && (json.Unmarshal(raw, &branch) != nil || branch == "") {
++		return server.InvalidRequest("branch must be the name of a branch")
++	}
++	p, ok := identity.PrincipalOf(ctx)
++	if !ok {
++		return errors.New("a check report was reached without a caller")
++	}
++	ws, err := c.ready(ctx, c.deps.Store.Main(), slug)
++	if err != nil {
++		return err
++	}
++	if branch == "" {
++		branch = ws.DefaultBranch
++	}
++	if err := c.onBranch(ctx, slug, branch, sha); err != nil {
++		return err
++	}
++	s := stored{Workspace: slug, Branch: branch, Name: name, SHA: sha, CheckReport: report, By: policy.WriterOf(p), UpdatedAt: c.deps.Now()}
++	if err := c.report(ctx, s); err != nil {
++		return err
++	}
++	server.WriteJSON(w, http.StatusOK, resultOf(s))
++	return nil
++}
++
++// ready is the workspace slug, read through q, or the refusal of a route
++// that needs its repository.
++func (c *Component) ready(ctx context.Context, q policy.Querier, slug string) (Workspace, error) {
++	ws, found, err := c.deps.Workspaces.Workspace(ctx, q, slug)
++	switch {
++	case err != nil:
++		return Workspace{}, err
++	case !found:
++		return Workspace{}, server.NotFound("workspace not found")
++	}
++	return ws, ws.Ready
++}
++
++// onBranch refuses with 404 ref_not_found a branch that does not exist, a
++// commit the repository does not have and one that is neither the branch's
++// head nor one of its ancestors.
++func (c *Component) onBranch(ctx context.Context, slug, branch, sha string) error {
++	absent := func(format string, args ...any) error {
++		return server.NewError("ref_not_found", http.StatusNotFound, fmt.Sprintf(format, args...))
++	}
++	repo, err := c.deps.Repos(ctx, slug)
++	if err != nil {
++		return err
++	}
++	head, found, err := repo.ResolveBranch(ctx, branch)
++	if err != nil {
++		return err
++	}
++	if !found {
++		return absent("%s has no branch %q", slug, branch)
++	}
++	switch object, err := repo.ObjectInfo(ctx, sha); {
++	case errors.Is(err, gitrepo.ErrNotFound), err == nil && object.Type != gitrepo.ObjectCommit:
++		return absent("%s has no commit %s", slug, sha)
++	case err != nil:
++		return err
++	}
++	on, err := repo.IsAncestor(ctx, sha, head)
++	if err != nil {
++		return err
++	}
++	if !on {
++		return absent("the commit %s is not on the branch %q", sha, branch)
++	}
++	return nil
++}
++
++// report stores s with its event in one transaction.
++func (c *Component) report(ctx context.Context, s stored) error {
++	return c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++		// The workspace may have been archived or deleted since git was
++		// asked.
++		if _, err := c.ready(ctx, tx, s.Workspace); err != nil {
++			return err
++		}
++		if err := put(ctx, tx, s); err != nil {
++			return err
++		}
++		if err := prune(ctx, tx, s.Workspace, s.Branch, s.Name, nil); err != nil {
++			return err
++		}
++		_, err := c.deps.Events.Emit(ctx, tx, event.Input{
++			Type: eventCheck, Workspace: &s.Workspace, ActorType: s.By.ActorType, ActorID: s.By.ActorID,
++			ResourceType: "branch", ResourceID: s.Branch,
++			Metadata: map[string]any{"branch": s.Branch, "sha": s.SHA, "name": s.Name, "status": s.Status},
++		})
++		return err
++	})
++}
++
++// checkPosition is a result's place in the list of a commit.
++type checkPosition struct{ Branch, Name string }
++
++// getChecks answers the results on the commit :sha by branch and name,
++// those of one branch with the parameter branch. A commit without results,
++// also one the repository does not have, has an empty list: a result
++// outlives the commit when the branch is moved.
++func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
++	page, err := server.ReadPage(r)
++	if err != nil {
++		return err
++	}
++	sha, err := commitID(r)
++	if err != nil {
++		return err
++	}
++	var after checkPosition
++	more, err := page.After(&after)
++	if err != nil {
++		return err
++	}
++	results, err := onCommit(r.Context(), c.deps.Store.Main(), server.Param(r, "slug"), sha, r.URL.Query().Get("branch"))
++	if err != nil {
++		return err
++	}
++	if more {
++		results = results[sort.Search(len(results), func(i int) bool {
++			s := results[i]
++			return s.Branch > after.Branch || s.Branch == after.Branch && s.Name > after.Name
++		}):]
++	}
++	items := make([]checkResult, 0, len(results))
++	for _, s := range results {
++		items = append(items, resultOf(s))
++	}
++	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Branch, r.Name} })
++}
+diff --git a/internal/branchhealth/routes_test.go b/internal/branchhealth/routes_test.go
+new file mode 100644
+index 00000000..5ee1a145
+--- /dev/null
++++ b/internal/branchhealth/routes_test.go
+@@ -0,0 +1,257 @@
++package branchhealth_test
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++	"maps"
++	"net/http"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/identity"
++)
++
++func TestReport_StoresTheResultOfACommitOnItsBranch(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	full := map[string]any{"status": "failed", "summary": "3 failed", "url": "https://ci.test/7", "details": map[string]any{"n": 3.0}}
++	status, got := w.send(t, http.MethodPut, "api/commits/"+w.c[4]+"/checks/build", w.ci, full)
++	by, _ := got["reported_by"].(map[string]any)
++	at, _ := got["updated_at"].(string)
++	want := maps.Clone(full)
++	maps.Copy(want, map[string]any{"branch": "main", "sha": w.c[4], "name": "build", "reported_by": by, "updated_at": at})
++	if status != http.StatusOK || !reflect.DeepEqual(got, want) || by["username"] != "dana" || by["actor_type"] != "pat" || at == "" {
++		t.Errorf("the report = %d %v, want 200 %v by dana's token", status, got, want)
++	}
++	w.report(t, w.c[2], "build", "passed", "")
++	w.report(t, w.c[2], "build", "failed", "release/1")
++	again := w.report(t, w.c[4], "build", "passed", "")
++	if again["summary"] != "" || again["url"] != nil || again["details"] != nil {
++		t.Errorf("the second report is %v, want what it leaves out empty", again)
++	}
++
++	for _, tc := range []struct {
++		sha  string
++		want string
++	}{{w.c[4], "main build passed"}, {w.c[2], "main build passed,release/1 build failed"}} {
++		var got []string
++		for _, r := range w.items(t, "api/commits/"+tc.sha+"/checks") {
++			got = append(got, fmt.Sprint(r["branch"], " ", r["name"], " ", r["status"]))
++		}
++		if strings.Join(got, ",") != tc.want {
++			t.Errorf("the results on %s are %v, want %s", tc.sha, got, tc.want)
++		}
++	}
++}
++
++func TestReport_RefusesWhatItCannotStoreForAnyBranch(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.addFork(t, "api--f1")
++	boundToFork := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"checks:write"}, Workspace: "api--f1"})
++	noScope := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:write"}})
++	passed := map[string]any{"status": "passed"}
++	with := func(member string, value any) map[string]any {
++		return map[string]any{"status": "passed", member: value}
++	}
++	path := func(slug, sha, name string) string { return slug + "/commits/" + sha + "/checks/" + name }
++	head := path("api", w.c[4], "build")
++	nowhere := strings.Repeat("0", 40)
++	for _, tc := range []struct {
++		name, path, credential string
++		body                   any
++		status                 int
++		// errorType and names are the refusal's type and a part of its
++		// message.
++		errorType, names string
++	}{
++		{"a branch that does not exist", head, w.ci, with("branch", "gone"), http.StatusNotFound, "ref_not_found", `no branch "gone"`},
++		{"a commit that does not exist", path("api", nowhere, "build"), w.ci, passed, http.StatusNotFound, "ref_not_found", "no commit " + nowhere},
++		{"a commit that is not on the branch", head, w.ci, with("branch", "release/1"), http.StatusNotFound, "ref_not_found", `not on the branch "release/1"`},
++
++		{"an abbreviated id", path("api", w.c[4][:12], "build"), w.ci, passed, http.StatusBadRequest, "invalid_request", "full commit id"},
++		{"an id in capitals", path("api", strings.Repeat("A", 40), "build"), w.ci, passed, http.StatusBadRequest, "invalid_request", "full commit id"},
++		{"a name with a capital", path("api", w.c[4], "Build"), w.ci, passed, http.StatusBadRequest, "invalid_request", "check name"},
++		{"a name of 64 characters", path("api", w.c[4], strings.Repeat("n", 64)), w.ci, passed, http.StatusBadRequest, "invalid_request", "check name"},
++		{"no status", head, w.ci, map[string]any{}, http.StatusBadRequest, "invalid_request", "status"},
++		{"an unknown status", head, w.ci, map[string]any{"status": "ok"}, http.StatusBadRequest, "invalid_request", "status"},
++		{"a summary of 2001 characters", head, w.ci, with("summary", strings.Repeat("é", 2001)), http.StatusBadRequest, "invalid_request", "summary"},
++		{"an ftp url", head, w.ci, with("url", "ftp://ci.test/1"), http.StatusBadRequest, "invalid_request", "url"},
++		{"a url of 2049 characters", head, w.ci, with("url", "https://ci.test/"+strings.Repeat("a", 2049-16)), http.StatusBadRequest, "invalid_request", "url"},
++		{"details that are no object", head, w.ci, with("details", []any{1}), http.StatusBadRequest, "invalid_request", "details"},
++		{"details of 16385 bytes", head, w.ci, with("details", map[string]any{"a": strings.Repeat("x", 16385-8)}), http.StatusBadRequest, "invalid_request", "details"},
++		{"an empty branch", head, w.ci, with("branch", ""), http.StatusBadRequest, "invalid_request", "branch"},
++		{"a branch that is no string", head, w.ci, with("branch", 1), http.StatusBadRequest, "invalid_request", "branch"},
++		{"a version, as of a change", head, w.ci, with("version", 1), http.StatusBadRequest, "invalid_request", "version"},
++
++		{"a task fork", path("api--f1", w.c[4], "build"), boundToFork, passed, http.StatusBadRequest, "not_supported_on_fork", "fork"},
++		{"a token bound to a fork, on its parent", head, boundToFork, passed, http.StatusForbidden, "token_bound", ""},
++		{"a token without checks:write", head, noScope, passed, http.StatusForbidden, "insufficient_scope", ""},
++		{"a member who only reads", head, w.melKey, passed, http.StatusForbidden, "forbidden", ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			status, answer := w.send(t, http.MethodPut, tc.path, tc.credential, tc.body)
++			if typ, message := errorOf(answer); status != tc.status || typ != tc.errorType || !strings.Contains(message, tc.names) {
++				t.Errorf("= %d %v, want %d %s that names %q", status, answer, tc.status, tc.errorType, tc.names)
++			}
++		})
++	}
++	w.archive(t)
++	status, answer := w.send(t, http.MethodPut, head, w.ci, passed)
++	if typ, _ := errorOf(answer); status != http.StatusConflict || typ != "workspace_archived" {
++		t.Errorf("on an archived workspace = %d %v, want 409 workspace_archived", status, answer)
++	}
++	if n := w.count(t, "branch_checks"); n != 0 || len(w.written(t, branchCheck)) != 0 {
++		t.Errorf("%d results are stored and %d events written, want none", n, len(w.written(t, branchCheck)))
++	}
++}
++
++func TestReport_WritesItsEventInItsTransaction(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, w.c[2], "build", "passed", "release/1")
++	evs := w.written(t, branchCheck)
++	if len(evs) != 1 {
++		t.Fatalf("%d events are written, want one", len(evs))
++	}
++	e := evs[0]
++	want := map[string]any{"branch": "release/1", "sha": w.c[2], "name": "build", "status": "passed"}
++	if got := metadata(t, e); !reflect.DeepEqual(got, want) || e.ResourceType != "branch" || e.ResourceID != "release/1" ||
++		e.ActorType != "pat" || e.ActorID == nil || *e.ActorID != w.dana || e.Workspace == nil || *e.Workspace != "api" {
++		t.Errorf("the event is %+v with %v, want the branch release/1 of api with %v by dana", e, got, want)
++	}
++
++	w.gate.fail.Store(branchCheck)
++	status, answer := w.send(t, http.MethodPut, "api/commits/"+w.c[4]+"/checks/build", w.ci, map[string]any{"status": "passed"})
++	if typ, _ := errorOf(answer); status != http.StatusInternalServerError || typ != "internal" {
++		t.Errorf("without a log the report = %d %v, want 500 internal", status, answer)
++	}
++	if n := w.count(t, "branch_checks"); n != 1 {
++		t.Errorf("%d results are stored, want the first alone", n)
++	}
++}
++
++func TestCommitChecks_ListsByBranchAndName(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	for _, name := range []string{"lint", "build"} {
++		w.report(t, w.c[2], name, "passed", "release/1")
++		w.report(t, w.c[2], name, "passed", "")
++	}
++	path := "api/commits/" + w.c[2] + "/checks"
++	page := func(query string) (string, string) {
++		t.Helper()
++		status, answer := w.send(t, http.MethodGet, path+query, w.key, nil)
++		if status != http.StatusOK {
++			t.Fatalf("GET %s = %d %v, want 200", path+query, status, answer)
++		}
++		var got []string
++		for _, item := range answer["items"].([]any) {
++			r := item.(map[string]any)
++			got = append(got, fmt.Sprint(r["branch"], " ", r["name"]))
++		}
++		next, _ := answer["next_cursor"].(string)
++		return strings.Join(got, ","), next
++	}
++	first, next := page("?limit=3")
++	if first != "main build,main lint,release/1 build" || next == "" {
++		t.Errorf("the first page is %q with the cursor %q, want three results and a cursor", first, next)
++	}
++	if rest, next := page("?limit=3&cursor=" + next); rest != "release/1 lint" || next != "" {
++		t.Errorf("the second page is %q with the cursor %q, want the last result", rest, next)
++	}
++	if got, _ := page("?branch=main"); got != "main build,main lint" {
++		t.Errorf("with branch=main the results are %q", got)
++	}
++	if got := w.items(t, "api/commits/"+w.c[1]+"/checks"); len(got) != 0 {
++		t.Errorf("a commit without results has %v, want none", got)
++	}
++	status, answer := w.send(t, http.MethodGet, "api/commits/"+w.c[2][:12]+"/checks", w.key, nil)
++	if typ, _ := errorOf(answer); status != http.StatusBadRequest || typ != "invalid_request" {
++		t.Errorf("an abbreviated id = %d %v, want 400 invalid_request", status, answer)
++	}
++}
++
++func TestReport_KeepsTheResultsOfTheCommitsReportedLast(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, w.c[1], "build", "passed", "")
++	w.fill(t, 199)
++	w.report(t, w.c[1], "lint", "passed", "")
++	w.report(t, w.c[4], "build", "passed", "")
++	if got := w.count(t, "branch_checks WHERE name = 'build'"); got != 200 {
++		t.Errorf("%d results of build are left after 201 reports, want 200", got)
++	}
++	if got := w.items(t, "api/commits/"+w.c[1]+"/checks"); len(got) != 1 || got[0]["name"] != "lint" {
++		t.Errorf("the first commit has %v, want the result of the other check alone", got)
++	}
++}
++
++func TestWorkspaceDelete_RemovesTheResults(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.report(t, w.c[4], "build", "failed", "")
++	w.recreate(t)
++	if got := w.items(t, "api/commits/"+w.c[4]+"/checks"); len(got) != 0 {
++		t.Errorf("the workspace created again has the results %v, want none", got)
++	}
++}
++
++// branchCheck is the type of the event of a report.
++const branchCheck = "parley.branch.check"
++
++// archive archives api.
++func (w *world) archive(t *testing.T) {
++	t.Helper()
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		_, err := tx.ExecContext(ctx, `UPDATE workspaces SET status = 'archived' WHERE slug = 'api'`)
++		return err
++	})
++}
++
++// recreate deletes api and adds it again under its slug.
++func (w *world) recreate(t *testing.T) {
++	t.Helper()
++	w.archive(t)
++	if status, body := w.Call(t, http.MethodDelete, "/api/v1/workspaces/api", w.key, nil); status != http.StatusNoContent {
++		t.Fatalf("delete api = %d %s, want 204", status, body)
++	}
++	w.c = [5]string{}
++	w.addAPI(t)
++}
++
++// fill stores n passed results of build on commits of main that are not
++// there, each reported after every one before.
++func (w *world) fill(t *testing.T, n int) {
++	t.Helper()
++	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
++		for i := range n {
++			if _, err := tx.ExecContext(ctx, `INSERT INTO branch_checks (workspace_slug, branch, name, sha, status, summary, actor_type,
++	updated_at, report, decided, decided_at, decided_report)
++SELECT 'api', 'main', 'build', ?, 'passed', '', 'pat', 1, MAX(report) + 1, 'passed', 1, MAX(report) + 1
++FROM branch_checks WHERE name = 'build'`, fmt.Sprintf("%040x", i+1)); err != nil {
++				return err
++			}
++		}
++		return nil
++	})
++}
++
++// metadata is the event's metadata, decoded.
++func metadata(t *testing.T, e interface{ MarshalJSON() ([]byte, error) }) map[string]any {
++	t.Helper()
++	raw, err := e.MarshalJSON()
++	if err != nil {
++		t.Fatal(err)
++	}
++	var out struct {
++		Metadata map[string]any `json:"metadata"`
++	}
++	if err := json.Unmarshal(raw, &out); err != nil {
++		t.Fatal(err)
++	}
++	return out.Metadata
++}
+diff --git a/internal/branchhealth/store.go b/internal/branchhealth/store.go
+new file mode 100644
+index 00000000..5b8132dc
+--- /dev/null
++++ b/internal/branchhealth/store.go
+@@ -0,0 +1,163 @@
++package branchhealth
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/store"
++)
++
++// maxReported is how many commits keep a result per branch and check, the
++// ones reported last; a commit a red state names keeps its result beyond
++// them.
++const maxReported = 200
++
++// SchemaStep creates the tables of the component. branch_checks holds the
++// result of a check on a commit of a branch as it was reported last, and
++// in decided the last result that was passed or failed: a check that is
++// run again on the same commit is pending there, and the branch stays what
++// the earlier run made it. report numbers the reports of one check on one
++// branch, since two may have the same time. branch_states holds what the
++// last report about a rule found: the state announced, since when, and what
++// it is red for.
++var SchemaStep = store.Step{
++	Name:   "branch_health",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		for _, stmt := range []string{
++			`CREATE TABLE branch_checks (
++	workspace_slug TEXT NOT NULL,
++	branch         TEXT NOT NULL,
++	name           TEXT NOT NULL,
++	sha            TEXT NOT NULL,
++	status         TEXT NOT NULL CHECK (status IN ('pending', 'passed', 'failed')),
++	summary        TEXT NOT NULL,
++	url            TEXT,
++	details        TEXT,
++	actor_type     TEXT NOT NULL,
++	actor_id       TEXT,
++	username       TEXT,
++	updated_at     INTEGER NOT NULL,
++	report         INTEGER NOT NULL,
++	decided        TEXT CHECK (decided IN ('passed', 'failed')),
++	decided_url    TEXT,
++	decided_at     INTEGER,
++	decided_report INTEGER,
++	PRIMARY KEY (workspace_slug, branch, name, sha)
++)`,
++			`CREATE INDEX branch_checks_commit ON branch_checks (workspace_slug, sha, branch, name)`,
++			`CREATE TABLE branch_states (
++	workspace_slug TEXT NOT NULL,
++	branch         TEXT NOT NULL,
++	rule           TEXT NOT NULL,
++	state          TEXT NOT NULL CHECK (state IN ('green', 'red')),
++	since          INTEGER NOT NULL,
++	checks         TEXT NOT NULL,
++	last_green     TEXT,
++	first_red      TEXT,
++	suspects       TEXT NOT NULL,
++	PRIMARY KEY (workspace_slug, branch, rule)
++)`,
++		} {
++			if _, err := tx.ExecContext(ctx, stmt); err != nil {
++				return err
++			}
++		}
++		return nil
++	},
++}
++
++// stored is the result of the check Name on the commit SHA of a branch as
++// it was reported last.
++type stored struct {
++	Workspace, Branch, Name, SHA string
++	policy.CheckReport
++	By        policy.Writer
++	UpdatedAt time.Time
++}
++
++// put stores s in tx in place of an earlier result of the check on the
++// commit.
++func put(ctx context.Context, tx *sql.Tx, s stored) error {
++	var details any
++	if s.Details != nil {
++		details = string(s.Details)
++	}
++	at := s.UpdatedAt.UnixNano()
++	_, err := tx.ExecContext(ctx, `INSERT INTO branch_checks (workspace_slug, branch, name, sha, status, summary, url, details,
++	actor_type, actor_id, username, updated_at, report)
++SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(MAX(report), 0) + 1
++FROM branch_checks WHERE workspace_slug = ?1 AND branch = ?2 AND name = ?3
++ON CONFLICT (workspace_slug, branch, name, sha) DO UPDATE SET
++	status = excluded.status, summary = excluded.summary, url = excluded.url, details = excluded.details,
++	actor_type = excluded.actor_type, actor_id = excluded.actor_id, username = excluded.username,
++	updated_at = excluded.updated_at, report = excluded.report`,
++		s.Workspace, s.Branch, s.Name, s.SHA, s.Status, s.Summary, s.URL, details,
++		s.By.ActorType, s.By.ActorID, s.By.Username, at)
++	if err != nil || s.Status == policy.CheckPending {
++		return err
++	}
++	_, err = tx.ExecContext(ctx, `UPDATE branch_checks SET decided = status, decided_url = url, decided_at = updated_at, decided_report = report
++WHERE workspace_slug = ? AND branch = ? AND name = ? AND sha = ?`, s.Workspace, s.Branch, s.Name, s.SHA)
++	return err
++}
++
++// onCommit is the results on the commit sha of the workspace, by branch and
++// name, those of branch alone unless it is "".
++func onCommit(ctx context.Context, q policy.Querier, workspace, sha, branch string) ([]stored, error) {
++	rows, err := q.QueryContext(ctx, `SELECT branch, name, status, summary, url, details, actor_type, actor_id, username, updated_at
++FROM branch_checks WHERE workspace_slug = ?1 AND sha = ?2 AND (?3 = '' OR branch = ?3) ORDER BY branch, name`, workspace, sha, branch)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	var out []stored
++	for rows.Next() {
++		s := stored{Workspace: workspace, SHA: sha}
++		var details sql.NullString
++		var updated int64
++		if err := rows.Scan(&s.Branch, &s.Name, &s.Status, &s.Summary, &s.URL, &details,
++			&s.By.ActorType, &s.By.ActorID, &s.By.Username, &updated); err != nil {
++			return nil, err
++		}
++		if details.Valid {
++			s.Details = json.RawMessage(details.String)
++		}
++		s.UpdatedAt = time.Unix(0, updated).UTC()
++		out = append(out, s)
++	}
++	return out, rows.Err()
++}
++
++// prune removes in tx the results of the check name on branch beyond those
++// of the maxReported commits reported last, but none on a commit of keep.
++func prune(ctx context.Context, tx *sql.Tx, workspace, branch, name string, keep []string) error {
++	// A nil list would be JSON's null, a list of one NULL to SQLite, which
++	// nothing is known not to be in.
++	kept, err := json.Marshal(append([]string{}, keep...))
++	if err != nil {
++		return err
++	}
++	_, err = tx.ExecContext(ctx, `DELETE FROM branch_checks WHERE workspace_slug = ?1 AND branch = ?2 AND name = ?3
++AND sha NOT IN (SELECT value FROM json_each(?4))
++AND sha NOT IN (SELECT sha FROM branch_checks WHERE workspace_slug = ?1 AND branch = ?2 AND name = ?3 ORDER BY report DESC LIMIT ?5)`,
++		workspace, branch, name, string(kept), maxReported)
++	return err
++}
++
++// WorkspaceDeleted deletes every result and state of the workspace slug in
++// tx, the teardown's transaction, so that a workspace registered later
++// under the same slug starts with none
++// (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++func (c *Component) WorkspaceDeleted(ctx context.Context, tx *sql.Tx, slug string) error {
++	for _, table := range []string{"branch_checks", "branch_states"} {
++		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_slug = ?`, slug); err != nil {
++			return fmt.Errorf("delete the %s of %s: %w", table, slug, err)
++		}
++	}
++	return nil
++}
+diff --git a/internal/hub/branchhealth.go b/internal/hub/branchhealth.go
+new file mode 100644
+index 00000000..9cc4fb8e
+--- /dev/null
++++ b/internal/hub/branchhealth.go
+@@ -0,0 +1,75 @@
++package hub
++
++import (
++	"context"
++
++	"github.com/agent-fox-dev/parley/internal/access"
++	"github.com/agent-fox-dev/parley/internal/branchhealth"
++	"github.com/agent-fox-dev/parley/internal/gitrepo"
++	"github.com/agent-fox-dev/parley/internal/policy"
++	"github.com/agent-fox-dev/parley/internal/workspace"
++)
++
++// branchHealthHook is the name of the start hook that binds the component
++// of the checks after landing.
++const branchHealthHook = "branch-health"
++
++// composeBranchHealth adds the checks reported on the commits of a branch
++// after landing: their schema, their routes, whose scope, binding and
++// access the shared checks decide, and the component, bound in a start hook
++// to the store, to the workspace records, to the workspaces' repositories,
++// to the hub's event log and to its clock. The teardown of a workspace
++// deletes its results and states in the delete's transaction
++// (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++//
++// The component exists from the composition on (BranchHealth); tests change
++// its dependencies with AdjustBranchHealth.
++func composeBranchHealth(c *Composition) {
++	comp := &branchhealth.Component{}
++	c.branchHealth = comp
++	c.AddSchemaStep(branchhealth.SchemaStep)
++	for _, r := range comp.Routes() {
++		c.AddRoute(r)
++	}
++	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
++	c.AddStartHook(branchHealthHook, func(_ context.Context, rt *Runtime) error {
++		git := gitFor(c.env)
++		d := branchhealth.Deps{
++			Store: rt.Store, Workspaces: branchHealthWorkspaces{}, Events: c.events, Now: rt.Now,
++			Repos: func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
++				return git.Open(ctx, c.workspaces.RepoPath(slug))
++			},
++		}
++		for _, adjust := range c.branchHealthAdjusters {
++			adjust(&d)
++		}
++		comp.Bind(d)
++		return nil
++	})
++}
++
++// branchHealthWorkspaces reads the workspace records for the component.
++type branchHealthWorkspaces struct{}
++
++func (branchHealthWorkspaces) Workspace(ctx context.Context, q policy.Querier, slug string) (branchhealth.Workspace, bool, error) {
++	w, found, err := workspace.BySlug(ctx, q, slug)
++	if err != nil || !found {
++		return branchhealth.Workspace{}, found, err
++	}
++	out := branchhealth.Workspace{Fork: w.Kind == access.KindFork, Ready: workspace.RequireReady(w)}
++	if w.DefaultBranch != nil {
++		out.DefaultBranch = *w.DefaultBranch
++	}
++	return out, true, nil
++}
++
++// BranchHealth returns the hub's component of the checks after landing,
++// which serves once its start hook has run.
++func (c *Composition) BranchHealth() *branchhealth.Component { return c.branchHealth }
++
++// AdjustBranchHealth adds fn to the functions that change the component's
++// dependencies after the start hook has built them and before it binds
++// them, in the order they were added.
++func (c *Composition) AdjustBranchHealth(fn func(*branchhealth.Deps)) {
++	c.branchHealthAdjusters = append(c.branchHealthAdjusters, fn)
++}
+diff --git a/internal/hub/hub.go b/internal/hub/hub.go
+index 51c186c1..fb356bf6 100644
+--- a/internal/hub/hub.go
++++ b/internal/hub/hub.go
+@@ -29,6 +29,7 @@ import (
+ 	"github.com/agent-fox-dev/parley/internal/access"
+ 	"github.com/agent-fox-dev/parley/internal/audit"
+ 	"github.com/agent-fox-dev/parley/internal/awareness"
++	"github.com/agent-fox-dev/parley/internal/branchhealth"
+ 	"github.com/agent-fox-dev/parley/internal/carrypatch"
+ 	"github.com/agent-fox-dev/parley/internal/change"
+ 	"github.com/agent-fox-dev/parley/internal/codeindex"
+@@ -88,6 +89,7 @@ var parts = []func(*Composition){
+ 	composeChanges,
+ 	composeLand,
+ 	composePolicyEvaluation,
++	composeBranchHealth,
+ 	composeLandRules,
+ 	composeSandbox,
+ 	composeAwareness,
+@@ -284,6 +286,12 @@ type Composition struct {
+ 	// dependencies (AdjustPolicy).
+ 	policy          *policy.Component
+ 	policyAdjusters []func(*policy.Deps)
++	// branchHealth is the component of the checks after landing, composed
++	// empty and bound by its start hook (BranchHealth), after
++	// branchHealthAdjusters have changed its dependencies
++	// (AdjustBranchHealth).
++	branchHealth          *branchhealth.Component
++	branchHealthAdjusters []func(*branchhealth.Deps)
+ 
+ 	// refWriter is the ref writer every surface that writes refs writes
+ 	// through (RefWriter). It exists from the composition on, so that a
+diff --git a/internal/policy/check.go b/internal/policy/check.go
+index 5ba8791c..c03ca63b 100644
+--- a/internal/policy/check.go
++++ b/internal/policy/check.go
+@@ -12,9 +12,9 @@ import (
+ 	"github.com/agent-fox-dev/parley/internal/server/timefmt"
+ )
+ 
+-// checkFailed is the third status a runner reports, beside checkPassed and
+-// checkPending.
+-const checkFailed = "failed"
++// CheckFailed is the third status a runner reports, beside CheckPassed and
++// CheckPending.
++const CheckFailed = "failed"
+ 
+ // storedCheck is a check result as the store keeps it: the result of the
+ // check Name on version Version of the change Number of Workspace, as
+diff --git a/internal/policy/check_routes.go b/internal/policy/check_routes.go
+index 1ce7ea17..847e5d70 100644
+--- a/internal/policy/check_routes.go
++++ b/internal/policy/check_routes.go
+@@ -85,13 +85,21 @@ func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
+ 	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Name} })
+ }
+ 
+-// checkRequest is the body of a check report: version is 0 for the change's
+-// current version, url and details nil when the report has none.
+-type checkRequest struct {
+-	status, summary string
+-	url             *string
+-	details         json.RawMessage
+-	version         int64
++// CheckReport is what a runner reports of a check, wherever it reports it:
++// URL and Details are nil when the report has none.
++type CheckReport struct {
++	Status, Summary string
++	URL             *string
++	Details         json.RawMessage
++}
++
++// ValidCheckName refuses with 400 invalid_request a name no policy document
++// may require, so that no result is stored that nothing could count.
++func ValidCheckName(name string) error {
++	if checkName.MatchString(name) {
++		return nil
++	}
++	return server.InvalidRequest(fmt.Sprintf("check name %q must be 1 to 63 of a-z, 0-9, '_', '.' and '-', starting with a letter or digit", name))
+ }
+ 
+ // putCheck stores the result of the check :name on a version of the change
+@@ -108,16 +116,18 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	// A result is reported under the names a policy document may require,
+-	// so the name has their form (checkName of the document).
+-	if !checkName.MatchString(name) {
+-		return server.InvalidRequest(fmt.Sprintf("check name %q must be 1 to 63 of a-z, 0-9, '_', '.' and '-', starting with a letter or digit", name))
++	if err := ValidCheckName(name); err != nil {
++		return err
+ 	}
+ 	var body map[string]json.RawMessage
+ 	if err := server.DecodeJSON(r, &body); err != nil {
+ 		return err
+ 	}
+-	req, err := parseCheck(body)
++	req, err := ReadCheckReport(body, "version")
++	if err != nil {
++		return err
++	}
++	version, err := optionalVersion(body)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -125,7 +135,7 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
+ 	if !ok {
+ 		return errors.New("a check report was reached without a caller")
+ 	}
+-	by := writerOf(p)
++	by := WriterOf(p)
+ 	var res checkResult
+ 	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+ 		ch, err := c.writableChange(ctx, tx, slug, found.Number)
+@@ -133,8 +143,8 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
+ 			return err
+ 		}
+ 		s := storedCheck{
+-			Workspace: slug, Number: ch.Number, Version: req.version, Name: name, Status: req.status,
+-			Summary: req.summary, URL: req.url, Details: req.details, By: by, UpdatedAt: c.deps.Now(),
++			Workspace: slug, Number: ch.Number, Version: version, Name: name, Status: req.Status,
++			Summary: req.Summary, URL: req.URL, Details: req.Details, By: by, UpdatedAt: c.deps.Now(),
+ 		}
+ 		if s.Version == 0 {
+ 			s.Version = ch.Version
+@@ -164,32 +174,32 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
+ 	return nil
+ }
+ 
+-// parseCheck reads the members of a check report, refusing with 400
+-// invalid_request a member other than status, summary, url, details and
+-// version, a status other than pending, passed and failed, a summary that
+-// is not a string of at most maxSummaryChars code points, a url that is not
+-// an absolute http or https URL of at most maxURLChars, details that is not
+-// a JSON object of at most maxDetailsBytes as received, and a version that
+-// is not a positive integer.
+-func parseCheck(body map[string]json.RawMessage) (checkRequest, error) {
+-	var req checkRequest
++// ReadCheckReport reads the members of a check report, refusing with 400
++// invalid_request a member other than status, summary, url, details and the
++// one that says what the result is for, where, which the caller reads; a
++// status other than pending, passed and failed, a summary that is not a
++// string of at most maxSummaryChars code points, a url that is not an
++// absolute http or https URL of at most maxURLChars, and details that is not
++// a JSON object of at most maxDetailsBytes as received.
++func ReadCheckReport(body map[string]json.RawMessage, where string) (CheckReport, error) {
++	var req CheckReport
+ 	for name := range body {
+ 		switch name {
+-		case "status", "summary", "url", "details", "version":
++		case "status", "summary", "url", "details", where:
+ 		default:
+-			return req, server.InvalidRequest(fmt.Sprintf("unknown member %q; a check report has status, summary, url, details and version", name))
++			return req, server.InvalidRequest(fmt.Sprintf("unknown member %q; a check report has status, summary, url, details and %s", name, where))
+ 		}
+ 	}
+-	if json.Unmarshal(body["status"], &req.status) != nil ||
+-		(req.status != checkPending && req.status != checkPassed && req.status != checkFailed) {
++	if json.Unmarshal(body["status"], &req.Status) != nil ||
++		(req.Status != CheckPending && req.Status != CheckPassed && req.Status != CheckFailed) {
+ 		return req, server.InvalidRequest("status must be pending, passed or failed")
+ 	}
+ 	var err error
+-	if req.summary, err = optionalText(body, "summary", maxSummaryChars); err != nil {
++	if req.Summary, err = optionalText(body, "summary", maxSummaryChars); err != nil {
+ 		return req, err
+ 	}
+ 	if raw, given := body["url"]; given {
+-		if json.Unmarshal(raw, &req.url) != nil || req.url == nil || !webURL(*req.url) {
++		if json.Unmarshal(raw, &req.URL) != nil || req.URL == nil || !webURL(*req.URL) {
+ 			return req, server.InvalidRequest(fmt.Sprintf("url must be an absolute http or https URL of at most %d characters", maxURLChars))
+ 		}
+ 	}
+@@ -199,10 +209,9 @@ func parseCheck(body map[string]json.RawMessage) (checkRequest, error) {
+ 		if len(raw) == 0 || raw[0] != '{' || len(raw) > maxDetailsBytes {
+ 			return req, server.InvalidRequest(fmt.Sprintf("details must be a JSON object of at most %d bytes", maxDetailsBytes))
+ 		}
+-		req.details = raw
++		req.Details = raw
+ 	}
+-	req.version, err = optionalVersion(body)
+-	return req, err
++	return req, nil
+ }
+ 
+ // webURL reports whether s is an absolute http or https URL with a host, of
+diff --git a/internal/policy/check_test.go b/internal/policy/check_test.go
+index 01123520..467ba6b4 100644
+--- a/internal/policy/check_test.go
++++ b/internal/policy/check_test.go
+@@ -14,9 +14,9 @@ func TestApplying_IsTheOwnResultElseTheNearestOneThroughPatchEquivalence(t *test
+ 	result := func(version int64, name, status string) storedCheck {
+ 		return storedCheck{Version: version, Name: name, Status: status}
+ 	}
+-	reported := []storedCheck{result(1, "test", checkPassed), result(2, "test", checkFailed),
+-		result(1, "lint", checkPassed), result(4, "test", checkPending)}
+-	ownPending := append(reported[:len(reported):len(reported)], result(3, "test", checkPending))
++	reported := []storedCheck{result(1, "test", CheckPassed), result(2, "test", CheckFailed),
++		result(1, "lint", CheckPassed), result(4, "test", CheckPending)}
++	ownPending := append(reported[:len(reported):len(reported)], result(3, "test", CheckPending))
+ 	for _, tc := range []struct {
+ 		name    string
+ 		results []storedCheck
+diff --git a/internal/policy/evaluate.go b/internal/policy/evaluate.go
+index 97239ca6..f5b89e24 100644
+--- a/internal/policy/evaluate.go
++++ b/internal/policy/evaluate.go
+@@ -268,9 +268,9 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
+ 	for _, name := range distinct(g.require.Checks) {
+ 		status, ok := a.Checks[name]
+ 		if !ok {
+-			status = checkPending
++			status = CheckPending
+ 		}
+-		passed = passed && status == checkPassed
++		passed = passed && status == CheckPassed
+ 		r.Checks = append(r.Checks, Check{Name: name, Status: status})
+ 	}
+ 	for _, name := range g.require.Agents {
+@@ -292,8 +292,8 @@ const reasonDraft = "draft"
+ 
+ // The statuses of a check.
+ const (
+-	checkPassed  = "passed"
+-	checkPending = "pending"
++	CheckPassed  = "passed"
++	CheckPending = "pending"
+ )
+ 
+ // The statuses of an agent a requirement names.
+diff --git a/internal/policy/handlers.go b/internal/policy/handlers.go
+index 04497807..71e854fc 100644
+--- a/internal/policy/handlers.go
++++ b/internal/policy/handlers.go
+@@ -121,7 +121,7 @@ func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
+ 		return err
+ 	}
+ 	p, _ := identity.PrincipalOf(ctx)
+-	by := writerOf(p)
++	by := WriterOf(p)
+ 	var rev Revision
+ 	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+ 		ws, found, err := c.deps.Workspaces.Workspace(ctx, tx, slug)
+@@ -326,9 +326,9 @@ func parseIfMatch(values []string) (*int64, error) {
+ 	return &n, nil
+ }
+ 
+-// writerOf is who a principal writes a revision as: the admin token, with
++// WriterOf is who a principal writes a revision as: the admin token, with
+ // no user, or the credential's type with its user.
+-func writerOf(p identity.Principal) Writer {
++func WriterOf(p identity.Principal) Writer {
+ 	if p.User == nil {
+ 		return Writer{ActorType: event.ActorAdminToken}
+ 	}
+diff --git a/internal/policy/next.go b/internal/policy/next.go
+index 24189bb9..60e9077e 100644
+--- a/internal/policy/next.go
++++ b/internal/policy/next.go
+@@ -61,7 +61,7 @@ var reasonKinds = []reasonKind{
+ 		}
+ 		return nil
+ 	}},
+-	{"check_failed", change.WhoAuthor, checksThatAre(checkFailed)},
++	{"check_failed", change.WhoAuthor, checksThatAre(CheckFailed)},
+ 	{"agent_rejected", change.WhoAuthor, agentsThatAre(agentRejected)},
+ 	{"rejected", change.WhoAuthor, func(s standing) []change.Reason {
+ 		var rules []string
+@@ -75,7 +75,7 @@ var reasonKinds = []reasonKind{
+ 		}
+ 		return []change.Reason{{Rules: rules}}
+ 	}},
+-	{"check_pending", change.WhoRunner, checksThatAre(checkPending)},
++	{"check_pending", change.WhoRunner, checksThatAre(CheckPending)},
+ 	{reasonVerdict, change.WhoReviewer, agentsThatAre(agentPending)},
+ 	{reasonApproval, change.WhoPerson, func(s standing) []change.Reason {
+ 		var out []change.Reason
+@@ -222,6 +222,6 @@ func rejected(r Requirement) bool {
+ 		return true
+ 	}
+ 	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
+-		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != checkPassed }) &&
++		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != CheckPassed }) &&
+ 		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
+ }
+diff --git a/internal/policy/next_test.go b/internal/policy/next_test.go
+index f7feb34f..3fbcb041 100644
+--- a/internal/policy/next_test.go
++++ b/internal/policy/next_test.go
+@@ -77,11 +77,11 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
+ 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check("failed")(r); missing(r) }))), 0,
+ 			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]},` + approval + `]}`},
+ 		{"a pending check and a pending agent",
+-			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); pendingAgent(r) }))), 0,
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(CheckPending)(r); pendingAgent(r) }))), 0,
+ 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]}]}`},
+ 		{"an open question", landable(requiring(t, unsatisfied("a", asked))), 0, `{"who":"person","reasons":[` + question + `]}`},
+ 		{"a pending check, a missing approval and an open question",
+-			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); missing(r); asked(r) }))), 0,
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(CheckPending)(r); missing(r); asked(r) }))), 0,
+ 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},` + approval + `,` + question + `]}`},
+ 		{"a pending agent and a missing approval",
+ 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { pendingAgent(r); missing(r) }))), 0,
+@@ -102,14 +102,14 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
+ func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
+ 	asked := []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
+ 	both := func(r *Requirement) {
+-		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
++		r.Checks, r.Agents = []Check{{"ci", CheckPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
+ 	}
+ 	for _, tc := range []struct {
+ 		name string
+ 		reqs []Requirement
+ 		want string
+ 	}{
+-		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", checkPassed}} })},
++		{"a check that failed", []Requirement{unsatisfied("a", func(r *Requirement) { r.Checks = []Check{{"ci", "failed"}, {"lint", CheckPassed}} })},
+ 			`{"who":"author","reasons":[{"kind":"check_failed","who":"author","name":"ci","rules":["a"]}]}`},
+ 		{"an agent that rejected", []Requirement{unsatisfied("a", func(r *Requirement) { r.Agents = []AgentStatus{{Username: "sec", Status: agentRejected}} })},
+ 			`{"who":"author","reasons":[{"kind":"agent_rejected","who":"author","agent":"sec","rules":["a"]}]}`},
+@@ -180,7 +180,7 @@ func TestNextMove_ListsWhatHoldsTheChangeOutsideThePolicy(t *testing.T) {
+ 
+ func TestNextMove_AsksOnlyTheAuthorOfADraft(t *testing.T) {
+ 	waiting := requiring(t, unsatisfied("a", func(r *Requirement) {
+-		r.Checks, r.Approvals.Required = []Check{{"ci", checkPending}}, 1
++		r.Checks, r.Approvals.Required = []Check{{"ci", CheckPending}}, 1
+ 	}))
+ 	draft := landable(waiting, func(ch *change.Change) {
+ 		ch.State, ch.Mergeable = change.StateDraft, change.MergeableConflict

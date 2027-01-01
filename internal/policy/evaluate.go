@@ -268,9 +268,9 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 	for _, name := range distinct(g.require.Checks) {
 		status, ok := a.Checks[name]
 		if !ok {
-			status = checkPending
+			status = CheckPending
 		}
-		passed = passed && status == checkPassed
+		passed = passed && status == CheckPassed
 		r.Checks = append(r.Checks, Check{Name: name, Status: status})
 	}
 	for _, name := range g.require.Agents {
@@ -292,8 +292,8 @@ const reasonDraft = "draft"
 
 // The statuses of a check.
 const (
-	checkPassed  = "passed"
-	checkPending = "pending"
+	CheckPassed  = "passed"
+	CheckPending = "pending"
 )
 
 // The statuses of an agent a requirement names.

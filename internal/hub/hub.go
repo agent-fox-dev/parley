@@ -29,6 +29,7 @@ import (
 	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/audit"
 	"github.com/agent-fox-dev/parley/internal/awareness"
+	"github.com/agent-fox-dev/parley/internal/branchhealth"
 	"github.com/agent-fox-dev/parley/internal/carrypatch"
 	"github.com/agent-fox-dev/parley/internal/change"
 	"github.com/agent-fox-dev/parley/internal/codeindex"
@@ -88,6 +89,7 @@ var parts = []func(*Composition){
 	composeChanges,
 	composeLand,
 	composePolicyEvaluation,
+	composeBranchHealth,
 	composeLandRules,
 	composeSandbox,
 	composeAwareness,
@@ -284,6 +286,12 @@ type Composition struct {
 	// dependencies (AdjustPolicy).
 	policy          *policy.Component
 	policyAdjusters []func(*policy.Deps)
+	// branchHealth is the component of the checks after landing, composed
+	// empty and bound by its start hook (BranchHealth), after
+	// branchHealthAdjusters have changed its dependencies
+	// (AdjustBranchHealth).
+	branchHealth          *branchhealth.Component
+	branchHealthAdjusters []func(*branchhealth.Deps)
 
 	// refWriter is the ref writer every surface that writes refs writes
 	// through (RefWriter). It exists from the composition on, so that a

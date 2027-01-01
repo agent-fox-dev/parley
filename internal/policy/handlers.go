@@ -121,7 +121,7 @@ func (c *Component) putPolicy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	p, _ := identity.PrincipalOf(ctx)
-	by := writerOf(p)
+	by := WriterOf(p)
 	var rev Revision
 	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		ws, found, err := c.deps.Workspaces.Workspace(ctx, tx, slug)
@@ -326,9 +326,9 @@ func parseIfMatch(values []string) (*int64, error) {
 	return &n, nil
 }
 
-// writerOf is who a principal writes a revision as: the admin token, with
+// WriterOf is who a principal writes a revision as: the admin token, with
 // no user, or the credential's type with its user.
-func writerOf(p identity.Principal) Writer {
+func WriterOf(p identity.Principal) Writer {
 	if p.User == nil {
 		return Writer{ActorType: event.ActorAdminToken}
 	}

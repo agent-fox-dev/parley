@@ -85,13 +85,21 @@ func (c *Component) getChecks(w http.ResponseWriter, r *http.Request) error {
 	return server.WritePage(w, page, items, func(r checkResult) any { return checkPosition{r.Name} })
 }
 
-// checkRequest is the body of a check report: version is 0 for the change's
-// current version, url and details nil when the report has none.
-type checkRequest struct {
-	status, summary string
-	url             *string
-	details         json.RawMessage
-	version         int64
+// CheckReport is what a runner reports of a check, wherever it reports it:
+// URL and Details are nil when the report has none.
+type CheckReport struct {
+	Status, Summary string
+	URL             *string
+	Details         json.RawMessage
+}
+
+// ValidCheckName refuses with 400 invalid_request a name no policy document
+// may require, so that no result is stored that nothing could count.
+func ValidCheckName(name string) error {
+	if checkName.MatchString(name) {
+		return nil
+	}
+	return server.InvalidRequest(fmt.Sprintf("check name %q must be 1 to 63 of a-z, 0-9, '_', '.' and '-', starting with a letter or digit", name))
 }
 
 // putCheck stores the result of the check :name on a version of the change
@@ -108,16 +116,18 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// A result is reported under the names a policy document may require,
-	// so the name has their form (checkName of the document).
-	if !checkName.MatchString(name) {
-		return server.InvalidRequest(fmt.Sprintf("check name %q must be 1 to 63 of a-z, 0-9, '_', '.' and '-', starting with a letter or digit", name))
+	if err := ValidCheckName(name); err != nil {
+		return err
 	}
 	var body map[string]json.RawMessage
 	if err := server.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	req, err := parseCheck(body)
+	req, err := ReadCheckReport(body, "version")
+	if err != nil {
+		return err
+	}
+	version, err := optionalVersion(body)
 	if err != nil {
 		return err
 	}
@@ -125,7 +135,7 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return errors.New("a check report was reached without a caller")
 	}
-	by := writerOf(p)
+	by := WriterOf(p)
 	var res checkResult
 	err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		ch, err := c.writableChange(ctx, tx, slug, found.Number)
@@ -133,8 +143,8 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		s := storedCheck{
-			Workspace: slug, Number: ch.Number, Version: req.version, Name: name, Status: req.status,
-			Summary: req.summary, URL: req.url, Details: req.details, By: by, UpdatedAt: c.deps.Now(),
+			Workspace: slug, Number: ch.Number, Version: version, Name: name, Status: req.Status,
+			Summary: req.Summary, URL: req.URL, Details: req.Details, By: by, UpdatedAt: c.deps.Now(),
 		}
 		if s.Version == 0 {
 			s.Version = ch.Version
@@ -164,32 +174,32 @@ func (c *Component) putCheck(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// parseCheck reads the members of a check report, refusing with 400
-// invalid_request a member other than status, summary, url, details and
-// version, a status other than pending, passed and failed, a summary that
-// is not a string of at most maxSummaryChars code points, a url that is not
-// an absolute http or https URL of at most maxURLChars, details that is not
-// a JSON object of at most maxDetailsBytes as received, and a version that
-// is not a positive integer.
-func parseCheck(body map[string]json.RawMessage) (checkRequest, error) {
-	var req checkRequest
+// ReadCheckReport reads the members of a check report, refusing with 400
+// invalid_request a member other than status, summary, url, details and the
+// one that says what the result is for, where, which the caller reads; a
+// status other than pending, passed and failed, a summary that is not a
+// string of at most maxSummaryChars code points, a url that is not an
+// absolute http or https URL of at most maxURLChars, and details that is not
+// a JSON object of at most maxDetailsBytes as received.
+func ReadCheckReport(body map[string]json.RawMessage, where string) (CheckReport, error) {
+	var req CheckReport
 	for name := range body {
 		switch name {
-		case "status", "summary", "url", "details", "version":
+		case "status", "summary", "url", "details", where:
 		default:
-			return req, server.InvalidRequest(fmt.Sprintf("unknown member %q; a check report has status, summary, url, details and version", name))
+			return req, server.InvalidRequest(fmt.Sprintf("unknown member %q; a check report has status, summary, url, details and %s", name, where))
 		}
 	}
-	if json.Unmarshal(body["status"], &req.status) != nil ||
-		(req.status != checkPending && req.status != checkPassed && req.status != checkFailed) {
+	if json.Unmarshal(body["status"], &req.Status) != nil ||
+		(req.Status != CheckPending && req.Status != CheckPassed && req.Status != CheckFailed) {
 		return req, server.InvalidRequest("status must be pending, passed or failed")
 	}
 	var err error
-	if req.summary, err = optionalText(body, "summary", maxSummaryChars); err != nil {
+	if req.Summary, err = optionalText(body, "summary", maxSummaryChars); err != nil {
 		return req, err
 	}
 	if raw, given := body["url"]; given {
-		if json.Unmarshal(raw, &req.url) != nil || req.url == nil || !webURL(*req.url) {
+		if json.Unmarshal(raw, &req.URL) != nil || req.URL == nil || !webURL(*req.URL) {
 			return req, server.InvalidRequest(fmt.Sprintf("url must be an absolute http or https URL of at most %d characters", maxURLChars))
 		}
 	}
@@ -199,10 +209,9 @@ func parseCheck(body map[string]json.RawMessage) (checkRequest, error) {
 		if len(raw) == 0 || raw[0] != '{' || len(raw) > maxDetailsBytes {
 			return req, server.InvalidRequest(fmt.Sprintf("details must be a JSON object of at most %d bytes", maxDetailsBytes))
 		}
-		req.details = raw
+		req.Details = raw
 	}
-	req.version, err = optionalVersion(body)
-	return req, err
+	return req, nil
 }
 
 // webURL reports whether s is an absolute http or https URL with a host, of
