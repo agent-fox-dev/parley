@@ -468,11 +468,19 @@ func globs(obj map[string]any, member string, required bool) ([]string, string, 
 		return nil, member, "is empty"
 	}
 	for i, g := range entries {
-		if n := utf8.RuneCountInString(g); n < 1 || n > maxGlobRunes || strings.HasPrefix(g, "/") {
-			return nil, entry(member, i), fmt.Sprintf("must be 1 to %d characters and not start with /", maxGlobRunes)
+		if fault := GlobFault(g); fault != "" {
+			return nil, entry(member, i), fault
 		}
 	}
 	return entries, "", ""
+}
+
+// GlobFault is what is wrong with the path glob g, "" for nothing.
+func GlobFault(g string) string {
+	if n := utf8.RuneCountInString(g); n < 1 || n > maxGlobRunes || strings.HasPrefix(g, "/") {
+		return fmt.Sprintf("must be 1 to %d characters and not start with /", maxGlobRunes)
+	}
+	return ""
 }
 
 // targets reads the branch globs of a rule, checked by the hub's one

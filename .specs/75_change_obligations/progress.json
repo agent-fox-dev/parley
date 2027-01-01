@@ -3,7 +3,7 @@
   "spec_id": "75",
   "spec_name": "change_obligations",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2027-01-01T11:29:35Z",
   "activation": {
     "profile": "full",
     "intent_hash": "d2d9754f3e5692e3ef6de2eb56c368d82d78a77e7cec175fa2a93fa945f7cfef",
@@ -15,7 +15,281 @@
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "started_from": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_StoresAnOpenObligation",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_AgainByItsReporter",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_LeavesTheKeyOfAnotherReporter",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_RefusesWhatIsNotValid",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_IsForTheOwnerAndTheAssignedAgents",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_NeedsAChangeThatTakesIt",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            },
+            {
+              "test": "./internal/obligation:TestReport_LimitsWhatAChangeTakes",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestReport_IsDueOnceItsSourceLanded",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.1",
+          "tests": [
+            {
+              "test": "./internal/obligation:TestList_ShowsTheObligationsByKey",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/obligation/routes_test.go",
+              "red": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-5.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestObligations_GoWithTheirWorkspace",
+              "failed": {
+                "at": "2027-01-01T11:26:37Z",
+                "tree": "6b98d402d1391aa4976ccda90a615bb90903163d",
+                "commit": "0fcc7266f0c28a1f8db849e384bf54665c769583",
+                "patch": "015396e70c05ad2b1cb242f372bf84af3dc2ff7601fdc43e1be38738e00fa8b6"
+              },
+              "passed": {
+                "at": "2027-01-01T11:29:31Z",
+                "tree": "50f1d92b1816f0b5be55585f890ac26904d80977"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/obligations_test.go",
+              "red": "22b58a6e63b2ef76e574ffb87766700880b01015f83d50ee10de0a1f78b3206c"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "d26d973b7a54dbcf7b8d5fcbae7dc2b003f7697c66271cf481fdd54b3c5899b4"
+        },
+        {
+          "path": "docs/architecture.md",
+          "sha256": "9d4f561da62af7ead3bb696e03e227b3fa921a153d4199914ccbac26363bc05f"
+        },
+        {
+          "path": "internal/hub/hub.go",
+          "sha256": "ab2b9169deacd23818fa359c2315919af05138a703e7c6135d00d00cdcccbf4d"
+        },
+        {
+          "path": "internal/hub/obligation.go",
+          "sha256": "31755f808732f96052ae23fcdc5134f11d7e581612078d559b9832a791d2a816"
+        },
+        {
+          "path": "internal/obligation/component.go",
+          "sha256": "1d084274b4f656a821c4ea66e7cc16c7b0d1b4d179efe59c348ac3b642769462"
+        },
+        {
+          "path": "internal/obligation/helpers_test.go",
+          "sha256": "94be57e825cec55dc36b8b8194fcef35db27be143dfbf31093cb271b7da146d7"
+        },
+        {
+          "path": "internal/obligation/routes.go",
+          "sha256": "b3914bc28a70f126eb0fc8c4d1748aee888aff29a032f9ef869bf426426e3131"
+        },
+        {
+          "path": "internal/obligation/routes_test.go",
+          "sha256": "06bea81fdea59874f9b1ab0808309f216cfd218f7771b639e0570849cc77ed75"
+        },
+        {
+          "path": "internal/obligation/store.go",
+          "sha256": "8cb16a49988dc83dedc3c7b6a8b60ca81aa41e258b3ee26c7189d4aba134bf05"
+        },
+        {
+          "path": "internal/policy/obligations_test.go",
+          "sha256": "22b58a6e63b2ef76e574ffb87766700880b01015f83d50ee10de0a1f78b3206c"
+        }
+      ]
     },
     {
       "id": 2,
