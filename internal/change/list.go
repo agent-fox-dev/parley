@@ -141,7 +141,7 @@ func (c *Component) listChanges(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := readItems(ctx, q, lq, numbers)
+	items, err := c.readItems(ctx, lq, numbers)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (c *Component) listStack(ctx context.Context, w http.ResponseWriter, q Quer
 			numbers, indexes = append(numbers, n), append(indexes, i+1)
 		}
 	}
-	items, err := readItems(ctx, q, lq, numbers)
+	items, err := c.readItems(ctx, lq, numbers)
 	if err != nil {
 		return err
 	}
@@ -283,10 +283,10 @@ func matching(ctx context.Context, q Querier, glob string, limit int, query stri
 
 // readItems reads the changes numbered numbers of the list's workspace, in
 // their order, as list items.
-func readItems(ctx context.Context, q Querier, lq listQuery, numbers []int64) ([]listItem, error) {
+func (c *Component) readItems(ctx context.Context, lq listQuery, numbers []int64) ([]listItem, error) {
 	items := make([]listItem, 0, len(numbers))
 	for _, n := range numbers {
-		ch, err := readChange(ctx, q, lq.workspace, n)
+		ch, err := c.answered(ctx, func(q Querier) (Change, error) { return readChange(ctx, q, lq.workspace, n) })
 		if err != nil {
 			return nil, err
 		}

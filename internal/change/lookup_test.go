@@ -126,15 +126,18 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("ReadChange gives the object the routes answer", func(t *testing.T) {
+	t.Run("WithNext makes what ReadChange gives the object the routes answer", func(t *testing.T) {
 		w.branch(t, "b5", "B5\n\nWhy.\n")
 		posted := w.mustPost(t, map[string]any{"source": map[string]any{"branch": "b5"}})
 		ch, err := w.changes.ReadChange(ctx, nil, "demo", int64(posted["number"].(float64)))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if ch, err = w.changes.WithNext(ctx, nil, ch); err != nil {
+			t.Fatal(err)
+		}
 		if got := asJSON(t, ch); !reflect.DeepEqual(got, posted) {
-			t.Errorf("ReadChange = %v, want the answer %v", got, posted)
+			t.Errorf("WithNext of ReadChange = %v, want the answer %v", got, posted)
 		}
 	})
 	t.Run("DraftAndOpen", func(t *testing.T) {

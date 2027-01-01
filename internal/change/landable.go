@@ -24,6 +24,12 @@ var AnnouncedStep = store.Step{
 	},
 }
 
+// Landable reports whether the change can land as it stands: it is open, its
+// landing ready and its mergeable clean.
+func (ch Change) Landable() bool {
+	return ch.State == StateOpen && ch.Landing.Status == LandingReady && ch.Mergeable == MergeableClean
+}
+
 // AnnounceLandable is the announcement step of the change number of the
 // workspace, run in tx, the transaction that stored what it judges: a
 // mergeability result, a move between draft and open, a retarget, a
@@ -43,7 +49,7 @@ func (c *Component) AnnounceLandable(ctx context.Context, tx *sql.Tx, workspace 
 	if err != nil || ch.Mergeable == MergeableUnknown {
 		return err
 	}
-	if ch.State != StateOpen || ch.Landing.Status != LandingReady || ch.Mergeable != MergeableClean {
+	if !ch.Landable() {
 		return c.ForgetLandable(ctx, tx, workspace, number)
 	}
 	var announced sql.NullString

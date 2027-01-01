@@ -95,7 +95,7 @@ func TestPutPolicy_ReevaluatesEveryDraftAndOpenChangeAndLeavesClosedOnes(t *test
 	asDraft := func(in *change.OpenInput) { in.Draft = true }
 	pendingChecks := []any{map[string]any{"name": "test", "status": "pending"}, map[string]any{"name": "billing-e2e", "status": "pending"}}
 	billing := map[string]any{"block": false, "checks": pendingChecks,
-		"approvals": map[string]any{"required": 1.0, "counted": 0.0, "approvers": []any{"owner", "user:dana"}}}
+		"approvals": map[string]any{"required": 1.0, "counted": 0.0, "approvers": []any{"owner", "user:dana"}, "rejected": false}}
 	rows := []struct {
 		name, branch, path string
 		adjust             []func(*change.OpenInput)

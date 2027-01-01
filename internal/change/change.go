@@ -264,7 +264,8 @@ type LandedCommit struct {
 	LandedSHA  string `json:"landed_sha"`
 }
 
-// Change is a change as GET …/changes/:number shows it.
+// Change is a change as GET …/changes/:number shows it. Next is derived and
+// not stored: only WithNext sets it.
 type Change struct {
 	WorkspaceSlug  string          `json:"workspace_slug"`
 	Number         int64           `json:"number"`
@@ -291,6 +292,7 @@ type Change struct {
 	PathsTruncated bool            `json:"paths_truncated"`
 	Landing        Landing         `json:"landing"`
 	AutoLand       bool            `json:"auto_land"`
+	Next           *NextMove       `json:"next"`
 	Labels         []string        `json:"labels"`
 	Landed         *Landed         `json:"landed"`
 	Reverts        *int64          `json:"reverts"`

@@ -1,0 +1,200 @@
+package policy
+
+import (
+	"context"
+	"slices"
+
+	"github.com/agent-fox-dev/parley/internal/change"
+)
+
+// standing is what the next move of a draft or open change is derived from:
+// the change as it is stored, the requirements of its landing, and the
+// number of the lowest change below it in its stack that cannot land, nil
+// for none.
+type standing struct {
+	change change.Change
+	reqs   []Requirement
+	below  *int64
+}
+
+// reasonKind is a kind of reason a change waits for: its name, the party it
+// is addressed to, and the reasons of the kind a change has, in the
+// landing's order, whose Kind and Who nextMove fills in.
+type reasonKind struct {
+	kind, who string
+	of        func(standing) []change.Reason
+}
+
+// The kinds of a reason the inbox addresses by more than their party.
+const (
+	reasonVerdict  = "verdict"
+	reasonApproval = "approval"
+	reasonBlocked  = "blocked"
+	reasonLand     = "land"
+)
+
+// reasonKinds are the kinds of reason, in the order next lists them: by the
+// party, in the order of change.Parties, then as they stand here. A feature
+// that knows another reason adds its row.
+var reasonKinds = []reasonKind{
+	{"draft", change.WhoAuthor, when(func(s standing) bool { return s.change.State == change.StateDraft })},
+	{"cannot_land", change.WhoAuthor, func(s standing) []change.Reason {
+		// A draft is blocked for being one, which is a reason of its own.
+		if cause := s.change.Landing.Reason; cause != nil && *cause != reasonDraft {
+			return []change.Reason{{Cause: *cause}}
+		}
+		return nil
+	}},
+	{"conflict", change.WhoAuthor, when(func(s standing) bool { return s.change.Mergeable == change.MergeableConflict })},
+	{"restack", change.WhoAuthor, func(s standing) []change.Reason {
+		if s.change.NeedsRestack && s.change.RestackReason != nil {
+			return []change.Reason{{Cause: *s.change.RestackReason}}
+		}
+		return nil
+	}},
+	{"check_failed", change.WhoAuthor, checksThatAre(checkFailed)},
+	{"agent_rejected", change.WhoAuthor, agentsThatAre(agentRejected)},
+	{"rejected", change.WhoAuthor, func(s standing) []change.Reason {
+		var rules []string
+		for _, r := range s.reqs {
+			if rejected(r) {
+				rules = append(rules, r.Rule)
+			}
+		}
+		if rules == nil {
+			return nil
+		}
+		return []change.Reason{{Rules: rules}}
+	}},
+	{"check_pending", change.WhoRunner, checksThatAre(checkPending)},
+	{reasonVerdict, change.WhoReviewer, agentsThatAre(agentPending)},
+	{reasonApproval, change.WhoPerson, func(s standing) []change.Reason {
+		var out []change.Reason
+		for _, r := range s.reqs {
+			if missing := r.Approvals.Required - r.Approvals.Counted; missing > 0 {
+				out = append(out, change.Reason{Rule: r.Rule, Missing: missing, Approvers: r.Approvals.Approvers})
+			}
+		}
+		return out
+	}},
+	{reasonBlocked, change.WhoPerson, func(s standing) []change.Reason {
+		var out []change.Reason
+		for _, r := range s.reqs {
+			if r.Block {
+				out = append(out, change.Reason{Rule: r.Rule})
+			}
+		}
+		return out
+	}},
+	{"mergeability", change.WhoHub, when(func(s standing) bool { return s.change.Mergeable == change.MergeableUnknown })},
+	{"restacking", change.WhoHub, when(func(s standing) bool { return s.change.NeedsRestack && s.change.RestackReason == nil })},
+	{"below", change.WhoHub, func(s standing) []change.Reason {
+		if s.below == nil {
+			return nil
+		}
+		return []change.Reason{{Number: *s.below}}
+	}},
+	{"auto_land", change.WhoHub, when(func(s standing) bool { return s.lands() && s.change.AutoLand })},
+	{reasonLand, change.WhoReady, when(func(s standing) bool { return s.lands() && !s.change.AutoLand })},
+}
+
+// lands reports whether nothing keeps the change from landing, the changes
+// below it included.
+func (s standing) lands() bool { return s.change.Landable() && s.below == nil }
+
+// NextMove is the next move of the change ch, for the change component
+// (change.NextMover). It is derived from what ch holds and reads nothing.
+func (c *Component) NextMove(_ context.Context, _ change.Querier, ch change.Change, below *int64) (*change.NextMove, error) {
+	return nextMove(ch, below)
+}
+
+// nextMove derives who has to act next on the draft or open change ch and
+// why, from its stored members and below, the number of the lowest change
+// below it that cannot land. A draft lists only what is its author's:
+// nobody else is asked about a draft.
+func nextMove(ch change.Change, below *int64) (*change.NextMove, error) {
+	reqs, err := requirementsOf(ch.Landing)
+	if err != nil {
+		return nil, err
+	}
+	s := standing{change: ch, reqs: reqs, below: below}
+	next := &change.NextMove{Reasons: []change.Reason{}}
+	for _, k := range reasonKinds {
+		if ch.State == change.StateDraft && k.who != change.WhoAuthor {
+			continue
+		}
+		for _, r := range k.of(s) {
+			r.Kind, r.Who = k.kind, k.who
+			next.Reasons = append(next.Reasons, r)
+		}
+	}
+	if len(next.Reasons) > 0 {
+		next.Who = next.Reasons[0].Who
+	}
+	return next, nil
+}
+
+// when is the one reason, without members, of a change that holds.
+func when(holds func(standing) bool) func(standing) []change.Reason {
+	return func(s standing) []change.Reason {
+		if !holds(s) {
+			return nil
+		}
+		return []change.Reason{{}}
+	}
+}
+
+// checksThatAre are the checks with the status, each once with every rule
+// that names it.
+func checksThatAre(status string) func(standing) []change.Reason {
+	return func(s standing) []change.Reason {
+		var out []change.Reason
+		for _, r := range s.reqs {
+			for _, c := range r.Checks {
+				if c.Status == status {
+					out = addRule(out, change.Reason{Name: c.Name}, r.Rule)
+				}
+			}
+		}
+		return out
+	}
+}
+
+// agentsThatAre are the agents with the status, each once with every rule
+// that names it.
+func agentsThatAre(status string) func(standing) []change.Reason {
+	return func(s standing) []change.Reason {
+		var out []change.Reason
+		for _, r := range s.reqs {
+			for _, a := range r.Agents {
+				if a.Status == status {
+					out = addRule(out, change.Reason{Agent: a.Username}, r.Rule)
+				}
+			}
+		}
+		return out
+	}
+}
+
+// addRule adds rule to the reason of reasons about the check or the agent
+// that about names, which it adds after the others when it is not there.
+func addRule(reasons []change.Reason, about change.Reason, rule string) []change.Reason {
+	i := slices.IndexFunc(reasons, func(r change.Reason) bool { return r.Name == about.Name && r.Agent == about.Agent })
+	if i < 0 {
+		i, reasons = len(reasons), append(reasons, about)
+	}
+	reasons[i].Rules = append(reasons[i].Rules, rule)
+	return reasons
+}
+
+// rejected reports whether a person's counted rejection holds r back. A
+// requirement stored before it showed rejections does not say so; one that
+// is not satisfied although nothing it shows is missing has no other cause.
+func rejected(r Requirement) bool {
+	if r.Approvals.Rejected {
+		return true
+	}
+	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
+		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != checkPassed }) &&
+		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
+}

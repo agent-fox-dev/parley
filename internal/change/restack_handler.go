@@ -133,7 +133,7 @@ func (c *Component) restackRoute(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return err
 	}
-	ch, err := readChange(ctx, c.deps.Store.Main(), j.workspace, j.number)
+	ch, err := c.answered(ctx, func(q Querier) (Change, error) { return readChange(ctx, q, j.workspace, j.number) })
 	if err != nil {
 		return err
 	}

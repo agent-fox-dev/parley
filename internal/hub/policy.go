@@ -95,7 +95,8 @@ func composePolicy(c *Composition) {
 // It registers the policy as the change component's landing observer too,
 // so that the agents a landing waits for are asked whoever stores it: the
 // change component tells it of the landings it derives itself and of those
-// the policy's own re-evaluations store.
+// the policy's own re-evaluations store. And it registers it as the next
+// mover, which derives the member next of every change object answered.
 func composePolicyEvaluation(c *Composition) {
 	c.changes.RegisterLandingEvaluator(c.policy)
 	c.changes.AddVersionObserver(c.policy.VersionObserver())
@@ -104,6 +105,7 @@ func composePolicyEvaluation(c *Composition) {
 	c.land.RegisterGate(policyGate{c.policy})
 	c.access.AddAssignmentObserver(c.policy.ReevaluateWorkspace)
 	c.changes.RegisterLandingObserver(c.policy.LandingObserver())
+	c.changes.RegisterNextMover(c.policy)
 }
 
 // policyGate is the policy gate of the lands: the version the attempt

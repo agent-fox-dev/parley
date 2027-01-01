@@ -20,7 +20,8 @@ import "context"
 //   - while the hub is composed, to register on the instance what they
 //     compute about a change: RegisterSessionLinker, RegisterStackLinker,
 //     RegisterLandingEvaluator, AddVersionObserver, RegisterAutoLandGuard,
-//     RegisterForkActivity and RegisterExpander.
+//     RegisterForkActivity, RegisterNextMover and RegisterExpander;
+//   - before an answer shows a change object: WithNext.
 //
 // RefUpdated is the stage the hub registers with the ref writer, through
 // which every write of a source branch records its version.

@@ -298,11 +298,14 @@ func (c *Component) openRevert(ctx context.Context, r *http.Request, repo *gitre
 			return err
 		}
 		a := actorOf(caller)
-		_, err = c.deps.Events.Emit(ctx, tx, event.Input{
+		if _, err = c.deps.Events.Emit(ctx, tx, event.Input{
 			Type: EventRevert, Workspace: &ws.Slug, ActorType: a.ActorType, ActorID: a.ActorID, ResourceType: "change",
 			ResourceID: strconv.FormatInt(orig.Number, 10), SessionID: req.sessionID,
 			Metadata: map[string]any{"reverted_by": ch.Number, "number": orig.Number, "ref": orig.Ref},
-		})
+		}); err != nil {
+			return err
+		}
+		ch, err = c.deps.Changes.WithNext(ctx, tx, ch)
 		return err
 	})
 	if err != nil {

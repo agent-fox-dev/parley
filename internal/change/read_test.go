@@ -40,7 +40,7 @@ func TestRead_ServesAChangeItsVersionsAndItsCommits(t *testing.T) {
 		want := []string{"workspace_slug", "number", "ref", "title", "intent", "state", "target_branch", "source",
 			"version", "head_sha", "base_sha", "depends_on", "dependants", "author", "session_id", "sessions",
 			"mergeable", "conflict", "needs_restack", "restack_reason", "stats", "paths", "paths_truncated", "landing",
-			"auto_land", "labels", "landed", "reverts", "reverted_by", "created_at", "updated_at"}
+			"auto_land", "next", "labels", "landed", "reverts", "reverted_by", "created_at", "updated_at"}
 		if keys := keysOf(got); !reflect.DeepEqual(keys, slices.Sorted(slices.Values(want))) {
 			t.Errorf("members = %v, want %v", keys, want)
 		}
@@ -188,7 +188,7 @@ func TestRead_ServesAChangeItsVersionsAndItsCommits(t *testing.T) {
 				t.Errorf("%s: by-commit = %v, want %s", c.name, got, c.errorType)
 			case c.errorType == "":
 				ch, _ := got["change"].(map[string]any)
-				if ch["number"] != c.number || got["version"] != c.version || got["landed"] != c.landed || len(got) != 3 || len(ch) != 31 {
+				if ch["number"] != c.number || got["version"] != c.version || got["landed"] != c.landed || len(got) != 3 || len(ch) != 32 {
 					t.Errorf("%s: by-commit = %v, want change %v, version %v, landed %v", c.name, got, c.number, c.version, c.landed)
 				}
 			}

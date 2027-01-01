@@ -488,7 +488,7 @@ func TestPreview_StopsWhenTheContextEnds(t *testing.T) {
 func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
 	res := Result{Status: change.LandingPending, Requirements: []Requirement{{Rule: "billing", Paths: []string{"billing/a.go"},
 		Approvals: Approvals{Required: 1, Approvers: []string{"owner", "user:dana"}}, Checks: []Check{{"test", "pending"}}}}}
-	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"]},` +
+	wantReq := `{"rule":"billing","paths":["billing/a.go"],"approvals":{"required":1,"counted":0,"approvers":["owner","user:dana"],"rejected":false},` +
 		`"checks":[{"name":"test","status":"pending"}],"block":false,"satisfied":false,"agents":[]}`
 	for _, tc := range []struct {
 		res  Result

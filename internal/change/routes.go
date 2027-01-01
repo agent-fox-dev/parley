@@ -87,7 +87,10 @@ func (c *Component) openRoute(w http.ResponseWriter, r *http.Request) error {
 	var ch Change
 	err := c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		ch, err = c.Open(ctx, tx, in)
+		if ch, err = c.Open(ctx, tx, in); err != nil {
+			return err
+		}
+		ch, err = c.WithNext(ctx, tx, ch)
 		return err
 	})
 	if err != nil {
