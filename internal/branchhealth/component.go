@@ -1,9 +1,9 @@
 // Package branchhealth says whether a branch is good after changes landed
 // on it. Runners report named checks on the commits of a branch, and the
 // rules for after landing of the workspace's policy say which of them
-// decide. Landing is neither slowed nor held back by it: a branch can be
-// red for a while, and the package says since when, and which landed
-// changes came in between.
+// decide. The package says since when a branch is red and which landed
+// changes came in between; the policy reads that from it, and holds changes
+// back where a rule asks for it.
 package branchhealth
 
 import (

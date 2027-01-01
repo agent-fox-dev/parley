@@ -6331,7 +6331,8 @@ middle and report the result.
 While a landed change is a suspect of a red rule of its target branch, it is
 in the [inbox](#get-apiv1userinbox) of its author and of the workspace's
 owner, with the reason `broke_branch`. It leaves when the rule is green,
-when a result clears it, or when a change that reverts it has landed.
+when a result clears it, when a change that reverts it has landed, or when
+the branch is deleted.
 
 ### Holding changes back while a branch is broken
 
@@ -6370,8 +6371,10 @@ Two ways lead past a pause:
 
 A new policy takes effect on every change at once, with the state its rules
 give each branch at that moment. A branch moved by force evaluates no
-change, so a landing may show an old pause until the next report; the land
-itself is judged by the branch as it is then.
+change, so a landing may show an old pause until the next report or the next
+land into the branch. That land is judged by the branch as it is then, and
+when it finds another state every change into the branch is evaluated again
+with it.
 
 ## Awareness
 

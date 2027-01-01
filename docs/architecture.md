@@ -1113,8 +1113,8 @@ has the policy evaluate the changes into that branch in the report's
 transaction. Two moments need the state of now and not the last one found:
 a new policy, whose rules nobody has judged yet, and a land, because a
 forced move tells nobody. Both ask git before their transaction, store what
-they find without announcing it, and start over when a report came in
-between.
+they find without announcing it, evaluate the changes again that it
+concerns, and start over when a report came in between.
 
 Reference: [api.md](api.md#landing) and
 [api.md](api.md#landing-policy-approvals-and-checks).

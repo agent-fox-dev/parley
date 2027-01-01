@@ -74,10 +74,12 @@ type BranchStates interface {
 }
 
 // BranchMeasure is what Measure found out. Store stores in tx the states
-// that the results tx sees give, which RedBranches then reads; it fails
-// with ErrBranchOvertaken when git has to be asked again.
+// that the results tx sees give, which RedBranches then reads, and says
+// whether a branch is red, or no longer, or is broken by something else than
+// was found last; it fails with ErrBranchOvertaken when git has to be asked
+// again.
 type BranchMeasure interface {
-	Store(ctx context.Context, tx *sql.Tx) error
+	Store(ctx context.Context, tx *sql.Tx) (changed bool, err error)
 }
 
 // noBranchStates are the states of a hub where nothing judges a branch:
@@ -92,7 +94,7 @@ func (noBranchStates) Measure(context.Context, string, string, []AfterLandingRul
 	return noBranchStates{}, nil
 }
 
-func (noBranchStates) Store(context.Context, *sql.Tx) error { return nil }
+func (noBranchStates) Store(context.Context, *sql.Tx) (bool, error) { return false, nil }
 
 // RegisterBranchStates makes s what the component reads the states of the
 // branches from. It is called while the hub is composed.
@@ -138,7 +140,7 @@ func (c *Component) redRules(ctx context.Context, q Querier, doc *Document, slug
 	}
 	var out []redRule
 	for _, red := range reds {
-		i := slices.IndexFunc(doc.AfterLanding, func(r AfterLandingRule) bool { return r.Name == red.Rule })
+		i := doc.placeAfterLanding(red.Rule)
 		if i >= 0 && doc.AfterLanding[i].Matches(red.Branch, ws.DefaultBranch) {
 			out = append(out, redRule{doc.AfterLanding[i], red})
 		}
@@ -186,7 +188,10 @@ func (r AfterLandingRule) selects(files []string) bool {
 // target branch of the change number has now under the rules that hold
 // changes back, and not the one last found: a branch that was moved has
 // another, and only git tells. Git is asked before the transaction, and
-// again when a report, a new policy or a new target came in between.
+// again when a report, a new policy or a new target came in between. When
+// the state is another, every change into the branch is evaluated again in
+// that transaction: the next report finds the state stored here, so nobody
+// else would.
 func (c *Component) judgingBranch(ctx context.Context, workspace string, number int64, fn func(tx *sql.Tx, ch change.Change, rev Revision) error) error {
 	read := func(q Querier) (change.Change, Revision, []AfterLandingRule, error) {
 		ch, err := c.openChange(ctx, q, workspace, number)
@@ -219,8 +224,17 @@ func (c *Component) judgingBranch(ctx context.Context, workspace string, number 
 			if rev.Number != asked.Number || ch.TargetBranch != before.TargetBranch {
 				return ErrBranchOvertaken
 			}
-			if err := m.Store(ctx, tx); err != nil {
+			changed, err := m.Store(ctx, tx)
+			if err != nil {
 				return err
+			}
+			if changed {
+				if err := c.ReevaluateBranch(ctx, tx, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
+					return err
+				}
+				if ch, _, _, err = read(tx); err != nil {
+					return err
+				}
 			}
 			return fn(tx, ch, rev)
 		})

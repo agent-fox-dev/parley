@@ -155,6 +155,10 @@ func (c *Component) inboxOf(r *http.Request, iq inboxQuery) ([]inboxItem, error)
 					items = append(items, item)
 				}
 			}
+			if ws.Status != string(workspace.StatusReady) {
+				// It has no repository that can be read, and so no branch.
+				continue
+			}
 			suspects, err := reader.suspects(ctx, slug)
 			if err != nil {
 				return err
@@ -236,7 +240,8 @@ func (i inboxReader) item(ctx context.Context, slug string, number int64) (inbox
 // suspects are the entries of the landed changes of the workspace slug that
 // can have broken their target branch: somebody has to act on those, and on
 // none of the changes that wait for the branch. One that a landed change
-// reverts is done with.
+// reverts is done with, and so is a branch that was deleted, on which no
+// commit can be reported any more.
 func (i inboxReader) suspects(ctx context.Context, slug string) ([]inboxItem, error) {
 	rev, err := i.c.governing(ctx, i.q, slug)
 	if err != nil {
@@ -246,8 +251,22 @@ func (i inboxReader) suspects(ctx context.Context, slug string) ([]inboxItem, er
 	if err != nil {
 		return nil, err
 	}
+	if len(reds) == 0 {
+		return nil, nil
+	}
+	repo, err := i.c.deps.Repos(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
 	reasons := map[int64][]change.Reason{}
 	for _, r := range reds {
+		_, exists, err := repo.ResolveBranch(ctx, r.red.Branch)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			continue
+		}
 		for _, number := range r.red.changes() {
 			broken := RedBranch{Checks: r.red.suspecting(number)}
 			reasons[number] = append(reasons[number], change.Reason{Kind: reasonBrokeBranch, Who: change.WhoAuthor,

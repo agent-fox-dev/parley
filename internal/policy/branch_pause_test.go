@@ -210,6 +210,33 @@ func TestBranchPause_JudgesALandByTheBranchAsItIsThen(t *testing.T) {
 	}
 }
 
+func TestBranchPause_ALandThatFindsTheBranchMovedJudgesTheOthersAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, broken := w.brokenByLand(t, apiPauses)
+	first, second := w.openChecked(t, "api/first.go"), w.openChecked(t, "api/second.go")
+	byItself := w.openChecked(t, "api/itself.go", func(in *change.OpenInput) { in.AutoLand = new(true) })
+
+	gitrepotest.SetRef(t, w.api, "refs/heads/main", w.base)
+	seq := w.seq(t)
+	if status, a := w.land(t, "api", first, w.danaKey, nil); status != http.StatusOK {
+		t.Fatalf("land on the branch moved back to a good commit = %d %v, want it landed", status, a)
+	}
+	w.wantPaused(t, "after the land", second, change.LandingReady)
+	hubtest.Eventually(t, "the change with auto_land lands", func() bool { return w.readChange(t, "api", byItself).State == change.StateLanded })
+	hubtest.Eventually(t, "the other change is announced", func() bool { return len(w.readyEvents(t, seq, second)) == 1 })
+
+	// Moved on to the broken commit, main is red again, which the refused
+	// land is the first to find.
+	gitrepotest.SetRef(t, w.api, "refs/heads/main", broken)
+	third := w.openChecked(t, "api/third.go")
+	w.wantPaused(t, "after the move to the broken commit", second, change.LandingReady)
+	if status, a := w.land(t, "api", third, w.danaKey, nil); status != http.StatusConflict {
+		t.Errorf("land on the branch moved to a broken commit = %d %v, want 409", status, a)
+	}
+	w.wantPaused(t, "after the refused land", second, change.LandingPending, "main-build")
+}
+
 func TestEvaluatePolicy_LeavesTheStateOfTheBranchOut(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -395,6 +422,9 @@ func TestInbox_DropsALandedChangeThatIsNoLongerToBlame(t *testing.T) {
 				t.Fatalf("land the revert = %d %v, want it landed", status, a)
 			}
 		}, true, false},
+		{"the branch is deleted", func(t *testing.T, w *world, _ int64, _ string) {
+			gitrepotest.Git(t, w.api, "update-ref", "-d", "refs/heads/main")
+		}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

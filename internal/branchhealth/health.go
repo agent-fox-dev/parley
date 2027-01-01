@@ -602,7 +602,7 @@ func (c *Component) announce(ctx context.Context, tx *sql.Tx, s stored, now stan
 	if err := writeFound(ctx, tx, s.Workspace, s.Branch, now.rule.Name, f); err != nil {
 		return false, err
 	}
-	changed = (last.state == Red || now.state == Red) && (last.state != now.state || !reflect.DeepEqual(last.broken, f.broken))
+	changed = f.holdsOtherwiseThan(last)
 	in := event.Input{Workspace: &s.Workspace, ActorType: event.ActorSystem, ResourceType: "branch", ResourceID: s.Branch}
 	meta := map[string]any{"branch": s.Branch, "rule": now.rule.Name, "checks": now.rule.Checks, "sha": s.SHA}
 	switch {
@@ -648,6 +648,13 @@ func (c *Component) find(ctx context.Context, tx *sql.Tx, slug, branch string, n
 	return last, f, nil
 }
 
+// holdsOtherwiseThan reports whether f, found after last, holds other
+// changes back: the branch is red, or is no longer, or is broken by
+// something else.
+func (f found) holdsOtherwiseThan(last found) bool {
+	return (last.state == Red || f.state == Red) && (last.state != f.state || !reflect.DeepEqual(last.broken, f.broken))
+}
+
 // suspectsIn are the changes that can have broken any check of broken, each
 // once and maxSuspects at most.
 func suspectsIn(broken []policy.BrokenCheck) []int64 {
@@ -664,13 +671,15 @@ func suspectsIn(broken []policy.BrokenCheck) []int64 {
 
 // measure is what git says of the branches of a workspace, and the rules
 // for after landing it was asked for (policy.BranchMeasure). whole is
-// whether these are all the rules and all the branches.
+// whether these are all the rules and all the branches, asked, that had a
+// result by then.
 type measure struct {
 	c             *Component
 	slug          string
 	defaultBranch string
 	rules         []policy.AfterLandingRule
 	lines         map[string]line
+	asked         []string
 	whole         bool
 }
 
@@ -690,6 +699,7 @@ func (c *Component) Measure(ctx context.Context, slug, branch string, rules []po
 		if branches, err = reportedBranches(ctx, q, slug); err != nil {
 			return nil, err
 		}
+		m.asked = branches
 	}
 	if !known || ws.Ready != nil {
 		m.whole = false
@@ -725,13 +735,22 @@ func (c *Component) Measure(ctx context.Context, slug, branch string, rules []po
 // Store judges the branches measured under the rules, from the results tx
 // sees, and stores what it finds without announcing it. A branch a whole
 // measure did not find, and a rule it does not have, are unknown from then
-// on.
-func (m *measure) Store(ctx context.Context, tx *sql.Tx) error {
+// on. changed is whether any of them holds other changes back now; the
+// caller of a whole measure evaluates every change whatever it is.
+func (m *measure) Store(ctx context.Context, tx *sql.Tx) (changed bool, err error) {
 	if m.whole {
+		// The first result of a branch may have come after git was asked.
+		reported, err := reportedBranches(ctx, tx, m.slug)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(reported, func(b string) bool { return !slices.Contains(m.asked, b) }) {
+			return false, policy.ErrBranchOvertaken
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE branch_states SET state = 'unknown', broken = '[]' WHERE workspace_slug = ?
 AND NOT (branch IN (SELECT value FROM json_each(?)) AND rule IN (SELECT value FROM json_each(?)))`,
 			m.slug, asJSON(slices.Collect(maps.Keys(m.lines))), asJSON(ruleNames(m.rules))); err != nil {
-			return err
+			return false, err
 		}
 	}
 	for branch, l := range m.lines {
@@ -740,26 +759,27 @@ AND NOT (branch IN (SELECT value FROM json_each(?)) AND rule IN (SELECT value FR
 			if rule.Matches(branch, m.defaultBranch) {
 				results, err := decided(ctx, tx, m.slug, branch, rule.Checks)
 				if err != nil {
-					return err
+					return false, err
 				}
 				if !l.answersFor(results) {
-					return policy.ErrBranchOvertaken
+					return false, policy.ErrBranchOvertaken
 				}
 				now = l.judgeRule(rule, results)
 			}
 			last, f, err := m.c.find(ctx, tx, m.slug, branch, now)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if last.state == "" && now.state == Unknown {
 				continue
 			}
+			changed = changed || f.holdsOtherwiseThan(last)
 			if err := writeFound(ctx, tx, m.slug, branch, rule.Name, f); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 // ruleNames are the names of rules.

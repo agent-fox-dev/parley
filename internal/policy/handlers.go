@@ -175,7 +175,7 @@ func (c *Component) replacePolicy(ctx context.Context, tx *sql.Tx, slug string, 
 	}); err != nil {
 		return Revision{}, err
 	}
-	if err := branches.Store(ctx, tx); err != nil {
+	if _, err := branches.Store(ctx, tx); err != nil {
 		return Revision{}, err
 	}
 	return rev, c.ReevaluateWorkspace(ctx, tx, slug)
