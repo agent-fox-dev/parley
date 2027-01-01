@@ -172,6 +172,7 @@ type evaluation struct {
 	PolicyRevision int64         `json:"policy_revision"`
 	Status         string        `json:"status"`
 	Requirements   []Requirement `json:"requirements"`
+	Paused         []Pause       `json:"paused"`
 }
 
 // evaluatePolicy answers what the paths of the body, on a change into its
@@ -243,7 +244,7 @@ func (c *Component) evaluatePolicy(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	server.WriteJSON(w, http.StatusOK, evaluation{PolicyRevision: stored.Number, Status: res.Status, Requirements: res.Requirements})
+	server.WriteJSON(w, http.StatusOK, evaluation{PolicyRevision: stored.Number, Status: res.Status, Requirements: res.Requirements, Paused: res.Paused})
 	return nil
 }
 

@@ -88,7 +88,7 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
 			"state": "open", "target_branch": "main", "source": map[string]any{"workspace_slug": "demo--m1", "branch": "task"},
 			"version": 3.0, "head_sha": f.task1, "base_sha": w.base, "depends_on": nil, "session_id": sessionOne,
 			"sessions": []any{sessionOne}, "mergeable": "unknown", "auto_land": false, "landed": nil, "reverts": nil,
-			"reverted_by": nil, "landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}},
+			"reverted_by": nil, "landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}, "paused": []any{}},
 		}
 		for name, v := range want {
 			if !reflect.DeepEqual(got[name], v) {

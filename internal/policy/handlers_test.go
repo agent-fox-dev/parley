@@ -573,8 +573,8 @@ func (w *evalWorld) evaluate(t *testing.T, r evalRow) answer {
 }
 
 // check sends the row's request, asserts the answer it wants and returns
-// it. Every 200 holds exactly policy_revision, status and requirements,
-// counts no approval, has every check pending and lists its agents, each
+// it. Every 200 holds exactly policy_revision, status, requirements and an
+// empty paused, counts no approval, has every check pending and lists its agents, each
 // of them pending.
 func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 	t.Helper()
@@ -621,8 +621,11 @@ func (w *evalWorld) check(t *testing.T, r evalRow) answer {
 			t.Errorf("requirement %v has the agents %v, want %v pending", req["rule"], req["agents"], r.agents[req["rule"].(string)])
 		}
 	}
-	if len(a.json) != 3 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
-		t.Errorf("= %s, want only policy_revision %v, status %s and the requirements %v", a.body, r.revision, r.landing, r.rules)
+	if paused, listed := a.json["paused"].([]any); !listed || len(paused) != 0 {
+		t.Errorf("= %s, want an empty list paused", a.body)
+	}
+	if len(a.json) != 4 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
+		t.Errorf("= %s, want only policy_revision %v, status %s, the requirements %v and paused", a.body, r.revision, r.landing, r.rules)
 	}
 	return a
 }

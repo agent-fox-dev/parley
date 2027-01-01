@@ -494,8 +494,8 @@ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
 		res  Result
 		want string
 	}{
-		{res, `{"status":"pending","reason":null,"requirements":[` + wantReq + `]}`},
-		{Result{Status: change.LandingBlocked, Reason: new("draft")}, `{"status":"blocked","reason":"draft","requirements":[]}`},
+		{res, `{"status":"pending","reason":null,"requirements":[` + wantReq + `],"paused":[]}`},
+		{Result{Status: change.LandingBlocked, Reason: new("draft")}, `{"status":"blocked","reason":"draft","requirements":[],"paused":[]}`},
 	} {
 		b, err := json.Marshal(tc.res)
 		if err != nil || string(b) != tc.want {

@@ -132,7 +132,7 @@ func (g policyGate) Evaluate(ctx context.Context, in land.GateInput) (land.GateA
 	if err != nil {
 		return land.GateAnswer{}, err
 	}
-	return land.GateAnswer{Status: l.Status, Reason: l.Reason, Requirements: l.Requirements, Revision: rev}, nil
+	return land.GateAnswer{Status: l.Status, Reason: l.Reason, Requirements: l.Requirements, Paused: l.Paused, Revision: rev}, nil
 }
 
 // policyWorkspaces reads the workspace records for the policy component.

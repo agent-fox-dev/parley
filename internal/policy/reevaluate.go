@@ -69,11 +69,11 @@ func (c *Component) ReevaluateIn(ctx context.Context, tx *sql.Tx, workspace stri
 	return c.reevaluate(ctx, tx, ch, rev)
 }
 
-// openChange reads, through tx, the change number of the workspace, which
+// openChange reads, through q, the change number of the workspace, which
 // must be a draft or open: ErrChangeNotFound for none, ErrChangeClosed for
 // a landed or abandoned one.
-func (c *Component) openChange(ctx context.Context, tx *sql.Tx, workspace string, number int64) (change.Change, error) {
-	ch, err := c.deps.Changes.ReadChange(ctx, tx, workspace, number)
+func (c *Component) openChange(ctx context.Context, q Querier, workspace string, number int64) (change.Change, error) {
+	ch, err := c.deps.Changes.ReadChange(ctx, q, workspace, number)
 	if err != nil {
 		return change.Change{}, err
 	}
@@ -190,22 +190,15 @@ func (c *Component) EvaluateLanding(ctx context.Context, tx *sql.Tx, ch change.C
 // asked, the files base..head are evaluated with the evidence of that
 // version against the current revision, with no structural cause, which
 // the change component measures at the current head only, and nothing is
-// stored. A change that does not exist is ErrChangeNotFound and one that
+// stored. The target branch is judged as it is at that moment
+// (judgingBranch). A change that does not exist is ErrChangeNotFound and one that
 // closed ErrChangeClosed, whatever the version.
 func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, version int64, base, head string) (Result, int64, error) {
 	var (
 		res Result
 		rev int64
 	)
-	err := c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
-		ch, err := c.openChange(ctx, tx, workspace, number)
-		if err != nil {
-			return err
-		}
-		governing, err := c.governing(ctx, tx, ch.WorkspaceSlug)
-		if err != nil {
-			return err
-		}
+	err := c.judgingBranch(ctx, workspace, number, func(tx *sql.Tx, ch change.Change, governing Revision) (err error) {
 		if ch.Version == version {
 			res, rev, err = c.reevaluate(ctx, tx, ch, governing)
 			return err
@@ -229,7 +222,12 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, 
 // policy that governs changes into its target workspace, as governing reads
 // it through q.
 func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch change.Change, version int64, cause *string, files ChangeFiles) (Result, error) {
-	return Evaluate(ctx, q, &rev.Document, factsOf(ch, version, cause), files, c.InstalledEvidence())
+	facts := factsOf(ch, version, cause)
+	var err error
+	if facts.red, err = c.redRules(ctx, q, &rev.Document, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
+		return Result{}, err
+	}
+	return Evaluate(ctx, q, &rev.Document, facts, files, c.InstalledEvidence())
 }
 
 // governing reads, through q, the current revision of the policy that

@@ -1,0 +1,1507 @@
+diff --git a/internal/branchhealth/component.go b/internal/branchhealth/component.go
+index 35b383c4..77b79089 100644
+--- a/internal/branchhealth/component.go
++++ b/internal/branchhealth/component.go
+@@ -58,6 +58,10 @@ type Deps struct {
+ 	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
+ 	// Changes reads the landed changes.
+ 	Changes ChangeReader
++	// Changed is told, in the report's transaction, that a report found a
++	// branch red under a rule that holds changes back, or no longer red, or
++	// broken by something else. Its error fails the report. nil is nobody.
++	Changed func(ctx context.Context, tx *sql.Tx, slug, branch string) error
+ 	// Events takes the events.
+ 	Events EventWriter
+ 	// Now is the hub's clock; nil is time.Now.
+@@ -75,5 +79,8 @@ func (c *Component) Bind(d Deps) {
+ 	if d.Now == nil {
+ 		d.Now = time.Now
+ 	}
++	if d.Changed == nil {
++		d.Changed = func(context.Context, *sql.Tx, string, string) error { return nil }
++	}
+ 	c.deps = d
+ }
+diff --git a/internal/branchhealth/health.go b/internal/branchhealth/health.go
+index c2209625..f79a73e6 100644
+--- a/internal/branchhealth/health.go
++++ b/internal/branchhealth/health.go
+@@ -6,6 +6,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"maps"
++	"reflect"
+ 	"slices"
+ 	"time"
+ 
+@@ -112,6 +113,11 @@ func lineOf(ctx context.Context, repo *gitrepo.Repo, head string, shas []string)
+ 	return l, nil
+ }
+ 
++// answersFor reports whether git was asked about every commit of results.
++func (l line) answersFor(results map[string][]result) bool {
++	return !slices.ContainsFunc(commitsOf(results), func(sha string) bool { return !l.asked[sha] })
++}
++
+ // reached marks the commits that those at the places from reach, without
+ // themselves unless another of them reaches them.
+ func (l line) reached(from ...int) []bool {
+@@ -365,17 +371,6 @@ func (c *Component) survey(ctx context.Context, q policy.Querier, slug, branch s
+ 	return s, nil
+ }
+ 
+-// States are the states of the branch of the workspace slug under each
+-// rule for after landing that is about it, in the policy's order, computed
+-// from the results read through q and from what the branch holds now.
+-func (c *Component) States(ctx context.Context, q policy.Querier, slug, branch string) ([]State, error) {
+-	s, err := c.survey(ctx, q, slug, branch)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return c.states(ctx, q, slug, s, s.places)
+-}
+-
+ // states are the states at places, a part of those of s, whose places of
+ // one branch follow one another.
+ func (c *Component) states(ctx context.Context, q policy.Querier, slug string, s survey, places []place) ([]State, error) {
+@@ -412,11 +407,11 @@ func (c *Component) answer(ctx context.Context, q policy.Querier, slug, branch s
+ 	out := State{Branch: branch, Rule: s.rule.Name, State: s.state, Checks: []CheckState{}}
+ 	if s.state != Unknown {
+ 		since := s.began()
+-		last, found, err := readAnnounced(ctx, q, slug, branch, s.rule.Name)
++		last, err := readFound(ctx, q, slug, branch, s.rule.Name)
+ 		if err != nil {
+ 			return State{}, err
+ 		}
+-		if found && last.state == s.state {
++		if last.state == s.state {
+ 			since = last.since
+ 		}
+ 		out.Since = timefmt.Optional(&since)
+@@ -497,10 +492,6 @@ const (
+ 	eventGreen = "parley.branch.green"
+ )
+ 
+-// errOvertaken says that a result was stored on a commit git was not asked
+-// about since a report asked it.
+-var errOvertaken = errors.New("another commit was reported in between")
+-
+ // report stores s, prunes the results of its check and announces the
+ // states that the report finds changed, all in one transaction. Git is
+ // asked for the order of the reported commits before it, and the states
+@@ -526,7 +517,7 @@ func (c *Component) report(ctx context.Context, s stored, defaultBranch string)
+ 			return err
+ 		}
+ 		err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error { return c.reportIn(ctx, tx, s, defaultBranch, l) })
+-		if !errors.Is(err, errOvertaken) {
++		if !errors.Is(err, policy.ErrBranchOvertaken) {
+ 			return err
+ 		}
+ 	}
+@@ -550,7 +541,7 @@ func (c *Component) ruling(ctx context.Context, q policy.Querier, s stored, defa
+ }
+ 
+ // reportIn is report in its transaction tx, with the line l read before
+-// it. It fails with errOvertaken when l does not answer for a result.
++// it. It fails with policy.ErrBranchOvertaken when l does not answer for a result.
+ func (c *Component) reportIn(ctx context.Context, tx *sql.Tx, s stored, defaultBranch string, l line) error {
+ 	// The workspace may have been archived or deleted since git was asked.
+ 	if _, err := c.ready(ctx, tx, s.Workspace); err != nil {
+@@ -563,10 +554,8 @@ func (c *Component) reportIn(ctx context.Context, tx *sql.Tx, s stored, defaultB
+ 	if err != nil {
+ 		return err
+ 	}
+-	for _, sha := range commitsOf(results) {
+-		if !l.asked[sha] {
+-			return errOvertaken
+-		}
++	if !l.answersFor(results) {
++		return policy.ErrBranchOvertaken
+ 	}
+ 	if _, err := c.deps.Events.Emit(ctx, tx, event.Input{
+ 		Type: eventCheck, Workspace: &s.Workspace, ActorType: s.By.ActorType, ActorID: s.By.ActorID,
+@@ -576,80 +565,214 @@ func (c *Component) reportIn(ctx context.Context, tx *sql.Tx, s stored, defaultB
+ 		return err
+ 	}
+ 	var keep []string
++	holds := false
+ 	for _, rule := range rules {
+ 		now := l.judgeRule(rule, results)
+-		if err := c.announce(ctx, tx, s, now); err != nil {
++		changed, err := c.announce(ctx, tx, s, now)
++		if err != nil {
+ 			return err
+ 		}
++		holds = holds || changed && rule.Pause
+ 		for _, j := range now.checks {
+ 			if j.name == s.Name && j.failed() {
+ 				keep = []string{j.lastGreen, j.firstRed}
+ 			}
+ 		}
+ 	}
+-	return prune(ctx, tx, s.Workspace, s.Branch, s.Name, keep)
++	if err := prune(ctx, tx, s.Workspace, s.Branch, s.Name, keep); err != nil || !holds {
++		return err
++	}
++	return c.deps.Changed(ctx, tx, s.Workspace, s.Branch)
+ }
+ 
+-// announce stores the state now that the report s finds the branch in, and
+-// writes its event when it is red and was not announced so, or green after
+-// it was announced red. An unknown state is not stored, so that a branch
+-// whose state was unknown for a while is not announced twice.
+-func (c *Component) announce(ctx context.Context, tx *sql.Tx, s stored, now standing) error {
+-	if now.state == Unknown {
+-		return nil
+-	}
+-	last, found, err := readAnnounced(ctx, tx, s.Workspace, s.Branch, now.rule.Name)
++// announce stores what the report s finds of the branch, and writes its
++// event when it is red and was not announced so, or green after it was
++// announced red. An unknown state is not announced, so that a branch whose
++// state was unknown for a while is not announced twice. changed tells
++// whether the branch is red, or is no longer, or is broken by something
++// else than was found last.
++func (c *Component) announce(ctx context.Context, tx *sql.Tx, s stored, now standing) (changed bool, err error) {
++	last, f, err := c.find(ctx, tx, s.Workspace, s.Branch, now)
+ 	if err != nil {
+-		return err
++		return false, err
+ 	}
+-	a := announced{state: now.state, since: now.began(), checks: now.rule.Checks, suspects: []int64{}}
+-	if found && last.state == now.state {
+-		a.since = last.since
++	if now.state != Unknown {
++		f.announced = now.state
+ 	}
+-	if now.state == Red {
+-		if err := c.broken(ctx, tx, s.Workspace, now, &a); err != nil {
+-			return err
+-		}
+-	}
+-	if err := writeAnnounced(ctx, tx, s.Workspace, s.Branch, now.rule.Name, a); err != nil {
+-		return err
++	if err := writeFound(ctx, tx, s.Workspace, s.Branch, now.rule.Name, f); err != nil {
++		return false, err
+ 	}
++	changed = (last.state == Red || now.state == Red) && (last.state != now.state || !reflect.DeepEqual(last.broken, f.broken))
+ 	in := event.Input{Workspace: &s.Workspace, ActorType: event.ActorSystem, ResourceType: "branch", ResourceID: s.Branch}
+-	meta := map[string]any{"branch": s.Branch, "rule": now.rule.Name, "checks": a.checks, "sha": s.SHA}
++	meta := map[string]any{"branch": s.Branch, "rule": now.rule.Name, "checks": now.rule.Checks, "sha": s.SHA}
+ 	switch {
+-	case now.state == Red && last.state != Red:
++	case now.state == Red && last.announced != Red:
+ 		in.Type = eventRed
+-		meta["last_green"], meta["first_red"], meta["suspects"] = a.lastGreen, a.firstRed, a.suspects
+-	case now.state == Green && last.state == Red:
++		first := f.broken[0]
++		meta["checks"], meta["last_green"], meta["first_red"] = policy.RedBranch{Checks: f.broken}.Failed(), first.LastGreen, first.FirstRed
++		meta["suspects"] = suspectsIn(f.broken)
++	case now.state == Green && last.announced == Red:
+ 		in.Type = eventGreen
+ 	default:
+-		return nil
++		return changed, nil
+ 	}
+ 	in.Metadata = meta
+ 	_, err = c.deps.Events.Emit(ctx, tx, in)
+-	return err
++	return changed, err
+ }
+ 
+-// broken fills in what the red state now is red for.
+-func (c *Component) broken(ctx context.Context, tx *sql.Tx, slug string, now standing, a *announced) error {
+-	a.checks = nil
++// find is what was last found of branch under the rule of now, and what
++// now is: the state keeps the time it began while it is the same, and the
++// state last announced.
++func (c *Component) find(ctx context.Context, tx *sql.Tx, slug, branch string, now standing) (last, f found, err error) {
++	if last, err = readFound(ctx, tx, slug, branch, now.rule.Name); err != nil {
++		return found{}, found{}, err
++	}
++	f = found{state: now.state, since: now.began(), announced: last.announced}
++	switch {
++	case last.state == now.state:
++		f.since = last.since
++	case now.state == Unknown:
++		f.since = time.Unix(0, 0).UTC()
++	}
+ 	for _, j := range now.checks {
+ 		if !j.failed() {
+ 			continue
+ 		}
+-		if a.checks == nil {
+-			a.lastGreen, a.firstRed = named(j.lastGreen), named(j.firstRed)
+-		}
+-		a.checks = append(a.checks, j.name)
+ 		numbers, _, err := c.landedIn(ctx, tx, slug, j.suspects)
+ 		if err != nil {
++			return found{}, found{}, err
++		}
++		f.broken = append(f.broken, policy.BrokenCheck{Check: j.name, LastGreen: named(j.lastGreen), FirstRed: j.firstRed, Suspects: numbers})
++	}
++	return last, f, nil
++}
++
++// suspectsIn are the changes that can have broken any check of broken, each
++// once and maxSuspects at most.
++func suspectsIn(broken []policy.BrokenCheck) []int64 {
++	out := []int64{}
++	for _, b := range broken {
++		for _, n := range b.Suspects {
++			if len(out) < maxSuspects && !slices.Contains(out, n) {
++				out = append(out, n)
++			}
++		}
++	}
++	return out
++}
++
++// measure is what git says of the branches of a workspace, and the rules
++// for after landing it was asked for (policy.BranchMeasure). whole is
++// whether these are all the rules and all the branches.
++type measure struct {
++	c             *Component
++	slug          string
++	defaultBranch string
++	rules         []policy.AfterLandingRule
++	lines         map[string]line
++	whole         bool
++}
++
++// Measure asks git for the order of the reported commits on branch, or on
++// every branch with a result for "", so that Store can judge them under
++// rules in a transaction without git (policy.BranchStates). A workspace
++// whose repository cannot be read now keeps what was last found.
++func (c *Component) Measure(ctx context.Context, slug, branch string, rules []policy.AfterLandingRule) (policy.BranchMeasure, error) {
++	q := c.deps.Store.Main()
++	ws, known, err := c.deps.Workspaces.Workspace(ctx, q, slug)
++	if err != nil {
++		return nil, err
++	}
++	m := &measure{c: c, slug: slug, defaultBranch: ws.DefaultBranch, rules: rules, lines: map[string]line{}, whole: branch == ""}
++	branches := []string{branch}
++	if m.whole {
++		if branches, err = reportedBranches(ctx, q, slug); err != nil {
++			return nil, err
++		}
++	}
++	if !known || ws.Ready != nil {
++		m.whole = false
++		return m, nil
++	}
++	if len(branches) == 0 {
++		return m, nil
++	}
++	repo, err := c.deps.Repos(ctx, slug)
++	if err != nil {
++		return nil, err
++	}
++	for _, b := range branches {
++		// The results first, as in a report.
++		results, err := decided(ctx, q, slug, b, checksOf(rules))
++		if err != nil {
++			return nil, err
++		}
++		head, exists, err := repo.ResolveBranch(ctx, b)
++		if err != nil {
++			return nil, err
++		}
++		if !exists {
++			continue
++		}
++		if m.lines[b], err = lineOf(ctx, repo, head, commitsOf(results)); err != nil {
++			return nil, err
++		}
++	}
++	return m, nil
++}
++
++// Store judges the branches measured under the rules, from the results tx
++// sees, and stores what it finds without announcing it. A branch a whole
++// measure did not find, and a rule it does not have, are unknown from then
++// on.
++func (m *measure) Store(ctx context.Context, tx *sql.Tx) error {
++	if m.whole {
++		if _, err := tx.ExecContext(ctx, `UPDATE branch_states SET state = 'unknown', broken = '[]' WHERE workspace_slug = ?
++AND NOT (branch IN (SELECT value FROM json_each(?)) AND rule IN (SELECT value FROM json_each(?)))`,
++			m.slug, asJSON(slices.Collect(maps.Keys(m.lines))), asJSON(ruleNames(m.rules))); err != nil {
+ 			return err
+ 		}
+-		for _, n := range numbers {
+-			if len(a.suspects) < maxSuspects && !slices.Contains(a.suspects, n) {
+-				a.suspects = append(a.suspects, n)
++	}
++	for branch, l := range m.lines {
++		for _, rule := range m.rules {
++			now := standing{rule: rule, state: Unknown}
++			if rule.Matches(branch, m.defaultBranch) {
++				results, err := decided(ctx, tx, m.slug, branch, rule.Checks)
++				if err != nil {
++					return err
++				}
++				if !l.answersFor(results) {
++					return policy.ErrBranchOvertaken
++				}
++				now = l.judgeRule(rule, results)
++			}
++			last, f, err := m.c.find(ctx, tx, m.slug, branch, now)
++			if err != nil {
++				return err
++			}
++			if last.state == "" && now.state == Unknown {
++				continue
++			}
++			if err := writeFound(ctx, tx, m.slug, branch, rule.Name, f); err != nil {
++				return err
+ 			}
+ 		}
+ 	}
+ 	return nil
+ }
++
++// ruleNames are the names of rules.
++func ruleNames(rules []policy.AfterLandingRule) []string {
++	var out []string
++	for _, r := range rules {
++		out = append(out, r.Name)
++	}
++	return out
++}
++
++// asJSON is list as a JSON list, never null, for json_each.
++func asJSON(list []string) string {
++	b, _ := json.Marshal(append([]string{}, list...))
++	return string(b)
++}
+diff --git a/internal/branchhealth/store.go b/internal/branchhealth/store.go
+index e872ae57..85be2085 100644
+--- a/internal/branchhealth/store.go
++++ b/internal/branchhealth/store.go
+@@ -72,6 +72,42 @@ var SchemaStep = store.Step{
+ 	},
+ }
+ 
++// StatesStep splits what was last found of a branch from what was last
++// announced of it. A policy that is replaced and a land that is judged find
++// a state too, and announce nothing. broken says, per failed check, what
++// the branch is broken by: the last good commit, the first bad one and the
++// changes that can have broken it. A row written before holds that of its
++// first failed check alone, and the next report writes it whole.
++var StatesStep = store.Step{
++	Name:   "branch_health_found",
++	Target: store.Main,
++	Apply: func(ctx context.Context, tx *sql.Tx) error {
++		for _, stmt := range []string{
++			`ALTER TABLE branch_states RENAME TO branch_states_old`,
++			`CREATE TABLE branch_states (
++	workspace_slug TEXT NOT NULL,
++	branch         TEXT NOT NULL,
++	rule           TEXT NOT NULL,
++	state          TEXT NOT NULL CHECK (state IN ('green', 'red', 'unknown')),
++	since          INTEGER NOT NULL,
++	broken         TEXT NOT NULL,
++	announced      TEXT CHECK (announced IN ('green', 'red')),
++	PRIMARY KEY (workspace_slug, branch, rule)
++)`,
++			`INSERT INTO branch_states (workspace_slug, branch, rule, state, since, broken, announced)
++SELECT workspace_slug, branch, rule, state, since, CASE state WHEN 'red' THEN json_array(json_object(
++	'check', json_extract(checks, '$[0]'), 'last_green', last_green, 'first_red', first_red, 'suspects', json(suspects)))
++	ELSE '[]' END, state FROM branch_states_old`,
++			`DROP TABLE branch_states_old`,
++		} {
++			if _, err := tx.ExecContext(ctx, stmt); err != nil {
++				return err
++			}
++		}
++		return nil
++	},
++}
++
+ // stored is the result of the check Name on the commit SHA of a branch as
+ // it was reported last.
+ type stored struct {
+@@ -150,44 +186,88 @@ AND sha NOT IN (SELECT sha FROM branch_checks WHERE workspace_slug = ?1 AND bran
+ 	return err
+ }
+ 
+-// announced is a state as the last report about it found it. Checks are
+-// the failed ones, LastGreen and FirstRed those of the first of them, and
+-// Suspects the numbers of the changes that can have broken any.
+-type announced struct {
+-	state               string
+-	since               time.Time
+-	checks              []string
+-	lastGreen, firstRed *string
+-	suspects            []int64
++// found is what was last found of a branch under a rule: its state, since
++// when it holds, what it is broken by while it is red, and the state last
++// announced, "" for none.
++type found struct {
++	state     string
++	since     time.Time
++	broken    []policy.BrokenCheck
++	announced string
+ }
+ 
+-// readAnnounced is the state last announced of branch under the rule, read
+-// through q; found is false when a report never decided it.
+-func readAnnounced(ctx context.Context, q policy.Querier, workspace, branch, rule string) (a announced, found bool, err error) {
++// readFound is what was last found of branch under the rule, read through
++// q, the zero value when nothing was.
++func readFound(ctx context.Context, q policy.Querier, workspace, branch, rule string) (f found, err error) {
+ 	var since int64
+-	err = q.QueryRowContext(ctx, `SELECT state, since FROM branch_states
+-WHERE workspace_slug = ? AND branch = ? AND rule = ?`, workspace, branch, rule).Scan(&a.state, &since)
++	var broken string
++	var announced sql.NullString
++	err = q.QueryRowContext(ctx, `SELECT state, since, broken, announced FROM branch_states
++WHERE workspace_slug = ? AND branch = ? AND rule = ?`, workspace, branch, rule).Scan(&f.state, &since, &broken, &announced)
+ 	if errors.Is(err, sql.ErrNoRows) {
+-		return announced{}, false, nil
++		return found{}, nil
++	}
++	if err != nil {
++		return found{}, err
+ 	}
+-	a.since = time.Unix(0, since).UTC()
+-	return a, err == nil, err
++	f.since, f.announced = time.Unix(0, since).UTC(), announced.String
++	return f, json.Unmarshal([]byte(broken), &f.broken)
+ }
+ 
+-// writeAnnounced stores a in tx as the state last announced.
+-func writeAnnounced(ctx context.Context, tx *sql.Tx, workspace, branch, rule string, a announced) error {
+-	checks, err := json.Marshal(a.checks)
++// writeFound stores f in tx.
++func writeFound(ctx context.Context, tx *sql.Tx, workspace, branch, rule string, f found) error {
++	broken, err := json.Marshal(append([]policy.BrokenCheck{}, f.broken...))
+ 	if err != nil {
+ 		return err
+ 	}
+-	suspects, err := json.Marshal(a.suspects)
++	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO branch_states (workspace_slug, branch, rule, state, since, broken, announced)
++VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))`, workspace, branch, rule, f.state, f.since.UnixNano(), string(broken), f.announced)
++	return err
++}
++
++// RedBranches are the branches of the workspace slug last found red, by
++// branch and rule name, that branch alone unless it is "" (policy.BranchStates).
++func (c *Component) RedBranches(ctx context.Context, q policy.Querier, slug, branch string) ([]policy.RedBranch, error) {
++	rows, err := q.QueryContext(ctx, `SELECT branch, rule, since, broken FROM branch_states
++WHERE workspace_slug = ?1 AND (?2 = '' OR branch = ?2) AND state = 'red' ORDER BY branch, rule`, slug, branch)
+ 	if err != nil {
+-		return err
++		return nil, fmt.Errorf("read the red branches of %s: %w", slug, err)
+ 	}
+-	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO branch_states
+-(workspace_slug, branch, rule, state, since, checks, last_green, first_red, suspects) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+-		workspace, branch, rule, a.state, a.since.UnixNano(), string(checks), a.lastGreen, a.firstRed, string(suspects))
+-	return err
++	defer rows.Close()
++	var out []policy.RedBranch
++	for rows.Next() {
++		var r policy.RedBranch
++		var since int64
++		var broken string
++		if err := rows.Scan(&r.Branch, &r.Rule, &since, &broken); err != nil {
++			return nil, err
++		}
++		if err := json.Unmarshal([]byte(broken), &r.Checks); err != nil {
++			return nil, err
++		}
++		r.Since = time.Unix(0, since).UTC()
++		out = append(out, r)
++	}
++	return out, rows.Err()
++}
++
++// reportedBranches are the branches of the workspace slug that have a
++// passed or failed result.
++func reportedBranches(ctx context.Context, q policy.Querier, slug string) ([]string, error) {
++	rows, err := q.QueryContext(ctx, `SELECT DISTINCT branch FROM branch_checks WHERE workspace_slug = ? AND decided IS NOT NULL ORDER BY branch`, slug)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	var out []string
++	for rows.Next() {
++		var b string
++		if err := rows.Scan(&b); err != nil {
++			return nil, err
++		}
++		out = append(out, b)
++	}
++	return out, rows.Err()
+ }
+ 
+ // WorkspaceDeleted deletes every result and state of the workspace slug in
+diff --git a/internal/change/change.go b/internal/change/change.go
+index a455710c..e6294149 100644
+--- a/internal/change/change.go
++++ b/internal/change/change.go
+@@ -208,29 +208,37 @@ type Stats struct {
+ }
+ 
+ // Landing says whether a change may land: its status, the reason it is
+-// blocked (null otherwise) and the requirements of the workspace's policy,
+-// each a JSON object the landing evaluator writes.
++// blocked (null otherwise), the requirements of the workspace's policy and
++// what holds the change back while its target branch is broken, each of the
++// two a list of JSON objects the landing evaluator writes.
+ type Landing struct {
+ 	Status       string            `json:"status"`
+ 	Reason       *string           `json:"reason"`
+ 	Requirements []json.RawMessage `json:"requirements"`
++	Paused       []json.RawMessage `json:"paused"`
+ }
+ 
+-// MarshalJSON writes the landing with requirements never null.
++// MarshalJSON writes the landing with requirements and paused never null,
++// paused also for a landing stored before there was one.
+ func (l Landing) MarshalJSON() ([]byte, error) {
+ 	type plain Landing
+ 	if l.Requirements == nil {
+ 		l.Requirements = []json.RawMessage{}
+ 	}
++	if l.Paused == nil {
++		l.Paused = []json.RawMessage{}
++	}
+ 	return json.Marshal(plain(l))
+ }
+ 
+ // readyLanding is the landing of an open change without an evaluator.
+-func readyLanding() Landing { return Landing{Status: LandingReady, Requirements: []json.RawMessage{}} }
++func readyLanding() Landing {
++	return Landing{Status: LandingReady, Requirements: []json.RawMessage{}, Paused: []json.RawMessage{}}
++}
+ 
+ // blockedLanding is the landing blocked for reason.
+ func blockedLanding(reason string) Landing {
+-	return Landing{Status: LandingBlocked, Reason: &reason, Requirements: []json.RawMessage{}}
++	return Landing{Status: LandingBlocked, Reason: &reason, Requirements: []json.RawMessage{}, Paused: []json.RawMessage{}}
+ }
+ 
+ // Landed is how a change landed: the commit its landing made the target's
+diff --git a/internal/change/edit_test.go b/internal/change/edit_test.go
+index ec89e650..18ce1cfb 100644
+--- a/internal/change/edit_test.go
++++ b/internal/change/edit_test.go
+@@ -455,8 +455,8 @@ func TestEdit_AsksTheEvaluatorWithTheDraftCauseOnAMoveBetweenDraftAndOpen(t *tes
+ 		state, cause string
+ 		want         map[string]any
+ 	}{
+-		{change.StateDraft, "draft", map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{map[string]any{"rule": "default"}}}},
+-		{change.StateOpen, "", map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"rule": "default"}}}},
++		{change.StateDraft, "draft", map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{map[string]any{"rule": "default"}}, "paused": []any{}}},
++		{change.StateOpen, "", map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"rule": "default"}}, "paused": []any{}}},
+ 	} {
+ 		called := len(e.asked(0))
+ 		status, got := w.patch(t, n, w.ownerKey, map[string]any{"state": c.state})
+diff --git a/internal/change/lookup_test.go b/internal/change/lookup_test.go
+index 509a58dc..0accd52c 100644
+--- a/internal/change/lookup_test.go
++++ b/internal/change/lookup_test.go
+@@ -88,7 +88,7 @@ func TestLookups_AnswerFromTheChangeRecord(t *testing.T) {
+ 			"state": "open", "target_branch": "main", "source": map[string]any{"workspace_slug": "demo--m1", "branch": "task"},
+ 			"version": 3.0, "head_sha": f.task1, "base_sha": w.base, "depends_on": nil, "session_id": sessionOne,
+ 			"sessions": []any{sessionOne}, "mergeable": "unknown", "auto_land": false, "landed": nil, "reverts": nil,
+-			"reverted_by": nil, "landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}},
++			"reverted_by": nil, "landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}, "paused": []any{}},
+ 		}
+ 		for name, v := range want {
+ 			if !reflect.DeepEqual(got[name], v) {
+diff --git a/internal/change/open_test.go b/internal/change/open_test.go
+index 8047ffbb..617e0c63 100644
+--- a/internal/change/open_test.go
++++ b/internal/change/open_test.go
+@@ -243,7 +243,7 @@ func TestOpen_WritesTheVersionEventAndTheOpenEventUnlessDraft(t *testing.T) {
+ 		if status != http.StatusCreated || got["state"] != "draft" || got["intent"] != "" {
+ 			t.Fatalf("POST a draft = %d with state %v and intent %q, want 201, draft and an empty intent", status, got["state"], got["intent"])
+ 		}
+-		if want := map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{}}; !reflect.DeepEqual(got["landing"], want) {
++		if want := map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{}, "paused": []any{}}; !reflect.DeepEqual(got["landing"], want) {
+ 			t.Errorf("landing = %v, want %v", got["landing"], want)
+ 		}
+ 		events := w.eventsAfter(t, seq)
+@@ -351,7 +351,7 @@ func TestOpen_RunsTheCollaboratorsInOrderInTheCallersTransaction(t *testing.T) {
+ 		got := w.mustPost(t, map[string]any{"source": map[string]any{"branch": "plain"}})
+ 		want := map[string]any{"depends_on": nil, "dependants": []any{}, "mergeable": "unknown", "conflict": nil,
+ 			"needs_restack": false, "restack_reason": nil, "landed": nil, "reverts": nil, "reverted_by": nil,
+-			"landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}}}
++			"landing": map[string]any{"status": "ready", "reason": nil, "requirements": []any{}, "paused": []any{}}}
+ 		for member, v := range want {
+ 			if !reflect.DeepEqual(got[member], v) {
+ 				t.Errorf("%s = %#v, want %#v", member, got[member], v)
+@@ -381,7 +381,7 @@ func TestOpen_RunsTheCollaboratorsInOrderInTheCallersTransaction(t *testing.T) {
+ 		if !reflect.DeepEqual(o.versions, []int64{1}) || !reflect.DeepEqual(o.creds, wantCred) || !reflect.DeepEqual(o.landings, []string{"pending"}) {
+ 			t.Errorf("the observer saw versions %v by %v with landings %v, want [1] by %v with [pending]", o.versions, o.creds, o.landings, wantCred)
+ 		}
+-		landing := map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"name": "r"}}}
++		landing := map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"name": "r"}}, "paused": []any{}}
+ 		if got["depends_on"] != 7.0 || got["base_sha"] != baseX || !reflect.DeepEqual(got["landing"], landing) {
+ 			t.Errorf("depends_on = %v, base_sha = %v, landing = %v; want 7, %s and %v", got["depends_on"], got["base_sha"], got["landing"], baseX, landing)
+ 		}
+diff --git a/internal/hub/branchhealth.go b/internal/hub/branchhealth.go
+index 3ec2bb4f..77987fd7 100644
+--- a/internal/hub/branchhealth.go
++++ b/internal/hub/branchhealth.go
+@@ -21,13 +21,17 @@ const branchHealthHook = "branch-health"
+ // to the change component, to the hub's event log and to its clock. The teardown of a workspace
+ // deletes its results and states in the delete's transaction
+ // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
++// The policy reads the states from it, to hold changes back while their
++// target branch is broken
++// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
+ //
+-// The component exists from the composition on (BranchHealth); tests change
+-// its dependencies with AdjustBranchHealth.
++// Tests change the component's dependencies with AdjustBranchHealth.
+ func composeBranchHealth(c *Composition) {
+ 	comp := &branchhealth.Component{}
+ 	c.branchHealth = comp
+ 	c.AddSchemaStep(branchhealth.SchemaStep)
++	c.AddSchemaStep(branchhealth.StatesStep)
++	c.policy.RegisterBranchStates(comp)
+ 	for _, r := range comp.Routes() {
+ 		c.AddRoute(r)
+ 	}
+diff --git a/internal/hub/policy.go b/internal/hub/policy.go
+index d2c200e3..ae4565d1 100644
+--- a/internal/hub/policy.go
++++ b/internal/hub/policy.go
+@@ -132,7 +132,7 @@ func (g policyGate) Evaluate(ctx context.Context, in land.GateInput) (land.GateA
+ 	if err != nil {
+ 		return land.GateAnswer{}, err
+ 	}
+-	return land.GateAnswer{Status: l.Status, Reason: l.Reason, Requirements: l.Requirements, Revision: rev}, nil
++	return land.GateAnswer{Status: l.Status, Reason: l.Reason, Requirements: l.Requirements, Paused: l.Paused, Revision: rev}, nil
+ }
+ 
+ // policyWorkspaces reads the workspace records for the policy component.
+diff --git a/internal/land/attempt.go b/internal/land/attempt.go
+index 1e2590e1..968657d5 100644
+--- a/internal/land/attempt.go
++++ b/internal/land/attempt.go
+@@ -96,22 +96,27 @@ type Commit struct {
+ }
+ 
+ // Blocked is the change whose landing requirements were not met, with the
+-// status the policy gave it and its requirements.
++// status the policy gave it, its requirements and what paused it.
+ type Blocked struct {
+ 	Change       int64             `json:"change"`
+ 	Status       string            `json:"status"`
+ 	Requirements []json.RawMessage `json:"requirements"`
++	Paused       []json.RawMessage `json:"paused"`
+ 	// reason is the reason the gate gave, nil for none, which the
+ 	// parley.change.land_fail event carries and the attempt does not show.
+ 	reason *string
+ }
+ 
+-// MarshalJSON writes the blocked change with requirements never null.
++// MarshalJSON writes the blocked change with requirements and paused never
++// null.
+ func (b Blocked) MarshalJSON() ([]byte, error) {
+ 	type plain Blocked
+ 	if b.Requirements == nil {
+ 		b.Requirements = []json.RawMessage{}
+ 	}
++	if b.Paused == nil {
++		b.Paused = []json.RawMessage{}
++	}
+ 	return json.Marshal(plain(b))
+ }
+ 
+diff --git a/internal/land/attempt_test.go b/internal/land/attempt_test.go
+index da734acc..17c6f6ea 100644
+--- a/internal/land/attempt_test.go
++++ b/internal/land/attempt_test.go
+@@ -65,7 +65,7 @@ func TestAttempt_StoresAndEncodesEveryMember(t *testing.T) {
+ 		{"a block names its change with requirements never null", blocked, `{"id":"` + attemptID(3) + `","workspace_slug":"api",
+ 			"target_branch":"main","changes":[5],"status":"blocked","trigger":"manual","strategy":"rebase","attempts":1,
+ 			"onto_sha":null,"landed_sha":null,"noop":false,"commits":[],"conflict":null,
+-			"blocked":{"change":5,"status":"pending","requirements":[]},"error":null,"override":null,"policy_revision":null,
++			"blocked":{"change":5,"status":"pending","requirements":[],"paused":[]},"error":null,"override":null,"policy_revision":null,
+ 			"requested_by":{"actor_type":"api_key","actor_id":null,"username":null},"session_id":null,
+ 			"created_at":"2026-11-01T12:00:05Z","finished_at":"2026-11-01T12:01:05Z"}`},
+ 	}
+diff --git a/internal/land/engine.go b/internal/land/engine.go
+index d1d5dcf3..21cf16ce 100644
+--- a/internal/land/engine.go
++++ b/internal/land/engine.go
+@@ -189,7 +189,7 @@ func (c *Component) judge(ctx context.Context, a Attempt) (revision int64, block
+ 				continue
+ 			}
+ 		}
+-		return revision, &Blocked{Change: cov.Number, Status: answer.Status, Requirements: answer.Requirements,
++		return revision, &Blocked{Change: cov.Number, Status: answer.Status, Requirements: answer.Requirements, Paused: answer.Paused,
+ 			reason: answer.Reason}, overridden, nil
+ 	}
+ 	return revision, nil, overridden, nil
+diff --git a/internal/land/gate.go b/internal/land/gate.go
+index 633c42e7..a3a077f2 100644
+--- a/internal/land/gate.go
++++ b/internal/land/gate.go
+@@ -27,12 +27,13 @@ type GateInput struct {
+ // GateAnswer is the policy gate's answer for one change: its status, one
+ // of change.LandingReady, change.LandingPending and change.LandingBlocked,
+ // the reason of an answer that is not ready (nil for none), the landing
+-// requirements, each a JSON object the policy writes, and the revision of
+-// the policy that answered.
++// requirements and what paused the change, each a list of JSON objects the
++// policy writes, and the revision of the policy that answered.
+ type GateAnswer struct {
+ 	Status       string
+ 	Reason       *string
+ 	Requirements []json.RawMessage
++	Paused       []json.RawMessage
+ 	Revision     int64
+ }
+ 
+diff --git a/internal/land/hooks_test.go b/internal/land/hooks_test.go
+index 0689aa47..5377999d 100644
+--- a/internal/land/hooks_test.go
++++ b/internal/land/hooks_test.go
+@@ -97,7 +97,7 @@ func TestRun_EndsTheAttemptAsTheTargetGuardSays(t *testing.T) {
+ 			}
+ 			wantBlocked := map[string]any(nil)
+ 			if c.blocked {
+-				wantBlocked = map[string]any{"change": float64(ch.Number), "status": "blocked", "requirements": []any{}}
++				wantBlocked = map[string]any{"change": float64(ch.Number), "status": "blocked", "requirements": []any{}, "paused": []any{}}
+ 			}
+ 			if got, _ := asJSON(t, a)["blocked"].(map[string]any); !reflect.DeepEqual(got, wantBlocked) {
+ 				t.Errorf("blocked = %v, want %v", got, wantBlocked)
+diff --git a/internal/land/routes_test.go b/internal/land/routes_test.go
+index b0ff96ed..077d5e5d 100644
+--- a/internal/land/routes_test.go
++++ b/internal/land/routes_test.go
+@@ -892,12 +892,12 @@ func TestLand_AnswersAFinalAttemptInTheFormOfItsStatus(t *testing.T) {
+ 			}},
+ 		{name: "a gate pending with one unsatisfied requirement", status: 409, errorType: "policy_blocked",
+ 			final: land.StatusBlocked, reason: "policy",
+-			blocked: map[string]any{"status": "pending", "requirements": []any{map[string]any{"kind": "approvals", "satisfied": false}}},
++			blocked: map[string]any{"status": "pending", "requirements": []any{map[string]any{"kind": "approvals", "satisfied": false}}, "paused": []any{}},
+ 			arrange: func(_ *testing.T, ch change.Change) {
+ 				gate.answer(ch.Number, land.GateAnswer{Status: change.LandingPending, Requirements: []json.RawMessage{unmet}})
+ 			}},
+ 		{name: "a gate blocking for merge commits", status: 409, errorType: "policy_blocked", final: land.StatusBlocked,
+-			reason: "merge_commits", blocked: map[string]any{"status": "blocked", "requirements": []any{}},
++			reason: "merge_commits", blocked: map[string]any{"status": "blocked", "requirements": []any{}, "paused": []any{}},
+ 			arrange: func(_ *testing.T, ch change.Change) {
+ 				gate.answer(ch.Number, land.GateAnswer{Status: change.LandingBlocked, Reason: new("merge_commits")})
+ 			}},
+diff --git a/internal/policy/branch_pause.go b/internal/policy/branch_pause.go
+new file mode 100644
+index 00000000..904def2f
+--- /dev/null
++++ b/internal/policy/branch_pause.go
+@@ -0,0 +1,220 @@
++package policy
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"slices"
++	"time"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/server/timefmt"
++)
++
++// ErrBranchOvertaken says that a commit was reported on a branch since git
++// was asked for its order, so that the branch has to be measured again.
++var ErrBranchOvertaken = errors.New("another commit was reported in between")
++
++// BrokenCheck is a check that fails on a branch: the last commit it passed
++// on, nil for none known, the first one it failed on after that, and the
++// numbers of the landed changes that can have broken it.
++type BrokenCheck struct {
++	Check     string  `json:"check"`
++	LastGreen *string `json:"last_green"`
++	FirstRed  string  `json:"first_red"`
++	Suspects  []int64 `json:"suspects"`
++}
++
++// RedBranch is a branch that is red under a rule for after landing, since
++// when, and the checks that fail on it in the rule's order.
++type RedBranch struct {
++	Branch, Rule string
++	Since        time.Time
++	Checks       []BrokenCheck
++}
++
++// Failed are the names of the checks that fail.
++func (r RedBranch) Failed() []string {
++	out := make([]string, 0, len(r.Checks))
++	for _, c := range r.Checks {
++		out = append(out, c.Check)
++	}
++	return out
++}
++
++// suspecting are the checks of r that can have been broken by the change
++// number.
++func (r RedBranch) suspecting(number int64) []BrokenCheck {
++	return slices.DeleteFunc(slices.Clone(r.Checks), func(c BrokenCheck) bool { return !slices.Contains(c.Suspects, number) })
++}
++
++// BranchStates is where the policy reads which branches the checks after
++// landing found broken. It is another feature's, which registers itself
++// while the hub is composed
++// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
++type BranchStates interface {
++	// RedBranches are the branches of the workspace slug that were last
++	// found red, branch alone unless it is "", read through q: nothing is
++	// asked of git.
++	RedBranches(ctx context.Context, q Querier, slug, branch string) ([]RedBranch, error)
++	// Measure asks git about branch, or about every branch for "", before
++	// a transaction that depends on what state rules give it now.
++	Measure(ctx context.Context, slug, branch string, rules []AfterLandingRule) (BranchMeasure, error)
++}
++
++// BranchMeasure is what Measure found out. Store stores in tx the states
++// that the results tx sees give, which RedBranches then reads; it fails
++// with ErrBranchOvertaken when git has to be asked again.
++type BranchMeasure interface {
++	Store(ctx context.Context, tx *sql.Tx) error
++}
++
++// noBranchStates are the states of a hub where nothing judges a branch:
++// none is red.
++type noBranchStates struct{}
++
++func (noBranchStates) RedBranches(context.Context, Querier, string, string) ([]RedBranch, error) {
++	return nil, nil
++}
++
++func (noBranchStates) Measure(context.Context, string, string, []AfterLandingRule) (BranchMeasure, error) {
++	return noBranchStates{}, nil
++}
++
++func (noBranchStates) Store(context.Context, *sql.Tx) error { return nil }
++
++// RegisterBranchStates makes s what the component reads the states of the
++// branches from. It is called while the hub is composed.
++func (c *Component) RegisterBranchStates(s BranchStates) { c.states = s }
++
++func (c *Component) branchStates() BranchStates {
++	if c.states == nil {
++		return noBranchStates{}
++	}
++	return c.states
++}
++
++// Pause is a rule for after landing that holds a change back, with the
++// branch it found broken, the checks that fail there and since when.
++type Pause struct {
++	Rule   string       `json:"rule"`
++	Branch string       `json:"branch"`
++	Checks []string     `json:"checks"`
++	Since  timefmt.Time `json:"since"`
++}
++
++// redRule is a rule for after landing with the branch that is red under it.
++type redRule struct {
++	AfterLandingRule
++	red RedBranch
++}
++
++// redRules are the rules of doc under which a branch of the workspace slug
++// was last found red, branch alone unless it is "", by branch and then the
++// rule's place in the document. What was found under a rule that the
++// document no longer has, or that is not about the branch, is left out.
++func (c *Component) redRules(ctx context.Context, q Querier, doc *Document, slug, branch string) ([]redRule, error) {
++	if len(doc.AfterLanding) == 0 {
++		return nil, nil
++	}
++	reds, err := c.branchStates().RedBranches(ctx, q, slug, branch)
++	if err != nil || len(reds) == 0 {
++		return nil, err
++	}
++	ws, _, err := c.deps.Workspaces.Workspace(ctx, q, slug)
++	if err != nil {
++		return nil, err
++	}
++	var out []redRule
++	for _, red := range reds {
++		i := slices.IndexFunc(doc.AfterLanding, func(r AfterLandingRule) bool { return r.Name == red.Rule })
++		if i >= 0 && doc.AfterLanding[i].Matches(red.Branch, ws.DefaultBranch) {
++			out = append(out, redRule{doc.AfterLanding[i], red})
++		}
++	}
++	slices.SortStableFunc(out, func(a, b redRule) int {
++		if a.red.Branch != b.red.Branch {
++			return 0
++		}
++		return doc.placeAfterLanding(a.Name) - doc.placeAfterLanding(b.Name)
++	})
++	return out, nil
++}
++
++// placeAfterLanding is the place of the rule for after landing name.
++func (d *Document) placeAfterLanding(name string) int {
++	return slices.IndexFunc(d.AfterLanding, func(r AfterLandingRule) bool { return r.Name == name })
++}
++
++// pauses are the rules of reds that hold the change ch back: those that
++// pause and select one of its files. One does not that suspects the change
++// ch reverts, since that revert is what repairs the branch.
++func pauses(reds []redRule, ch ChangeFacts, files []string) []Pause {
++	out := []Pause{}
++	for _, r := range reds {
++		if !r.Pause || ch.Reverts != nil && len(r.red.suspecting(*ch.Reverts)) > 0 || !r.selects(files) {
++			continue
++		}
++		out = append(out, Pause{Rule: r.Name, Branch: r.red.Branch, Checks: r.red.Failed(), Since: timefmt.Time(r.red.Since)})
++	}
++	return out
++}
++
++// selects reports whether the rule holds back a change of files.
++func (r AfterLandingRule) selects(files []string) bool {
++	gs := newGlobSet()
++	paths, exclude := gs.compileAll(r.Paths), gs.compileAll(r.Exclude)
++	s := gs.subject()
++	return slices.ContainsFunc(files, func(f string) bool {
++		s.reset(f)
++		return s.matchAny(paths) && !s.matchAny(exclude)
++	})
++}
++
++// judgingBranch runs fn in a store transaction that has the state the
++// target branch of the change number has now under the rules that hold
++// changes back, and not the one last found: a branch that was moved has
++// another, and only git tells. Git is asked before the transaction, and
++// again when a report, a new policy or a new target came in between.
++func (c *Component) judgingBranch(ctx context.Context, workspace string, number int64, fn func(tx *sql.Tx, ch change.Change, rev Revision) error) error {
++	read := func(q Querier) (change.Change, Revision, []AfterLandingRule, error) {
++		ch, err := c.openChange(ctx, q, workspace, number)
++		if err != nil {
++			return change.Change{}, Revision{}, nil, err
++		}
++		rev, err := c.governing(ctx, q, ch.WorkspaceSlug)
++		if err != nil {
++			return change.Change{}, Revision{}, nil, err
++		}
++		holding := slices.DeleteFunc(slices.Clone(rev.Document.AfterLanding), func(r AfterLandingRule) bool { return !r.Pause })
++		return ch, rev, holding, nil
++	}
++	for {
++		before, asked, rules, err := read(c.deps.Store.Main())
++		if err != nil {
++			return err
++		}
++		var m BranchMeasure = noBranchStates{}
++		if len(rules) > 0 {
++			if m, err = c.branchStates().Measure(ctx, before.WorkspaceSlug, before.TargetBranch, rules); err != nil {
++				return err
++			}
++		}
++		err = c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
++			ch, rev, _, err := read(tx)
++			if err != nil {
++				return err
++			}
++			if rev.Number != asked.Number || ch.TargetBranch != before.TargetBranch {
++				return ErrBranchOvertaken
++			}
++			if err := m.Store(ctx, tx); err != nil {
++				return err
++			}
++			return fn(tx, ch, rev)
++		})
++		if !errors.Is(err, ErrBranchOvertaken) {
++			return err
++		}
++	}
++}
+diff --git a/internal/policy/branch_pause_test.go b/internal/policy/branch_pause_test.go
+new file mode 100644
+index 00000000..a3b0d58e
+--- /dev/null
++++ b/internal/policy/branch_pause_test.go
+@@ -0,0 +1,223 @@
++package policy_test
++
++import (
++	"fmt"
++	"net/http"
++	"reflect"
++	"slices"
++	"testing"
++
++	"github.com/agent-fox-dev/parley/internal/change"
++	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
++)
++
++// apiPauses is a policy that holds back the changes of api/ while build
++// fails on main.
++const apiPauses = `{"after_landing": [{"name": "main-build", "checks": ["build"], "pause": true, "paths": ["api/**"], "exclude": ["api/docs/**"]}]}`
++
++// built reports that the check name has status on the commit sha of the
++// branch of api.
++func (w *world) built(t *testing.T, branch, sha, name, status string) {
++	t.Helper()
++	r := w.send(t, http.MethodPut, "/api/v1/workspaces/api/commits/"+sha+"/checks/"+name, w.danaKey, map[string]any{"status": status, "branch": branch}, nil)
++	if r.status != http.StatusOK {
++		t.Fatalf("report %s %s on %s = %d %s, want 200", name, status, branch, r.status, r.body)
++	}
++}
++
++// landsFile lands a change of its own that adds the file path to main, by
++// dana, and returns its number and the commit it made main's head.
++func (w *world) landsFile(t *testing.T, branch, path string, adjust ...func(*change.OpenInput)) (number int64, sha string) {
++	t.Helper()
++	n := w.openTouching(t, branch, path, adjust...)
++	w.checked(t, "api", n)
++	status, a := w.land(t, "api", n, w.danaKey, nil)
++	if status != http.StatusOK || a["status"] != "landed" {
++		t.Fatalf("land %s = %d %v, want it landed", change.Ref("api", n), status, a)
++	}
++	return n, a["landed_sha"].(string)
++}
++
++// brokenByLand puts doc as the policy of api, whose build passed on base,
++// and lands a change after which build fails: main is red, and the change
++// is the suspect. It returns the change and its commit.
++func (w *world) brokenByLand(t *testing.T, doc string) (number int64, sha string) {
++	t.Helper()
++	w.putPolicy(t, doc)
++	w.built(t, "main", w.base, "build", "passed")
++	number, sha = w.landsFile(t, "culprit", "api/culprit.go")
++	w.built(t, "main", sha, "build", "failed")
++	return number, sha
++}
++
++// pausedBy are the rules in paused of the landing, or of the blocked member
++// of an attempt, l.
++func pausedBy(t *testing.T, l map[string]any) []string {
++	t.Helper()
++	list, ok := l["paused"].([]any)
++	if !ok {
++		t.Fatalf("%v has no list paused", l)
++	}
++	rules := []string{}
++	for _, p := range list {
++		rules = append(rules, p.(map[string]any)["rule"].(string))
++	}
++	return rules
++}
++
++// wantPaused checks the status of the landing of the change number of api,
++// and the rules that hold it back.
++func (w *world) wantPaused(t *testing.T, when string, number int64, status string, rules ...string) {
++	t.Helper()
++	l := w.landing(t, number)
++	if got := pausedBy(t, l); l["status"] != status || !slices.Equal(got, rules) {
++		t.Errorf("%s, %s has the landing %v, want %s held by %v", when, change.Ref("api", number), l, status, rules)
++	}
++}
++
++func TestBranchPause_HoldsBackTheChangesARedRuleSelects(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	commit(t, w.api, "release/1", w.base, map[string]string{"r": "r"})
++	_, sha := w.brokenByLand(t, `{
++  "rules": [{"name": "vault", "paths": ["api/vault/**"], "require": {"block": true}}, {"name": "reviewed", "paths": ["api/reviewed/**"], "require": {"approvals": 1}}],
++  "after_landing": [
++    {"name": "main-build", "checks": ["build"], "pause": true, "paths": ["api/**"], "exclude": ["api/docs/**"]},
++    {"name": "told-only", "checks": ["build"]},
++    {"name": "all", "checks": ["lint"], "pause": true},
++    {"name": "fine", "checks": ["fine"], "pause": true},
++    {"name": "quiet", "checks": ["never"], "pause": true}]}`)
++	w.built(t, "main", sha, "fine", "passed")
++	release := func(in *change.OpenInput) { in.TargetBranch = new("release/1") }
++	draft := func(in *change.OpenInput) { in.Draft = true }
++	rows := []struct {
++		name, path string
++		adjust     []func(*change.OpenInput)
++		status     string
++		rules      []string
++		// under is the status and the rules once lint fails as well.
++		under      string
++		underRules []string
++	}{
++		{"a file the paths select", "api/x.go", nil, change.LandingPending, []string{"main-build"}, change.LandingPending, []string{"main-build", "all"}},
++		{"a file they do not", "docs/x.md", nil, change.LandingReady, nil, change.LandingPending, []string{"all"}},
++		{"an excluded file", "api/docs/x.md", nil, change.LandingReady, nil, change.LandingPending, []string{"all"}},
++		{"another target", "api/y.go", []func(*change.OpenInput){release}, change.LandingReady, nil, change.LandingReady, nil},
++		{"one that waits for an approval as well", "api/reviewed/x", nil, change.LandingPending, []string{"main-build"}, change.LandingPending, []string{"main-build", "all"}},
++		{"a draft", "api/draft.go", []func(*change.OpenInput){draft}, change.LandingBlocked, []string{"main-build"}, change.LandingBlocked, []string{"main-build", "all"}},
++		{"one under a block", "api/vault/x", nil, change.LandingBlocked, []string{"main-build"}, change.LandingBlocked, []string{"main-build", "all"}},
++	}
++	numbers := make([]int64, len(rows))
++	for i, tc := range rows {
++		numbers[i] = w.openTouching(t, fmt.Sprint("row-", i), tc.path, tc.adjust...)
++		w.checked(t, "api", numbers[i])
++		w.wantPaused(t, tc.name, numbers[i], tc.status, tc.rules...)
++	}
++	held := w.landing(t, numbers[0])
++	if len(pausedBy(t, held)) != 1 {
++		t.Fatalf("the landing of the held change is %v, want one entry in paused", held)
++	}
++	pause := held["paused"].([]any)[0].(map[string]any)
++	if want := map[string]any{"rule": "main-build", "branch": "main", "checks": []any{"build"}, "since": pause["since"]}; !reflect.DeepEqual(pause, want) || pause["since"] == nil {
++		t.Errorf("the change is held by %v, want %v with the time it began", pause, want)
++	}
++	if reqs := held["requirements"].([]any); len(reqs) != 1 || reqs[0].(map[string]any)["satisfied"] != true {
++		t.Errorf("the requirements of the held change are %v, want the default's, satisfied", reqs)
++	}
++	if got := w.landing(t, numbers[5]); got["reason"] != "draft" {
++		t.Errorf("the held draft is blocked for %v, want its being a draft", got["reason"])
++	}
++
++	w.built(t, "main", sha, "lint", "failed")
++	for i, tc := range rows {
++		commit(t, w.api, fmt.Sprint("again-", i), w.base, map[string]string{tc.path: "again"})
++		n := w.open(t, "api", fmt.Sprint("again-", i), tc.adjust...).Number
++		w.checked(t, "api", n)
++		w.wantPaused(t, tc.name+", with two red rules", n, tc.under, tc.underRules...)
++	}
++}
++
++func TestBranchPause_LetsTheRevertOfASuspectThrough(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.putPolicy(t, `{"after_landing": [
++    {"name": "main-build", "checks": ["build"], "pause": true}, {"name": "main-lint", "checks": ["lint"], "pause": true}]}`)
++	innocent, before := w.landsFile(t, "innocent", "api/innocent.go")
++	w.built(t, "main", before, "build", "passed")
++	suspect, sha := w.landsFile(t, "suspect", "api/suspect.go")
++	w.built(t, "main", sha, "build", "failed")
++	reverting := func(n int64) func(*change.OpenInput) {
++		return func(in *change.OpenInput) { in.Reverts, in.Kind = &n, change.KindRevert }
++	}
++	repair := w.openTouching(t, "revert-suspect", "api/r1.go", reverting(suspect))
++	other := w.openTouching(t, "revert-innocent", "api/r2.go", reverting(innocent))
++	w.checked(t, "api", repair)
++	w.checked(t, "api", other)
++	w.wantPaused(t, "the revert of the suspect", repair, change.LandingReady)
++	w.wantPaused(t, "the revert of a change before it", other, change.LandingPending, "main-build")
++
++	w.built(t, "main", before, "lint", "failed")
++	if _, _, err := w.policy.Reevaluate(t.Context(), "api", repair); err != nil {
++		t.Fatal(err)
++	}
++	w.wantPaused(t, "the revert of the suspect, once another rule is red for an earlier change", repair, change.LandingPending, "main-lint")
++}
++
++func TestBranchPause_AHeldChangeLandsWithAnOverrideAlone(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.brokenByLand(t, apiPauses)
++	n := w.openTouching(t, "held", "api/x.go", w.byMel)
++	w.checked(t, "api", n)
++	head := gitrepotest.Refs(t, w.api, "refs/heads/")["main"]
++
++	status, a := w.land(t, "api", n, w.danaKey, nil)
++	e, _ := a["error"].(map[string]any)
++	attempt, _ := e["details"].(map[string]any)
++	blocked, _ := attempt["blocked"].(map[string]any)
++	if status != http.StatusConflict || e["error_type"] != "policy_blocked" || attempt["status"] != "blocked" || !reflect.DeepEqual(blocked["paused"], w.landing(t, n)["paused"]) || len(pausedBy(t, blocked)) != 1 {
++		t.Errorf("land the held change = %d %v, want 409 policy_blocked with what the landing shows paused", status, a)
++	}
++	if got := gitrepotest.Refs(t, w.api, "refs/heads/")["main"]; got != head {
++		t.Errorf("main moved to %s, want it left at %s", got, head)
++	}
++
++	override := map[string]any{"override": map[string]any{"reason": "this is the fix"}}
++	if status, a := w.land(t, "api", n, w.melKey, override); status == http.StatusOK {
++		t.Errorf("the override of the author, who is not the owner, = %d %v, want it refused", status, a)
++	}
++	status, a = w.land(t, "api", n, w.danaKey, override)
++	if status != http.StatusOK || a["status"] != "landed" || !reflect.DeepEqual(a["override"], override["override"]) {
++		t.Errorf("the owner's override = %d %v, want it landed with the reason on record", status, a)
++	}
++}
++
++func TestBranchPause_JudgesALandByTheBranchAsItIsThen(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.brokenByLand(t, apiPauses)
++	n := w.openTouching(t, "held", "api/x.go")
++	w.checked(t, "api", n)
++	w.wantPaused(t, "while main is red", n, change.LandingPending, "main-build")
++
++	// The forced move takes the failed commit off main and tells nobody.
++	gitrepotest.SetRef(t, w.api, "refs/heads/main", w.base)
++	w.wantPaused(t, "after the move", n, change.LandingPending, "main-build")
++	if status, a := w.land(t, "api", n, w.danaKey, nil); status != http.StatusOK || a["status"] != "landed" {
++		t.Errorf("land on the branch moved back to a good commit = %d %v, want it landed", status, a)
++	}
++}
++
++func TestEvaluatePolicy_LeavesTheStateOfTheBranchOut(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	w.brokenByLand(t, apiPauses)
++	n := w.openTouching(t, "held", "api/x.go")
++	w.checked(t, "api", n)
++	for _, body := range []map[string]any{{"paths": []string{"api/x.go"}}, {"change": n}} {
++		r := w.send(t, http.MethodPost, "/api/v1/workspaces/api/policy/evaluate", w.danaKey, body, nil)
++		if r.status != http.StatusOK || r.json["status"] != change.LandingReady || len(pausedBy(t, r.json)) != 0 {
++			t.Errorf("evaluate %v = %d %s, want it ready with nothing paused", body, r.status, r.body)
++		}
++	}
++}
+diff --git a/internal/policy/changeadapter.go b/internal/policy/changeadapter.go
+index 2c07bbba..2c1a70bb 100644
+--- a/internal/policy/changeadapter.go
++++ b/internal/policy/changeadapter.go
+@@ -72,6 +72,6 @@ func (l listedFiles) Files(context.Context, Querier, string, int64) ([]string, e
+ func factsOf(ch change.Change, version int64, cause *string) ChangeFacts {
+ 	return ChangeFacts{
+ 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Version: version, State: ch.State,
+-		TargetBranch: ch.TargetBranch, Mergeable: ch.Mergeable, Cause: cause,
++		TargetBranch: ch.TargetBranch, Mergeable: ch.Mergeable, Cause: cause, Reverts: ch.Reverts,
+ 	}
+ }
+diff --git a/internal/policy/evaluate.go b/internal/policy/evaluate.go
+index f5b89e24..1389747b 100644
+--- a/internal/policy/evaluate.go
++++ b/internal/policy/evaluate.go
+@@ -63,11 +63,14 @@ func targetMatches(globs []string, branch string) bool {
+ }
+ 
+ // Result is the landing of a change: its status, the structural reason it
+-// is blocked for (null otherwise), and one requirement per selected rule.
++// is blocked for (null otherwise), one requirement per selected rule, and
++// the rules for after landing that hold it back while its target branch is
++// broken.
+ type Result struct {
+ 	Status       string        `json:"status"`
+ 	Reason       *string       `json:"reason"`
+ 	Requirements []Requirement `json:"requirements"`
++	Paused       []Pause       `json:"paused"`
+ }
+ 
+ // Requirement is what one selected rule, or the default, demands of a
+@@ -129,9 +132,9 @@ type Check struct {
+ // draft, or a change with a structural cause, is blocked whatever its
+ // requirements say, and they are still listed. A failure to read the files
+ // or the evidence, or the end of ctx, fails the evaluation as a whole, with
+-// the zero Result. The document's rules for after landing select no change
+-// and are not read here: they say what a branch is judged by once changes
+-// landed on it.
++// the zero Result. The document's rules for after landing make no
++// requirement: those of ch that pause and under which the target branch is
++// broken keep a change that meets every requirement pending.
+ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, files ChangeFiles, ev Evidence) (Result, error) {
+ 	if s, ok := ev.(sessionSource); ok {
+ 		ev = s.session()
+@@ -160,7 +163,7 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
+ 	if ch.State == change.StateDraft {
+ 		cause = new(reasonDraft)
+ 	}
+-	return result(reqs, cause), nil
++	return result(reqs, cause, []Pause{}), nil
+ }
+ 
+ // Preview computes what the files would need on a change into target under
+@@ -178,7 +181,7 @@ func Preview(ctx context.Context, doc *Document, target string, files []string)
+ 	for _, g := range groups {
+ 		reqs = append(reqs, requirement(g, EvidenceAnswer{}))
+ 	}
+-	return result(reqs, nil), nil
++	return result(reqs, nil, []Pause{}), nil
+ }
+ 
+ // Landing is r as the change record stores it.
+@@ -191,15 +194,26 @@ func (r Result) Landing() (change.Landing, error) {
+ 		}
+ 		reqs = append(reqs, b)
+ 	}
+-	return change.Landing{Status: r.Status, Reason: r.Reason, Requirements: reqs}, nil
++	paused := make([]json.RawMessage, 0, len(r.Paused))
++	for _, p := range r.Paused {
++		b, err := json.Marshal(p)
++		if err != nil {
++			return change.Landing{}, err
++		}
++		paused = append(paused, b)
++	}
++	return change.Landing{Status: r.Status, Reason: r.Reason, Requirements: reqs, Paused: paused}, nil
+ }
+ 
+-// MarshalJSON writes the result with requirements never null.
++// MarshalJSON writes the result with requirements and paused never null.
+ func (r Result) MarshalJSON() ([]byte, error) {
+ 	type plain Result
+ 	if r.Requirements == nil {
+ 		r.Requirements = []Requirement{}
+ 	}
++	if r.Paused == nil {
++		r.Paused = []Pause{}
++	}
+ 	return json.Marshal(plain(r))
+ }
+ 
+@@ -318,15 +332,17 @@ func distinct(names []string) []string {
+ 
+ // result derives the status of reqs: blocked with cause when there is one,
+ // else blocked when a requirement blocks, pending when one is unsatisfied,
+-// ready when every one is satisfied or there is none.
+-func result(reqs []Requirement, cause *string) Result {
+-	res := Result{Status: change.LandingReady, Requirements: reqs}
++// ready when every one is satisfied or there is none. A change that paused
++// holds back is pending where it would be ready, so that the owner may land
++// it with an override, as past a missing approval.
++func result(reqs []Requirement, cause *string, paused []Pause) Result {
++	res := Result{Status: change.LandingReady, Requirements: reqs, Paused: paused}
+ 	switch {
+ 	case cause != nil:
+ 		res.Status, res.Reason = change.LandingBlocked, cause
+ 	case slices.ContainsFunc(reqs, func(r Requirement) bool { return r.Block }):
+ 		res.Status = change.LandingBlocked
+-	case slices.ContainsFunc(reqs, func(r Requirement) bool { return !r.Satisfied }):
++	case len(paused) > 0 || slices.ContainsFunc(reqs, func(r Requirement) bool { return !r.Satisfied }):
+ 		res.Status = change.LandingPending
+ 	}
+ 	return res
+diff --git a/internal/policy/evaluate_test.go b/internal/policy/evaluate_test.go
+index 02ba4d2a..69409bbe 100644
+--- a/internal/policy/evaluate_test.go
++++ b/internal/policy/evaluate_test.go
+@@ -494,8 +494,8 @@ func TestResult_MarshalsAsTheLandingOfAChange(t *testing.T) {
+ 		res  Result
+ 		want string
+ 	}{
+-		{res, `{"status":"pending","reason":null,"requirements":[` + wantReq + `]}`},
+-		{Result{Status: change.LandingBlocked, Reason: new("draft")}, `{"status":"blocked","reason":"draft","requirements":[]}`},
++		{res, `{"status":"pending","reason":null,"requirements":[` + wantReq + `],"paused":[]}`},
++		{Result{Status: change.LandingBlocked, Reason: new("draft")}, `{"status":"blocked","reason":"draft","requirements":[],"paused":[]}`},
+ 	} {
+ 		b, err := json.Marshal(tc.res)
+ 		if err != nil || string(b) != tc.want {
+diff --git a/internal/policy/handlers_test.go b/internal/policy/handlers_test.go
+index 28875d37..fa9a900d 100644
+--- a/internal/policy/handlers_test.go
++++ b/internal/policy/handlers_test.go
+@@ -573,8 +573,8 @@ func (w *evalWorld) evaluate(t *testing.T, r evalRow) answer {
+ }
+ 
+ // check sends the row's request, asserts the answer it wants and returns
+-// it. Every 200 holds exactly policy_revision, status and requirements,
+-// counts no approval, has every check pending and lists its agents, each
++// it. Every 200 holds exactly policy_revision, status, requirements and an
++// empty paused, counts no approval, has every check pending and lists its agents, each
+ // of them pending.
+ func (w *evalWorld) check(t *testing.T, r evalRow) answer {
+ 	t.Helper()
+@@ -621,8 +621,11 @@ func (w *evalWorld) check(t *testing.T, r evalRow) answer {
+ 			t.Errorf("requirement %v has the agents %v, want %v pending", req["rule"], req["agents"], r.agents[req["rule"].(string)])
+ 		}
+ 	}
+-	if len(a.json) != 3 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
+-		t.Errorf("= %s, want only policy_revision %v, status %s and the requirements %v", a.body, r.revision, r.landing, r.rules)
++	if paused, listed := a.json["paused"].([]any); !listed || len(paused) != 0 {
++		t.Errorf("= %s, want an empty list paused", a.body)
++	}
++	if len(a.json) != 4 || a.json["status"] != r.landing || !slices.Equal(rules, r.rules) || a.json["policy_revision"] != r.revision {
++		t.Errorf("= %s, want only policy_revision %v, status %s, the requirements %v and paused", a.body, r.revision, r.landing, r.rules)
+ 	}
+ 	return a
+ }
+diff --git a/internal/policy/next_test.go b/internal/policy/next_test.go
+index 3fbcb041..c56b3698 100644
+--- a/internal/policy/next_test.go
++++ b/internal/policy/next_test.go
+@@ -19,7 +19,7 @@ func landable(edits ...func(*change.Change)) change.Change {
+ // requiring gives the change the landing the evaluator derives from reqs.
+ func requiring(t *testing.T, reqs ...Requirement) func(*change.Change) {
+ 	t.Helper()
+-	l, err := result(reqs, nil).Landing()
++	l, err := result(reqs, nil, nil).Landing()
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/internal/policy/policy.go b/internal/policy/policy.go
+index 5167a9fe..81bb17c3 100644
+--- a/internal/policy/policy.go
++++ b/internal/policy/policy.go
+@@ -42,6 +42,9 @@ type Deps struct {
+ type Component struct {
+ 	EvidenceSlot
+ 	deps Deps
++	// states is where the states of the branches are read from
++	// (RegisterBranchStates), nil for nowhere.
++	states BranchStates
+ }
+ 
+ // Bind gives the component its dependencies. It is called once, before the
+diff --git a/internal/policy/ports.go b/internal/policy/ports.go
+index 7466b628..79c79ca5 100644
+--- a/internal/policy/ports.go
++++ b/internal/policy/ports.go
+@@ -101,6 +101,11 @@ type ChangeFacts struct {
+ 	// unrelated_history), nil when there is none. A draft is blocked for
+ 	// being a draft whatever Cause holds.
+ 	Cause *string
++	// Reverts is the number of the change this one reverts, nil for none.
++	Reverts *int64
++	// red are the rules for after landing under which the target branch is
++	// broken.
++	red []redRule
+ }
+ 
+ // ChangeFiles reads, through q, the files the current version of a change
+diff --git a/internal/policy/reevaluate.go b/internal/policy/reevaluate.go
+index e51e8834..c6ff3834 100644
+--- a/internal/policy/reevaluate.go
++++ b/internal/policy/reevaluate.go
+@@ -69,11 +69,11 @@ func (c *Component) ReevaluateIn(ctx context.Context, tx *sql.Tx, workspace stri
+ 	return c.reevaluate(ctx, tx, ch, rev)
+ }
+ 
+-// openChange reads, through tx, the change number of the workspace, which
++// openChange reads, through q, the change number of the workspace, which
+ // must be a draft or open: ErrChangeNotFound for none, ErrChangeClosed for
+ // a landed or abandoned one.
+-func (c *Component) openChange(ctx context.Context, tx *sql.Tx, workspace string, number int64) (change.Change, error) {
+-	ch, err := c.deps.Changes.ReadChange(ctx, tx, workspace, number)
++func (c *Component) openChange(ctx context.Context, q Querier, workspace string, number int64) (change.Change, error) {
++	ch, err := c.deps.Changes.ReadChange(ctx, q, workspace, number)
+ 	if err != nil {
+ 		return change.Change{}, err
+ 	}
+@@ -190,22 +190,15 @@ func (c *Component) EvaluateLanding(ctx context.Context, tx *sql.Tx, ch change.C
+ // asked, the files base..head are evaluated with the evidence of that
+ // version against the current revision, with no structural cause, which
+ // the change component measures at the current head only, and nothing is
+-// stored. A change that does not exist is ErrChangeNotFound and one that
++// stored. The target branch is judged as it is at that moment
++// (judgingBranch). A change that does not exist is ErrChangeNotFound and one that
+ // closed ErrChangeClosed, whatever the version.
+ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number, version int64, base, head string) (Result, int64, error) {
+ 	var (
+ 		res Result
+ 		rev int64
+ 	)
+-	err := c.deps.Store.Tx(ctx, func(tx *sql.Tx) error {
+-		ch, err := c.openChange(ctx, tx, workspace, number)
+-		if err != nil {
+-			return err
+-		}
+-		governing, err := c.governing(ctx, tx, ch.WorkspaceSlug)
+-		if err != nil {
+-			return err
+-		}
++	err := c.judgingBranch(ctx, workspace, number, func(tx *sql.Tx, ch change.Change, governing Revision) (err error) {
+ 		if ch.Version == version {
+ 			res, rev, err = c.reevaluate(ctx, tx, ch, governing)
+ 			return err
+@@ -229,7 +222,12 @@ func (c *Component) JudgeVersion(ctx context.Context, workspace string, number,
+ // policy that governs changes into its target workspace, as governing reads
+ // it through q.
+ func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch change.Change, version int64, cause *string, files ChangeFiles) (Result, error) {
+-	return Evaluate(ctx, q, &rev.Document, factsOf(ch, version, cause), files, c.InstalledEvidence())
++	facts := factsOf(ch, version, cause)
++	var err error
++	if facts.red, err = c.redRules(ctx, q, &rev.Document, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
++		return Result{}, err
++	}
++	return Evaluate(ctx, q, &rev.Document, facts, files, c.InstalledEvidence())
+ }
+ 
+ // governing reads, through q, the current revision of the policy that

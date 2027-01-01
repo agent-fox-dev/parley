@@ -19,7 +19,7 @@ func landable(edits ...func(*change.Change)) change.Change {
 // requiring gives the change the landing the evaluator derives from reqs.
 func requiring(t *testing.T, reqs ...Requirement) func(*change.Change) {
 	t.Helper()
-	l, err := result(reqs, nil).Landing()
+	l, err := result(reqs, nil, nil).Landing()
 	if err != nil {
 		t.Fatal(err)
 	}

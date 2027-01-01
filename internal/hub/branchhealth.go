@@ -21,13 +21,17 @@ const branchHealthHook = "branch-health"
 // to the change component, to the hub's event log and to its clock. The teardown of a workspace
 // deletes its results and states in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
+// The policy reads the states from it, to hold changes back while their
+// target branch is broken
+// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
 //
-// The component exists from the composition on (BranchHealth); tests change
-// its dependencies with AdjustBranchHealth.
+// Tests change the component's dependencies with AdjustBranchHealth.
 func composeBranchHealth(c *Composition) {
 	comp := &branchhealth.Component{}
 	c.branchHealth = comp
 	c.AddSchemaStep(branchhealth.SchemaStep)
+	c.AddSchemaStep(branchhealth.StatesStep)
+	c.policy.RegisterBranchStates(comp)
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)
 	}

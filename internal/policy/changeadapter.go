@@ -72,6 +72,6 @@ func (l listedFiles) Files(context.Context, Querier, string, int64) ([]string, e
 func factsOf(ch change.Change, version int64, cause *string) ChangeFacts {
 	return ChangeFacts{
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Version: version, State: ch.State,
-		TargetBranch: ch.TargetBranch, Mergeable: ch.Mergeable, Cause: cause,
+		TargetBranch: ch.TargetBranch, Mergeable: ch.Mergeable, Cause: cause, Reverts: ch.Reverts,
 	}
 }

@@ -892,12 +892,12 @@ func TestLand_AnswersAFinalAttemptInTheFormOfItsStatus(t *testing.T) {
 			}},
 		{name: "a gate pending with one unsatisfied requirement", status: 409, errorType: "policy_blocked",
 			final: land.StatusBlocked, reason: "policy",
-			blocked: map[string]any{"status": "pending", "requirements": []any{map[string]any{"kind": "approvals", "satisfied": false}}},
+			blocked: map[string]any{"status": "pending", "requirements": []any{map[string]any{"kind": "approvals", "satisfied": false}}, "paused": []any{}},
 			arrange: func(_ *testing.T, ch change.Change) {
 				gate.answer(ch.Number, land.GateAnswer{Status: change.LandingPending, Requirements: []json.RawMessage{unmet}})
 			}},
 		{name: "a gate blocking for merge commits", status: 409, errorType: "policy_blocked", final: land.StatusBlocked,
-			reason: "merge_commits", blocked: map[string]any{"status": "blocked", "requirements": []any{}},
+			reason: "merge_commits", blocked: map[string]any{"status": "blocked", "requirements": []any{}, "paused": []any{}},
 			arrange: func(_ *testing.T, ch change.Change) {
 				gate.answer(ch.Number, land.GateAnswer{Status: change.LandingBlocked, Reason: new("merge_commits")})
 			}},

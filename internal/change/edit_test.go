@@ -455,8 +455,8 @@ func TestEdit_AsksTheEvaluatorWithTheDraftCauseOnAMoveBetweenDraftAndOpen(t *tes
 		state, cause string
 		want         map[string]any
 	}{
-		{change.StateDraft, "draft", map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{map[string]any{"rule": "default"}}}},
-		{change.StateOpen, "", map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"rule": "default"}}}},
+		{change.StateDraft, "draft", map[string]any{"status": "blocked", "reason": "draft", "requirements": []any{map[string]any{"rule": "default"}}, "paused": []any{}}},
+		{change.StateOpen, "", map[string]any{"status": "pending", "reason": nil, "requirements": []any{map[string]any{"rule": "default"}}, "paused": []any{}}},
 	} {
 		called := len(e.asked(0))
 		status, got := w.patch(t, n, w.ownerKey, map[string]any{"state": c.state})

@@ -3,7 +3,7 @@
   "spec_id": "74",
   "spec_name": "red_branch_pause",
   "schema_version": 3,
-  "updated_at": "2027-01-01T10:55:02Z",
+  "updated_at": "2027-01-01T11:04:32Z",
   "activation": {
     "profile": "full",
     "intent_hash": "32ad3df1632daccca0b18bfd73a95cd8d92393891c4bafe09e7153c0abef3591",
@@ -84,7 +84,265 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "started_from": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_HoldsBackTheChangesARedRuleSelects",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_HoldsBackTheChangesARedRuleSelects",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_HoldsBackTheChangesARedRuleSelects",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_LetsTheRevertOfASuspectThrough",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_AHeldChangeLandsWithAnOverrideAlone",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_AHeldChangeLandsWithAnOverrideAlone",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/policy:TestEvaluatePolicy_LeavesTheStateOfTheBranchOut",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            },
+            {
+              "test": "./internal/policy:TestEvaluatePolicy",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            },
+            {
+              "path": "internal/policy/handlers_test.go",
+              "red": "180299ee6b1263b64d60ebe834ecfb2127fc94a2865d1bdbb949cb216d6017ea"
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/policy:TestBranchPause_JudgesALandByTheBranchAsItIsThen",
+              "failed": {
+                "at": "2027-01-01T11:02:13Z",
+                "tree": "a83d5ad6b7a61c90ccd800f78a8d9c689f1c5079",
+                "commit": "b2f8ed60f0187a9b8e238d0df8a03a26185c844e",
+                "patch": "ae1052236c0d88828487f62f7c7083d508dc9f39502026e727e41dff908ff183"
+              },
+              "passed": {
+                "at": "2027-01-01T11:04:29Z",
+                "tree": "d703be1abd051c9690ee418e71fe5bf5d5623443"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "internal/policy/branch_pause_test.go",
+              "red": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+            }
+          ]
+        }
+      ],
+      "touched": [
+        {
+          "path": "docs/api.md",
+          "sha256": "d1a54865d2399f156a03f8cfe7818e539754540860bf38959801f2b028e9546f"
+        },
+        {
+          "path": "docs/architecture.md",
+          "sha256": "a6a54974836d0d16e2d20ec7d66dc970eaef74fcd614c6447c6a317e53f76252"
+        },
+        {
+          "path": "internal/branchhealth/health.go",
+          "sha256": "e14baca5bc2a451a44e30fab7c6e9d63997d7b1880545af963b5c9d068754f1a"
+        },
+        {
+          "path": "internal/change/change.go",
+          "sha256": "5e794423a9d767a4f4a0f3580c7e9a5859b1100a0421be82183f23549ec12294"
+        },
+        {
+          "path": "internal/hub/branchhealth.go",
+          "sha256": "1a29074ef2941401e35c8788e2509702f0ee0040a4ac0bbced1b654871e8633e"
+        },
+        {
+          "path": "internal/hub/policy.go",
+          "sha256": "06ce61ea66505650eaea8c32142828b8e9bafa10bf76931cf164819e1eb9f781"
+        },
+        {
+          "path": "internal/land/attempt.go",
+          "sha256": "0c7287b6ca6b995cf4fafb443d687b0b6f2778a64dca5e68c5a8166453ec81d2"
+        },
+        {
+          "path": "internal/policy/branch_pause_test.go",
+          "sha256": "1d2c399356e596750160c3e72c2fcb01d6e9ba9e4c6fb892a260549ca8fbbfc3"
+        },
+        {
+          "path": "internal/policy/evaluate.go",
+          "sha256": "da2fef4c8a08bdc59ff6f93970cf525d80495ed8d83b2f909f2f12d4d8f5bfd2"
+        },
+        {
+          "path": "internal/policy/ports.go",
+          "sha256": "1cd0da8bc6522cb45faa1c6332aaedbb4f12843ef75400da9754d143dd41d462"
+        },
+        {
+          "path": "internal/policy/reevaluate.go",
+          "sha256": "cd3ed2b95777fe7045f3fb3ca45b1278cf48d0f4e85d9bbdb2eefda595b88c72"
+        }
+      ]
     },
     {
       "id": 3,

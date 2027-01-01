@@ -101,6 +101,11 @@ type ChangeFacts struct {
 	// unrelated_history), nil when there is none. A draft is blocked for
 	// being a draft whatever Cause holds.
 	Cause *string
+	// Reverts is the number of the change this one reverts, nil for none.
+	Reverts *int64
+	// red are the rules for after landing under which the target branch is
+	// broken.
+	red []redRule
 }
 
 // ChangeFiles reads, through q, the files the current version of a change

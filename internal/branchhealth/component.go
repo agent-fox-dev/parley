@@ -58,6 +58,10 @@ type Deps struct {
 	Repos func(ctx context.Context, slug string) (*gitrepo.Repo, error)
 	// Changes reads the landed changes.
 	Changes ChangeReader
+	// Changed is told, in the report's transaction, that a report found a
+	// branch red under a rule that holds changes back, or no longer red, or
+	// broken by something else. Its error fails the report. nil is nobody.
+	Changed func(ctx context.Context, tx *sql.Tx, slug, branch string) error
 	// Events takes the events.
 	Events EventWriter
 	// Now is the hub's clock; nil is time.Now.
@@ -74,6 +78,9 @@ type Component struct{ deps Deps }
 func (c *Component) Bind(d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Changed == nil {
+		d.Changed = func(context.Context, *sql.Tx, string, string) error { return nil }
 	}
 	c.deps = d
 }

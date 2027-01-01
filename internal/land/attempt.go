@@ -96,21 +96,26 @@ type Commit struct {
 }
 
 // Blocked is the change whose landing requirements were not met, with the
-// status the policy gave it and its requirements.
+// status the policy gave it, its requirements and what paused it.
 type Blocked struct {
 	Change       int64             `json:"change"`
 	Status       string            `json:"status"`
 	Requirements []json.RawMessage `json:"requirements"`
+	Paused       []json.RawMessage `json:"paused"`
 	// reason is the reason the gate gave, nil for none, which the
 	// parley.change.land_fail event carries and the attempt does not show.
 	reason *string
 }
 
-// MarshalJSON writes the blocked change with requirements never null.
+// MarshalJSON writes the blocked change with requirements and paused never
+// null.
 func (b Blocked) MarshalJSON() ([]byte, error) {
 	type plain Blocked
 	if b.Requirements == nil {
 		b.Requirements = []json.RawMessage{}
+	}
+	if b.Paused == nil {
+		b.Paused = []json.RawMessage{}
 	}
 	return json.Marshal(plain(b))
 }
