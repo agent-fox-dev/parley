@@ -64,7 +64,8 @@ func (c *Component) dismissObligation(w http.ResponseWriter, r *http.Request) er
 // answer a caller who may not edit it, a body that is not valid, an
 // archived workspace, a closed change, a key that names no obligation, for
 // a decision a caller who may not decide, and a state s does not move. What
-// is stored and its event are written in one store transaction.
+// is stored, its event and the landing evaluated again are written in one
+// store transaction.
 func (c *Component) move(w http.ResponseWriter, r *http.Request, s step) error {
 	ctx, key := r.Context(), server.Param(r, "key")
 	p, _ := identity.PrincipalOf(ctx)
@@ -115,6 +116,9 @@ func (c *Component) move(w http.ResponseWriter, r *http.Request, s step) error {
 		o.UpdatedAt = c.deps.Now().UTC()
 		s.apply(&o, said, ch.Version, policy.WriterOf(p), o.UpdatedAt)
 		if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
+			return err
+		}
+		if err := c.deps.Reevaluate(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
 			return err
 		}
 		answered = objectOf(o, due)

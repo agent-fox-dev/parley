@@ -9,6 +9,7 @@ package policy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,7 +29,8 @@ import (
 // Require is what a rule, or the default, demands of a change: a number of
 // approvals from the approvers, named checks (on the current version only
 // when FreshChecks is set), the approval of every agent of Agents (given on
-// the current version only when FreshAgents is set), or a block.
+// the current version only when FreshAgents is set), a block, or that the
+// change's due obligations are answered or confirmed (Obligations).
 type Require struct {
 	Approvals   int      `json:"approvals"`
 	Approvers   []string `json:"approvers"`
@@ -37,12 +39,23 @@ type Require struct {
 	Block       bool     `json:"block"`
 	Agents      []string `json:"agents"`
 	FreshAgents bool     `json:"fresh_agents"`
+	// Obligations is ObligationsNone, ObligationsAnswered or
+	// ObligationsConfirmed.
+	Obligations string `json:"obligations"`
 }
 
+// What a requirement asks of the due obligations of a change: nothing, that
+// none is open, or that none is open or only answered.
+const (
+	ObligationsNone      = "none"
+	ObligationsAnswered  = "answered"
+	ObligationsConfirmed = "confirmed"
+)
+
 // UnmarshalJSON reads a requirement of a stored document. A document stored
-// before a requirement could name agents has no agents member; it is read
-// as one that names none, so that it is answered in the normal form without
-// being written again.
+// before a requirement could name agents, or ask for obligations, has no
+// such member; it is read as one that names none, so that it is answered in
+// the normal form without being written again.
 func (r *Require) UnmarshalJSON(raw []byte) error {
 	type plain Require
 	var p plain
@@ -52,6 +65,7 @@ func (r *Require) UnmarshalJSON(raw []byte) error {
 	if p.Agents == nil {
 		p.Agents = []string{}
 	}
+	p.Obligations = cmp.Or(p.Obligations, ObligationsNone)
 	*r = Require(p)
 	return nil
 }
@@ -132,11 +146,20 @@ func (d *Document) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// asksForObligations reports whether a requirement of the document depends
+// on the obligations of a change.
+func (d *Document) asksForObligations() bool {
+	asks := func(r Require) bool {
+		return r.Obligations == ObligationsAnswered || r.Obligations == ObligationsConfirmed
+	}
+	return asks(d.Default) || slices.ContainsFunc(d.Rules, func(r Rule) bool { return asks(r.Require) })
+}
+
 // NeverSet is the document of a workspace that never set a policy, revision
 // 0, and of every task fork: no rules, and a default that requires nothing,
 // so every change may land. Callers must not modify it.
 var NeverSet = Document{
-	Default:      Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}},
+	Default:      Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: ObligationsNone},
 	Rules:        []Rule{},
 	AfterLanding: []AfterLandingRule{},
 }
@@ -529,12 +552,12 @@ func entry(member string, i int) string { return fmt.Sprintf("%s[%d]", member, i
 
 // require checks a requirement, the default (obj nil when absent) or a
 // rule's, in the order approvals, approvers, checks, fresh_checks, block,
-// agents, fresh_agents; prefix is put before each field it names.
+// agents, fresh_agents, obligations; prefix is put before each field it names.
 func (v validator) require(obj map[string]any, rule *string, index *int, prefix string) (Require, error) {
 	fail := func(field, reason string) (Require, error) {
 		return Require{}, invalid(rule, index, prefix+field, reason)
 	}
-	r := Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}}
+	r := Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{}, Obligations: ObligationsNone}
 
 	if raw, present := obj["approvals"]; present {
 		n, ok := raw.(json.Number)
@@ -624,6 +647,13 @@ func (v validator) require(obj map[string]any, rule *string, index *int, prefix 
 	}
 	if !flag("fresh_agents", &r.FreshAgents) {
 		return fail("fresh_agents", "is not a boolean")
+	}
+	if raw, present := obj["obligations"]; present {
+		level, _ := raw.(string)
+		if !slices.Contains([]string{ObligationsNone, ObligationsAnswered, ObligationsConfirmed}, level) {
+			return fail("obligations", fmt.Sprintf("must be %q, %q or %q", ObligationsNone, ObligationsAnswered, ObligationsConfirmed))
+		}
+		r.Obligations = level
 	}
 	return r, nil
 }

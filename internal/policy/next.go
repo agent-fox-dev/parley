@@ -248,7 +248,7 @@ func rejected(r Requirement) bool {
 	if r.Approvals.Rejected {
 		return true
 	}
-	return !r.Satisfied && !r.Block && r.Approvals.Counted >= r.Approvals.Required &&
+	return !r.Satisfied && !r.Block && len(r.Obligations.Outstanding) == 0 && r.Approvals.Counted >= r.Approvals.Required &&
 		!slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Status != CheckPassed }) &&
 		!slices.ContainsFunc(r.Agents, func(a AgentStatus) bool { return a.Status != agentApproved })
 }

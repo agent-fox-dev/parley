@@ -40,6 +40,9 @@ type Deps struct {
 	Changes Changes
 	// Events takes the events.
 	Events Events
+	// Reevaluate evaluates the landing of a draft or open change again in
+	// tx: the policy's function for its other triggers.
+	Reevaluate func(ctx context.Context, tx *sql.Tx, slug string, number int64) error
 	// Now is the hub's clock; nil is time.Now.
 	Now func() time.Time
 }

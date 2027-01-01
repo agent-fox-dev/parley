@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/agent-fox-dev/parley/internal/obligation"
 )
@@ -16,18 +17,26 @@ const obligationsHook = "obligations"
 // change component, to the event log and to the hub's clock. The teardown of a workspace
 // deletes its obligations in the delete's transaction
 // (docs/adr/07-register-the-teardown-collaborators-on-the-workspace-service.md).
+// The policy reads from it what is outstanding
+// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md), and
+// every write of an obligation evaluates the landing of its change again.
 //
 // Tests change the component's dependencies with AdjustObligations.
 func composeObligations(c *Composition) {
 	comp := &obligation.Component{}
 	c.obligations = comp
+	c.policy.RegisterObligations(comp)
 	c.AddSchemaStep(obligation.SchemaStep)
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)
 	}
 	c.workspaces.Teardown().RegisterRemover(comp.WorkspaceDeleted)
 	c.AddStartHook(obligationsHook, func(_ context.Context, rt *Runtime) error {
-		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now}
+		d := obligation.Deps{Store: rt.Store, Changes: c.changes, Events: c.events, Now: rt.Now,
+			Reevaluate: func(ctx context.Context, tx *sql.Tx, slug string, number int64) error {
+				_, _, err := c.policy.ReevaluateIn(ctx, tx, slug, number)
+				return err
+			}}
 		for _, adjust := range c.obligationAdjusters {
 			adjust(&d)
 		}

@@ -45,6 +45,9 @@ type Component struct {
 	// states is where the states of the branches are read from
 	// (RegisterBranchStates), nil for nowhere.
 	states BranchStates
+	// obligations is what a change must account for, nil for a hub that
+	// keeps nothing of it.
+	obligations Obligations
 }
 
 // Bind gives the component its dependencies. It is called once, before the

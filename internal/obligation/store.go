@@ -16,8 +16,8 @@ import (
 
 // The states of an obligation.
 const (
-	stateOpen      = "open"
-	stateAnswered  = "answered"
+	stateOpen      = policy.ObligationOpen
+	stateAnswered  = policy.ObligationAnswered
 	stateConfirmed = "confirmed"
 	stateDismissed = "dismissed"
 )
@@ -210,6 +210,29 @@ func undismissed(ctx context.Context, tx *sql.Tx, slug string, number int64) (n 
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM change_obligations
 WHERE workspace_slug = ? AND number = ? AND state != 'dismissed'`, slug, number).Scan(&n)
 	return n, err
+}
+
+// DueObligations are the due obligations of the change that are not decided
+// (policy.Obligations).
+func (c *Component) DueObligations(ctx context.Context, q policy.Querier, slug string, number int64) ([]policy.DueObligation, error) {
+	all, err := read(ctx, q, slug, number)
+	if err != nil {
+		return nil, err
+	}
+	from, out := c.sourcesOf(q, slug), []policy.DueObligation{}
+	for _, o := range all {
+		if !o.in(stateOpen, stateAnswered) {
+			continue
+		}
+		due, err := from.due(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		if due {
+			out = append(out, policy.DueObligation{Key: o.Key, State: o.State, From: o.From, Reporter: *o.ReportedBy.Username, ByAgent: o.ByAgent})
+		}
+	}
+	return out, nil
 }
 
 // sources reads the states of the changes that obligations come from, each

@@ -176,7 +176,7 @@ func TestRevision_ADocumentStoredWithoutAgentsIsReadInTheNormalForm(t *testing.T
 
 	require := func(approvals float64, approvers, checks []any, fresh, block bool) map[string]any {
 		return map[string]any{"approvals": approvals, "approvers": approvers, "checks": checks, "fresh_checks": fresh, "block": block,
-			"agents": []any{}, "fresh_agents": false}
+			"agents": []any{}, "fresh_agents": false, "obligations": "none"}
 	}
 	want := map[string]any{
 		"revision": 1.0,

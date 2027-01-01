@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,14 +85,38 @@ type Requirement struct {
 	Block     bool          `json:"block"`
 	Satisfied bool          `json:"satisfied"`
 	Agents    []AgentStatus `json:"agents"`
+	// Obligations is what the rule asks of the due obligations of the
+	// change, and those that do not have it yet.
+	Obligations RequiredObligations `json:"obligations"`
 }
 
-// MarshalJSON writes the requirement with agents never null, also for one
-// decoded from a landing stored before a requirement had agents.
+// RequiredObligations is the level a rule asks for, one of ObligationsNone,
+// ObligationsAnswered and ObligationsConfirmed, with the due obligations
+// that hold the change back, by key.
+type RequiredObligations struct {
+	Level       string                  `json:"level"`
+	Outstanding []OutstandingObligation `json:"outstanding"`
+}
+
+// OutstandingObligation is a due obligation that is not yet in the state a
+// rule asks for, with the change it comes from, nil for none.
+type OutstandingObligation struct {
+	Key   string `json:"key"`
+	State string `json:"state"`
+	From  *int64 `json:"from"`
+}
+
+// MarshalJSON writes the requirement with agents and obligations never
+// null, also for one decoded from a landing stored before a requirement had
+// them.
 func (r Requirement) MarshalJSON() ([]byte, error) {
 	type plain Requirement
 	if r.Agents == nil {
 		r.Agents = []AgentStatus{}
+	}
+	r.Obligations.Level = cmp.Or(r.Obligations.Level, ObligationsNone)
+	if r.Obligations.Outstanding == nil {
+		r.Obligations.Outstanding = []OutstandingObligation{}
 	}
 	return json.Marshal(plain(r))
 }
@@ -157,7 +182,7 @@ func Evaluate(ctx context.Context, q Querier, doc *Document, ch ChangeFacts, fil
 		if err != nil {
 			return Result{}, fmt.Errorf("evidence for rule %q of change %d: %w", g.rule, ch.Number, err)
 		}
-		reqs = append(reqs, requirement(g, a))
+		reqs = append(reqs, requirement(g, a, ch.obligations))
 	}
 	cause := ch.Cause
 	if ch.State == change.StateDraft {
@@ -179,7 +204,7 @@ func Preview(ctx context.Context, doc *Document, target string, files []string) 
 	}
 	reqs := make([]Requirement, 0)
 	for _, g := range groups {
-		reqs = append(reqs, requirement(g, EvidenceAnswer{}))
+		reqs = append(reqs, requirement(g, EvidenceAnswer{}, nil))
 	}
 	return result(reqs, nil, []Pause{}), nil
 }
@@ -259,12 +284,15 @@ func group(ctx context.Context, doc *Document, target string, files []string) ([
 	return out, nil
 }
 
-// requirement is the requirement of a selection given its evidence. A named
+// requirement is the requirement of a selection given its evidence and the
+// due obligations of the change that are open or answered. A named
 // check with no result is pending, and so is a named agent with no status.
 // It is satisfied only when every agent approved as well: an agent that is
 // pending, rejected or needs a person holds the requirement back as a missing approval
-// does, so that the landing is pending and never blocked for it.
-func requirement(g selection, a EvidenceAnswer) Requirement {
+// does, so that the landing is pending and never blocked for it. So does an
+// outstanding obligation, whatever its paths are: they tell the author
+// where to look.
+func requirement(g selection, a EvidenceAnswer, due []DueObligation) Requirement {
 	r := Requirement{
 		Rule:  g.rule,
 		Paths: g.files,
@@ -277,6 +305,9 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 		Checks: []Check{},
 		Block:  g.require.Block,
 		Agents: make([]AgentStatus, 0, len(g.require.Agents)),
+		Obligations: RequiredObligations{
+			Level: cmp.Or(g.require.Obligations, ObligationsNone), Outstanding: outstanding(g.require.Obligations, due),
+		},
 	}
 	passed := true
 	for _, name := range distinct(g.require.Checks) {
@@ -296,8 +327,19 @@ func requirement(g selection, a EvidenceAnswer) Requirement {
 		asked := a.Questions[name]
 		r.Agents = append(r.Agents, AgentStatus{Username: name, Status: status, ApprovalID: asked.ApprovalID, Question: asked.Question})
 	}
-	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed
+	r.Satisfied = !r.Block && a.Counted >= r.Approvals.Required && !a.RejectionOutstanding && passed && len(r.Obligations.Outstanding) == 0
 	return r
+}
+
+// outstanding are the obligations of due that do not have the level yet.
+func outstanding(level string, due []DueObligation) []OutstandingObligation {
+	out := []OutstandingObligation{}
+	for _, o := range due {
+		if level == ObligationsConfirmed || level == ObligationsAnswered && o.State == ObligationOpen {
+			out = append(out, OutstandingObligation{Key: o.Key, State: o.State, From: o.From})
+		}
+	}
+	return out
 }
 
 // reasonDraft is the reason a draft is blocked for, which wins over any

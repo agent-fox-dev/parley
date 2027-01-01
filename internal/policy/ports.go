@@ -107,6 +107,50 @@ type ChangeFacts struct {
 	// red are the rules for after landing under which the target branch is
 	// broken.
 	red []redRule
+	// obligations are the due obligations of the change that are not
+	// decided, read only when a rule asks for them.
+	obligations []DueObligation
+}
+
+// The states of an obligation that is not decided.
+const (
+	ObligationOpen     = "open"
+	ObligationAnswered = "answered"
+)
+
+// DueObligation is a due obligation of a change that is not decided: open,
+// or answered and not confirmed.
+type DueObligation struct {
+	Key, State string
+	// From is the change it comes from, nil for none.
+	From *int64
+	// Reporter is the username of who reported it, and ByAgent whether
+	// that is an agent.
+	Reporter string
+	ByAgent  bool
+}
+
+// Obligations is where the policy reads what a change must account for. It
+// is another feature's, which registers itself while the hub is composed
+// (docs/adr/08-register-the-push-collaborators-on-the-ref-writer.md).
+type Obligations interface {
+	// DueObligations are those of the change number of the workspace slug
+	// that are not decided, by key, read through q.
+	DueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error)
+}
+
+// RegisterObligations makes o what the component reads the obligations of a
+// change from; without one nothing is outstanding. It is called while the
+// hub is composed.
+func (c *Component) RegisterObligations(o Obligations) { c.obligations = o }
+
+// dueObligations are the due obligations of the change, none when the hub
+// keeps none.
+func (c *Component) dueObligations(ctx context.Context, q Querier, slug string, number int64) ([]DueObligation, error) {
+	if c.obligations == nil {
+		return nil, nil
+	}
+	return c.obligations.DueObligations(ctx, q, slug, number)
 }
 
 // ChangeFiles reads, through q, the files the current version of a change

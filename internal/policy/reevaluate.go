@@ -241,6 +241,11 @@ func (c *Component) evaluate(ctx context.Context, q Querier, rev Revision, ch ch
 	if facts.red, err = c.redRules(ctx, q, &rev.Document, ch.WorkspaceSlug, ch.TargetBranch); err != nil {
 		return Result{}, err
 	}
+	if rev.Document.asksForObligations() {
+		if facts.obligations, err = c.dueObligations(ctx, q, ch.WorkspaceSlug, ch.Number); err != nil {
+			return Result{}, err
+		}
+	}
 	return Evaluate(ctx, q, &rev.Document, facts, files, c.InstalledEvidence())
 }
 

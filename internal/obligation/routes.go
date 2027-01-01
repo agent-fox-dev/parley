@@ -161,6 +161,9 @@ func (c *Component) putObligation(w http.ResponseWriter, r *http.Request) error 
 			if err := c.store(ctx, tx, ch, o, due, &p); err != nil {
 				return err
 			}
+			if err := c.deps.Reevaluate(ctx, tx, ch.WorkspaceSlug, ch.Number); err != nil {
+				return err
+			}
 		}
 		answered = objectOf(o, due)
 		return nil

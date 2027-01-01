@@ -47,7 +47,7 @@ func TestGetPolicy(t *testing.T) {
 			"revision": 0.0,
 			"default": map[string]any{
 				"approvals": 0.0, "approvers": []any{"owner"}, "checks": []any{}, "fresh_checks": false, "block": false,
-				"agents": []any{}, "fresh_agents": false,
+				"agents": []any{}, "fresh_agents": false, "obligations": "none",
 			},
 			"rules": []any{}, "after_landing": []any{}, "updated_at": nil, "updated_by": nil,
 		}
@@ -229,9 +229,9 @@ func TestPutPolicy_StoresTheRequiredAgentsInTheOrderGiven(t *testing.T) {
 	}
 	want := policy.Document{
 		AfterLanding: []policy.AfterLandingRule{},
-		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}},
+		Default:      policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"rev"}, Obligations: "none"},
 		Rules: []policy.Rule{{Name: "deploy", Paths: []string{"deploy/**"}, Exclude: []string{},
-			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true}}},
+			Require: policy.Require{Approvers: []string{"owner"}, Checks: []string{}, Agents: []string{"sec", "rev"}, FreshAgents: true, Obligations: "none"}}},
 	}
 	wantJSON := asJSON(t, want).(map[string]any)
 	if !reflect.DeepEqual(r.json["default"], wantJSON["default"]) || !reflect.DeepEqual(r.json["rules"], wantJSON["rules"]) {
