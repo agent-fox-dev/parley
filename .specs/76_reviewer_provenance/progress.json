@@ -3,7 +3,7 @@
   "spec_id": "76",
   "spec_name": "reviewer_provenance",
   "schema_version": 3,
-  "updated_at": "2027-01-01T12:15:06Z",
+  "updated_at": "2027-01-01T12:18:05Z",
   "activation": {
     "profile": "full",
     "intent_hash": "cd1c959777cc38290bdf6ff21f9c0d2d5e21b6267079ec8b4e0226b73fb8aca7",
@@ -646,7 +646,48 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "started_from": "aa1fa6741fa43f069cc7e1347fef9a07c8290819",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewerProvenance_TheCountsTellTwoConfigurationsApart",
+              "passed": {
+                "at": "2027-01-01T12:18:02Z",
+                "tree": "0aa0e3618ea02217c06dc30920eab49982ad96f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/reviewer_provenance_test.go",
+              "red": "794d987048d7459e278b389aec8f8a5a6624d7cc806093334b25d1b871b51e68"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestReviewerProvenance_AnAgentReadsWhyItWasOverruled",
+              "passed": {
+                "at": "2027-01-01T12:18:02Z",
+                "tree": "0aa0e3618ea02217c06dc30920eab49982ad96f7"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/reviewer_provenance_test.go",
+              "red": "794d987048d7459e278b389aec8f8a5a6624d7cc806093334b25d1b871b51e68"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
