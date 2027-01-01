@@ -189,6 +189,28 @@ func TestInbox_AddressesTheLandOfAStackToWhoMayLandAllOfIt(t *testing.T) {
 		danas: "api author now land", mixed: "api owner now land"})
 }
 
+func TestInbox_KeepsAQuestionUntilAPersonWhoseApprovalCountsAnswersIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
+	w.putPolicy(t, `{"rules": [{"name": "sec", "paths": ["sec/**"], "require": {"agents": ["sec"], "approvals": 1, "approvers": ["owner"]}}]}`)
+	n := w.openChecked(t, "sec/a", w.byMel)
+	id := w.ask(t, n, sec, "May it?")
+	w.wantInbox(t, "for the owner", w.danaKey, "", map[int64]string{n: "api approver now approval,question"})
+	w.give(t, n, w.danaKey, approves)
+	w.wantInbox(t, "once the owner approved without an answer", w.danaKey, "", map[int64]string{n: "api approver now question"})
+	w.wantInbox(t, "for the author, who may not answer", w.melKey, "", map[int64]string{})
+	w.wantInbox(t, "for the agent that asked", sec, "", map[int64]string{})
+	entries, _ := w.inbox(t, w.danaKey, "")
+	want := map[string]any{"kind": "question", "who": "person", "agent": "sec", "approval_id": id, "question": "May it?",
+		"approvers": []any{"owner"}, "rules": []any{"sec"}}
+	if len(entries) != 1 || len(entries[0].Reasons) != 1 || !reflect.DeepEqual(entries[0].Reasons[0], want) {
+		t.Errorf("the entries are %+v, want one with the reason %v", entries, want)
+	}
+	w.give(t, n, w.danaKey, answering(approves, id))
+	w.wantInbox(t, "once it is answered", w.danaKey, "", map[int64]string{})
+}
+
 func TestInbox_ShowsTheChangeWithItsReasons(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -53,6 +53,22 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
 			`{"verdict":"approve","version":2,"comment":"lgtm"}`, "",
 		},
 		{[]string{"reject", "w1", "7", "--comment", "no tests"}, http.MethodPost, reviewPath + "/approvals", nil, `{"verdict":"reject","comment":"no tests"}`, ""},
+		{
+			[]string{"approve", "w1", "7", "--answer", "q2", "--answer", "q1"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"approve","answers":["q2","q1"]}`, "",
+		},
+		{
+			[]string{"reject", "w1", "7", "--comment", "no", "--answer", "q1"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"reject","comment":"no","answers":["q1"]}`, "",
+		},
+		{
+			[]string{"escalate", "w1", "7", "--question", "May it?"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"needs_person","question":"May it?"}`, "",
+		},
+		{
+			[]string{"escalate", "w1", "7", "--question", "May it?", "--comment", "why", "--version", "2"}, http.MethodPost, reviewPath + "/approvals", nil,
+			`{"verdict":"needs_person","question":"May it?","comment":"why","version":2}`, "",
+		},
 		{[]string{"approvals", "w1", "7"}, http.MethodGet, reviewPath + "/approvals", nil, "", ""},
 		{[]string{"approvals", "w1", "7", "--version", "2"}, http.MethodGet, reviewPath + "/approvals", url.Values{"version": {"2"}}, "", ""},
 		{[]string{"check", "w1", "7", "test", "--status", "passed"}, http.MethodPut, reviewPath + "/checks/test", nil, `{"status":"passed"}`, ""},
@@ -159,36 +175,50 @@ func TestChangeApprovals_WithdrawSendsOneDeleteOfTheVerdict(t *testing.T) {
 func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T) {
 	t.Parallel()
 	hub := reviewHub(t)
-	tests := [][]string{
-		{"reject", "w1", "7"},
-		{"reject", "w1", "7", "--comment", ""},
-		{"check", "w1", "7", "test"},
-		{"check", "w1", "7", "test", "--status", "ok"},
-		{"check", "w1", "7", "test", "--status", ""},
-		{"check", "w1", "7", "--status", "passed"},
-		{"check", "w1", "7", "test", "extra", "--status", "passed"},
-		{"check", "w1", "7", "test", "--status", "passed", "--version", "latest"},
-		{"approve", "w1", "7", "--version", "0"},
-		{"approve", "w1", "7", "--version", "x"},
-		{"approve", "w1", "7", "8"},
-		{"approve", "w1"},
-		{"reject", "w1", "x", "--comment", "c"},
-		{"reject", "w1", "7", "--comment", "c", "--version", "-1"},
-		{"approvals", "w1"},
-		{"approvals", "w1", "0"},
-		{"approvals", "w1", "7", "--version", "latest"},
-		{"approvals", "w1", "7", "--withdraw", "id1", "--version", "2"},
-		{"approvals", "w1", "7", "--withdraw", ""},
-		{"checks", "w1", "seven"},
-		{"checks", "w1", "7", "--version", "1.5"},
-		{"checks", "w1", "7", "8"},
-		{"review-requests", "demo"},
+	tests := []struct {
+		args []string
+		// names is what the message on stderr names, "" for anything.
+		names string
+	}{
+		{[]string{"escalate", "w1", "7"}, "question"},
+		{[]string{"escalate", "w1", "7", "--question", ""}, "--question"},
+		{[]string{"escalate", "w1", "7", "--question", "May\nit?"}, "--question"},
+		{[]string{"escalate", "w1", "7", "--question", "It may."}, "--question"},
+		{[]string{"escalate", "w1", "7", "--question", "May it?", "--version", "0"}, "--version"},
+		{[]string{"approve", "w1", "7", "--answer", ""}, "--answer"},
+		{[]string{"reject", "w1", "7", "--comment", "c", "--answer", "q1", "--answer", ""}, "--answer"},
+		{[]string{"reject", "w1", "7"}, ""},
+		{[]string{"reject", "w1", "7", "--comment", ""}, ""},
+		{[]string{"check", "w1", "7", "test"}, ""},
+		{[]string{"check", "w1", "7", "test", "--status", "ok"}, ""},
+		{[]string{"check", "w1", "7", "test", "--status", ""}, ""},
+		{[]string{"check", "w1", "7", "--status", "passed"}, ""},
+		{[]string{"check", "w1", "7", "test", "extra", "--status", "passed"}, ""},
+		{[]string{"check", "w1", "7", "test", "--status", "passed", "--version", "latest"}, ""},
+		{[]string{"approve", "w1", "7", "--version", "0"}, ""},
+		{[]string{"approve", "w1", "7", "--version", "x"}, ""},
+		{[]string{"approve", "w1", "7", "8"}, ""},
+		{[]string{"approve", "w1"}, ""},
+		{[]string{"reject", "w1", "x", "--comment", "c"}, ""},
+		{[]string{"reject", "w1", "7", "--comment", "c", "--version", "-1"}, ""},
+		{[]string{"approvals", "w1"}, ""},
+		{[]string{"approvals", "w1", "0"}, ""},
+		{[]string{"approvals", "w1", "7", "--version", "latest"}, ""},
+		{[]string{"approvals", "w1", "7", "--withdraw", "id1", "--version", "2"}, ""},
+		{[]string{"approvals", "w1", "7", "--withdraw", ""}, ""},
+		{[]string{"checks", "w1", "seven"}, ""},
+		{[]string{"checks", "w1", "7", "--version", "1.5"}, ""},
+		{[]string{"checks", "w1", "7", "8"}, ""},
+		{[]string{"review-requests", "demo"}, ""},
 	}
-	for _, args := range tests {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr, sent := runChange(t, hub, "", args...)
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			code, stdout, stderr, sent := runChange(t, hub, "", tt.args...)
 
 			wantClientFailure(t, code, stdout, stderr, "usage_error")
+			if !strings.Contains(stderr, tt.names) {
+				t.Errorf("stderr = %q, want it to name %s", stderr, tt.names)
+			}
 			if len(sent) != 0 {
 				t.Errorf("the hub got %v, want no request", sent)
 			}

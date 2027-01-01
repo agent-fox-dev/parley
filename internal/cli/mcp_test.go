@@ -211,7 +211,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 	if got := toolNames(tools); !slices.Equal(got, want) {
 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
 	}
-	for _, name := range []string{"change_land", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
 		toolNamed(t, tools, name)
 	}
 	if slices.Contains(toolNames(tools), "workspace_delete") {
@@ -440,7 +440,7 @@ func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) 
 			t.Errorf("--read-only does not serve %s", name)
 		}
 	}
-	for _, name := range []string{"change_land", "scm_commit", "fork_create", "sandbox_exec", "claim_create", "workspace_agent_add", "workspace_agent_remove"} {
+	for _, name := range []string{"change_land", "change_escalate", "scm_commit", "fork_create", "sandbox_exec", "claim_create", "workspace_agent_add", "workspace_agent_remove"} {
 		if slices.Contains(names, name) {
 			t.Errorf("--read-only serves %s", name)
 		}

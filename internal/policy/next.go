@@ -32,6 +32,7 @@ const causeBelowAbandoned = "below_abandoned"
 const (
 	reasonVerdict  = "verdict"
 	reasonApproval = "approval"
+	reasonQuestion = "question"
 	reasonBlocked  = "blocked"
 	reasonLand     = "land"
 )
@@ -81,6 +82,25 @@ var reasonKinds = []reasonKind{
 		for _, r := range s.reqs {
 			if missing := r.Approvals.Required - r.Approvals.Counted; missing > 0 {
 				out = append(out, change.Reason{Rule: r.Rule, Missing: missing, Approvers: r.Approvals.Approvers})
+			}
+		}
+		return out
+	}},
+	{reasonQuestion, change.WhoPerson, func(s standing) []change.Reason {
+		// Every rule that waits for the question has approvers of its own;
+		// the reason names them all, since each can answer for theirs.
+		var out []change.Reason
+		for _, r := range s.reqs {
+			for _, a := range r.Agents {
+				if a.Status != agentNeedsPerson {
+					continue
+				}
+				i := slices.IndexFunc(out, func(o change.Reason) bool { return o.ApprovalID == a.ApprovalID })
+				if i < 0 {
+					i, out = len(out), append(out, change.Reason{Agent: a.Username, ApprovalID: a.ApprovalID, Question: a.Question})
+				}
+				out[i].Rules = append(out[i].Rules, r.Rule)
+				out[i].Approvers = distinct(slices.Concat(out[i].Approvers, r.Approvals.Approvers))
 			}
 		}
 		return out

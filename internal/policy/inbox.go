@@ -298,21 +298,31 @@ func (i inboxReader) addressed(ctx context.Context, ch change.Change, authorLand
 	case roleReviewer:
 		return i.assigned && reason.Kind == reasonVerdict && reason.Agent == i.user.Username, nil
 	case roleApprover:
-		if reason.Kind != reasonApproval {
-			return false, nil
+		switch reason.Kind {
+		case reasonApproval:
+			return i.owesApproval(ctx, ch, reason.Approvers)
+		case reasonQuestion:
+			// It waits for an answer, also of who has approved already.
+			return i.approves(ctx, reason.Approvers)
 		}
-		return i.owesApproval(ctx, ch, reason.Approvers)
+		return false, nil
 	case roleOwner:
 		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonLand && !authorLands), nil
 	}
 	return false, nil
 }
 
-// owesApproval reports whether the user is among approvers, by the rule
-// that counts verdicts, and has not approved the change's current version.
-func (i inboxReader) owesApproval(ctx context.Context, ch change.Change, approvers []string) (bool, error) {
+// approves reports whether the user is among approvers, by the rule that
+// counts verdicts.
+func (i inboxReader) approves(ctx context.Context, approvers []string) (bool, error) {
 	v, pool, err := i.counter.known(ctx, verdict{UserID: i.user.ID, Username: i.user.Username})
-	if err != nil || !isApprover(v, approvers, pool) {
+	return err == nil && isApprover(v, approvers, pool), err
+}
+
+// owesApproval reports whether the user is among approvers and has not
+// approved the change's current version.
+func (i inboxReader) owesApproval(ctx context.Context, ch change.Change, approvers []string) (bool, error) {
+	if ok, err := i.approves(ctx, approvers); err != nil || !ok {
 		return false, err
 	}
 	given, err := readVerdicts(ctx, i.q, ch.WorkspaceSlug, ch.Number, verdictFilter{Version: ch.Version})

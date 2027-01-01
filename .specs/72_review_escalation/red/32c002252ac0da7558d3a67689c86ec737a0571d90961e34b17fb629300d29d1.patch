@@ -1,0 +1,196 @@
+diff --git a/internal/cli/change_review_test.go b/internal/cli/change_review_test.go
+index 86e1a2fa..552ae35c 100644
+--- a/internal/cli/change_review_test.go
++++ b/internal/cli/change_review_test.go
+@@ -53,6 +53,22 @@ func TestChangeReviewCommands_SendTheOneRequestOfTheirRoute(t *testing.T) {
+ 			`{"verdict":"approve","version":2,"comment":"lgtm"}`, "",
+ 		},
+ 		{[]string{"reject", "w1", "7", "--comment", "no tests"}, http.MethodPost, reviewPath + "/approvals", nil, `{"verdict":"reject","comment":"no tests"}`, ""},
++		{
++			[]string{"approve", "w1", "7", "--answer", "q2", "--answer", "q1"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"approve","answers":["q2","q1"]}`, "",
++		},
++		{
++			[]string{"reject", "w1", "7", "--comment", "no", "--answer", "q1"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"reject","comment":"no","answers":["q1"]}`, "",
++		},
++		{
++			[]string{"escalate", "w1", "7", "--question", "May it?"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"needs_person","question":"May it?"}`, "",
++		},
++		{
++			[]string{"escalate", "w1", "7", "--question", "May it?", "--comment", "why", "--version", "2"}, http.MethodPost, reviewPath + "/approvals", nil,
++			`{"verdict":"needs_person","question":"May it?","comment":"why","version":2}`, "",
++		},
+ 		{[]string{"approvals", "w1", "7"}, http.MethodGet, reviewPath + "/approvals", nil, "", ""},
+ 		{[]string{"approvals", "w1", "7", "--version", "2"}, http.MethodGet, reviewPath + "/approvals", url.Values{"version": {"2"}}, "", ""},
+ 		{[]string{"check", "w1", "7", "test", "--status", "passed"}, http.MethodPut, reviewPath + "/checks/test", nil, `{"status":"passed"}`, ""},
+@@ -159,36 +175,50 @@ func TestChangeApprovals_WithdrawSendsOneDeleteOfTheVerdict(t *testing.T) {
+ func TestChangeReviewCommands_RefuseABadCommandLineBeforeAnyRequest(t *testing.T) {
+ 	t.Parallel()
+ 	hub := reviewHub(t)
+-	tests := [][]string{
+-		{"reject", "w1", "7"},
+-		{"reject", "w1", "7", "--comment", ""},
+-		{"check", "w1", "7", "test"},
+-		{"check", "w1", "7", "test", "--status", "ok"},
+-		{"check", "w1", "7", "test", "--status", ""},
+-		{"check", "w1", "7", "--status", "passed"},
+-		{"check", "w1", "7", "test", "extra", "--status", "passed"},
+-		{"check", "w1", "7", "test", "--status", "passed", "--version", "latest"},
+-		{"approve", "w1", "7", "--version", "0"},
+-		{"approve", "w1", "7", "--version", "x"},
+-		{"approve", "w1", "7", "8"},
+-		{"approve", "w1"},
+-		{"reject", "w1", "x", "--comment", "c"},
+-		{"reject", "w1", "7", "--comment", "c", "--version", "-1"},
+-		{"approvals", "w1"},
+-		{"approvals", "w1", "0"},
+-		{"approvals", "w1", "7", "--version", "latest"},
+-		{"approvals", "w1", "7", "--withdraw", "id1", "--version", "2"},
+-		{"approvals", "w1", "7", "--withdraw", ""},
+-		{"checks", "w1", "seven"},
+-		{"checks", "w1", "7", "--version", "1.5"},
+-		{"checks", "w1", "7", "8"},
+-		{"review-requests", "demo"},
++	tests := []struct {
++		args []string
++		// names is what the message on stderr names, "" for anything.
++		names string
++	}{
++		{[]string{"escalate", "w1", "7"}, "question"},
++		{[]string{"escalate", "w1", "7", "--question", ""}, "--question"},
++		{[]string{"escalate", "w1", "7", "--question", "May\nit?"}, "--question"},
++		{[]string{"escalate", "w1", "7", "--question", "It may."}, "--question"},
++		{[]string{"escalate", "w1", "7", "--question", "May it?", "--version", "0"}, "--version"},
++		{[]string{"approve", "w1", "7", "--answer", ""}, "--answer"},
++		{[]string{"reject", "w1", "7", "--comment", "c", "--answer", "q1", "--answer", ""}, "--answer"},
++		{[]string{"reject", "w1", "7"}, ""},
++		{[]string{"reject", "w1", "7", "--comment", ""}, ""},
++		{[]string{"check", "w1", "7", "test"}, ""},
++		{[]string{"check", "w1", "7", "test", "--status", "ok"}, ""},
++		{[]string{"check", "w1", "7", "test", "--status", ""}, ""},
++		{[]string{"check", "w1", "7", "--status", "passed"}, ""},
++		{[]string{"check", "w1", "7", "test", "extra", "--status", "passed"}, ""},
++		{[]string{"check", "w1", "7", "test", "--status", "passed", "--version", "latest"}, ""},
++		{[]string{"approve", "w1", "7", "--version", "0"}, ""},
++		{[]string{"approve", "w1", "7", "--version", "x"}, ""},
++		{[]string{"approve", "w1", "7", "8"}, ""},
++		{[]string{"approve", "w1"}, ""},
++		{[]string{"reject", "w1", "x", "--comment", "c"}, ""},
++		{[]string{"reject", "w1", "7", "--comment", "c", "--version", "-1"}, ""},
++		{[]string{"approvals", "w1"}, ""},
++		{[]string{"approvals", "w1", "0"}, ""},
++		{[]string{"approvals", "w1", "7", "--version", "latest"}, ""},
++		{[]string{"approvals", "w1", "7", "--withdraw", "id1", "--version", "2"}, ""},
++		{[]string{"approvals", "w1", "7", "--withdraw", ""}, ""},
++		{[]string{"checks", "w1", "seven"}, ""},
++		{[]string{"checks", "w1", "7", "--version", "1.5"}, ""},
++		{[]string{"checks", "w1", "7", "8"}, ""},
++		{[]string{"review-requests", "demo"}, ""},
+ 	}
+-	for _, args := range tests {
+-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+-			code, stdout, stderr, sent := runChange(t, hub, "", args...)
++	for _, tt := range tests {
++		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
++			code, stdout, stderr, sent := runChange(t, hub, "", tt.args...)
+ 
+ 			wantClientFailure(t, code, stdout, stderr, "usage_error")
++			if !strings.Contains(stderr, tt.names) {
++				t.Errorf("stderr = %q, want it to name %s", stderr, tt.names)
++			}
+ 			if len(sent) != 0 {
+ 				t.Errorf("the hub got %v, want no request", sent)
+ 			}
+diff --git a/internal/cli/mcp_test.go b/internal/cli/mcp_test.go
+index 7447f508..440d737e 100644
+--- a/internal/cli/mcp_test.go
++++ b/internal/cli/mcp_test.go
+@@ -211,7 +211,7 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
+ 	if got := toolNames(tools); !slices.Equal(got, want) {
+ 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
+ 	}
+-	for _, name := range []string{"change_land", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
++	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+ 		toolNamed(t, tools, name)
+ 	}
+ 	if slices.Contains(toolNames(tools), "workspace_delete") {
+diff --git a/internal/policy/inbox_test.go b/internal/policy/inbox_test.go
+index c3a3f01a..e692df0a 100644
+--- a/internal/policy/inbox_test.go
++++ b/internal/policy/inbox_test.go
+@@ -189,6 +189,28 @@ func TestInbox_AddressesTheLandOfAStackToWhoMayLandAllOfIt(t *testing.T) {
+ 		danas: "api author now land", mixed: "api owner now land"})
+ }
+ 
++func TestInbox_KeepsAQuestionUntilAPersonWhoseApprovalCountsAnswersIt(t *testing.T) {
++	t.Parallel()
++	w := newWorld(t)
++	_, sec := w.agent(t, w.dana, "sec")
++	w.putPolicy(t, `{"rules": [{"name": "sec", "paths": ["sec/**"], "require": {"agents": ["sec"], "approvals": 1, "approvers": ["owner"]}}]}`)
++	n := w.openChecked(t, "sec/a", w.byMel)
++	id := w.ask(t, n, sec, "May it?")
++	w.wantInbox(t, "for the owner", w.danaKey, "", map[int64]string{n: "api approver now approval,question"})
++	w.give(t, n, w.danaKey, approves)
++	w.wantInbox(t, "once the owner approved without an answer", w.danaKey, "", map[int64]string{n: "api approver now question"})
++	w.wantInbox(t, "for the author, who may not answer", w.melKey, "", map[int64]string{})
++	w.wantInbox(t, "for the agent that asked", sec, "", map[int64]string{})
++	entries, _ := w.inbox(t, w.danaKey, "")
++	want := map[string]any{"kind": "question", "who": "person", "agent": "sec", "approval_id": id, "question": "May it?",
++		"approvers": []any{"owner"}, "rules": []any{"sec"}}
++	if len(entries) != 1 || len(entries[0].Reasons) != 1 || !reflect.DeepEqual(entries[0].Reasons[0], want) {
++		t.Errorf("the entries are %+v, want one with the reason %v", entries, want)
++	}
++	w.give(t, n, w.danaKey, answering(approves, id))
++	w.wantInbox(t, "once it is answered", w.danaKey, "", map[int64]string{})
++}
++
+ func TestInbox_ShowsTheChangeWithItsReasons(t *testing.T) {
+ 	t.Parallel()
+ 	w := newWorld(t)
+diff --git a/internal/policy/next_test.go b/internal/policy/next_test.go
+index 009c8752..f7feb34f 100644
+--- a/internal/policy/next_test.go
++++ b/internal/policy/next_test.go
+@@ -62,6 +62,10 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
+ 	pendingAgent := func(r *Requirement) { r.Agents = []AgentStatus{{Username: "sec", Status: agentPending}} }
+ 	missing := func(r *Requirement) { r.Approvals.Required = 1 }
+ 	unknown := func(ch *change.Change) { ch.Mergeable = change.MergeableUnknown }
++	asked := func(r *Requirement) {
++		r.Agents = []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
++	}
++	const question = `{"kind":"question","who":"person","agent":"sec","rules":["a"],"approvers":["owner"],"approval_id":"q1","question":"May it?"}`
+ 	const approval = `{"kind":"approval","who":"person","rule":"a","missing":1,"approvers":["owner"]}`
+ 	for _, tc := range []struct {
+ 		name  string
+@@ -75,6 +79,10 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
+ 		{"a pending check and a pending agent",
+ 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); pendingAgent(r) }))), 0,
+ 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]}]}`},
++		{"an open question", landable(requiring(t, unsatisfied("a", asked))), 0, `{"who":"person","reasons":[` + question + `]}`},
++		{"a pending check, a missing approval and an open question",
++			landable(requiring(t, unsatisfied("a", func(r *Requirement) { check(checkPending)(r); missing(r); asked(r) }))), 0,
++			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a"]},` + approval + `,` + question + `]}`},
+ 		{"a pending agent and a missing approval",
+ 			landable(requiring(t, unsatisfied("a", func(r *Requirement) { pendingAgent(r); missing(r) }))), 0,
+ 			`{"who":"reviewer","reasons":[{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a"]},` + approval + `]}`},
+@@ -92,6 +100,7 @@ func TestNextMove_AsksTheFirstPartyAReasonIsAddressedTo(t *testing.T) {
+ }
+ 
+ func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
++	asked := []AgentStatus{{Username: "sec", Status: agentNeedsPerson, ApprovalID: "q1", Question: "May it?"}}
+ 	both := func(r *Requirement) {
+ 		r.Checks, r.Agents = []Check{{"ci", checkPending}}, []AgentStatus{{Username: "sec", Status: agentPending}}
+ 	}
+@@ -113,6 +122,10 @@ func TestNextMove_ListsWhatEachRequirementWaitsFor(t *testing.T) {
+ 		{"two rules that block", []Requirement{
+ 			unsatisfied("a", func(r *Requirement) { r.Block = true }), unsatisfied("b", func(r *Requirement) { r.Block = true })},
+ 			`{"who":"person","reasons":[{"kind":"blocked","who":"person","rule":"a"},{"kind":"blocked","who":"person","rule":"b"}]}`},
++		{"two rules that wait for the same question", []Requirement{
++			unsatisfied("a", func(r *Requirement) { r.Agents = asked }),
++			unsatisfied("b", func(r *Requirement) { r.Agents, r.Approvals.Approvers = asked, []string{"owner", "user:mel"} })},
++			`{"who":"person","reasons":[{"kind":"question","who":"person","agent":"sec","rules":["a","b"],"approvers":["owner","user:mel"],"approval_id":"q1","question":"May it?"}]}`},
+ 		{"two rules that name the same check and agent", []Requirement{unsatisfied("a", both), unsatisfied("b", both)},
+ 			`{"who":"runner","reasons":[{"kind":"check_pending","who":"runner","name":"ci","rules":["a","b"]},` +
+ 				`{"kind":"verdict","who":"reviewer","agent":"sec","rules":["a","b"]}]}`},
