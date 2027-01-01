@@ -3,7 +3,7 @@
   "spec_id": "72",
   "spec_name": "review_escalation",
   "schema_version": 3,
-  "updated_at": "2027-01-01T10:02:14Z",
+  "updated_at": "2027-01-01T10:05:32Z",
   "activation": {
     "profile": "full",
     "intent_hash": "bad13c2d037ae20ad83632ec69d910f4eed6bb6c296818bea8b6fcd2d50ad489",
@@ -869,7 +869,48 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "started_from": "9df51cfcfca3be6a60580b1b6dee868c5f132c2f",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestEscalation_AnAgentsQuestionHoldsAChangeUntilAPersonAnswersIt",
+              "passed": {
+                "at": "2027-01-01T10:05:28Z",
+                "tree": "30a3a166b22fcd8f4ad475b391f8836840b990de"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/escalation_test.go",
+              "red": "bf7bc4df977027cb898dec95a42c32b6b399300b569b5d79fdf0a6c01ff231e9"
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the integration task adds no behaviour: tasks 1 to 4, each seen failing first, deliver every step of the path",
+          "tests": [
+            {
+              "test": "./test/e2e:TestEscalation_AnAnsweredQuestionSurvivesARebase",
+              "passed": {
+                "at": "2027-01-01T10:05:28Z",
+                "tree": "30a3a166b22fcd8f4ad475b391f8836840b990de"
+              }
+            }
+          ],
+          "files": [
+            {
+              "path": "test/e2e/escalation_test.go",
+              "red": "bf7bc4df977027cb898dec95a42c32b6b399300b569b5d79fdf0a6c01ff231e9"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
