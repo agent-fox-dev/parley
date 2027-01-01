@@ -165,20 +165,64 @@ type reviewRequestItem struct {
 	recorded int64
 }
 
-// reviewRequestPosition is the place of an entry in the list's order: the
-// instant its current version was recorded, then its workspace and number.
-type reviewRequestPosition struct {
+// recordedPosition is the place of a change in a list that begins with the
+// one whose current version was recorded first: that instant, then its
+// workspace and number.
+type recordedPosition struct {
 	Recorded  int64  `json:"t"`
 	Workspace string `json:"w"`
 	Number    int64  `json:"n"`
 }
 
-func (i reviewRequestItem) position() reviewRequestPosition {
-	return reviewRequestPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
+func (i reviewRequestItem) position() recordedPosition {
+	return recordedPosition{Recorded: i.recorded, Workspace: i.Workspace, Number: i.Number}
 }
 
-func (p reviewRequestPosition) compare(o reviewRequestPosition) int {
+func (p recordedPosition) compare(o recordedPosition) int {
 	return cmp.Or(cmp.Compare(p.Recorded, o.Recorded), cmp.Compare(p.Workspace, o.Workspace), cmp.Compare(p.Number, o.Number))
+}
+
+// recordedAt is the instant the current version of the change ch, read
+// through q, was recorded.
+func (c *Component) recordedAt(ctx context.Context, q Querier, ch change.Change) (int64, error) {
+	v, found, err := c.deps.Changes.ReadVersion(ctx, q, ch.WorkspaceSlug, ch.Number, ch.Version)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
+	}
+	return v.CreatedAt.UnixNano(), nil
+}
+
+// recordedPage is the page a request asks for of a list in the order of
+// recordedPosition, and the place it goes on after, nil for the first.
+type recordedPage struct {
+	page  server.Page
+	after *recordedPosition
+}
+
+// readRecordedPage reads the page r asks for.
+func readRecordedPage(r *http.Request) (recordedPage, error) {
+	page, err := server.ReadPage(r)
+	if err != nil {
+		return recordedPage{}, err
+	}
+	var after recordedPosition
+	resumed, err := page.After(&after)
+	if err != nil || !resumed {
+		return recordedPage{page: page}, err
+	}
+	return recordedPage{page: page, after: &after}, nil
+}
+
+// writeRecordedPage answers the page of items, which are in no order.
+func writeRecordedPage[T interface{ position() recordedPosition }](w http.ResponseWriter, p recordedPage, items []T) error {
+	slices.SortFunc(items, func(a, b T) int { return a.position().compare(b.position()) })
+	if p.after != nil {
+		items = slices.DeleteFunc(items, func(i T) bool { return i.position().compare(*p.after) <= 0 })
+	}
+	return server.WritePage(w, p.page, items, func(i T) any { return i.position() })
 }
 
 // listReviewRequests answers GET /user/review-requests: a page of the
@@ -195,12 +239,7 @@ func (p reviewRequestPosition) compare(o reviewRequestPosition) int {
 // workspaces its binding covers. The page is read first, so a bad limit or
 // cursor is 400 whoever calls.
 func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) error {
-	page, err := server.ReadPage(r)
-	if err != nil {
-		return err
-	}
-	var after reviewRequestPosition
-	resumed, err := page.After(&after)
+	page, err := readRecordedPage(r)
 	if err != nil {
 		return err
 	}
@@ -210,11 +249,7 @@ func (c *Component) listReviewRequests(w http.ResponseWriter, r *http.Request) e
 			return err
 		}
 	}
-	slices.SortFunc(items, func(a, b reviewRequestItem) int { return a.position().compare(b.position()) })
-	if resumed {
-		items = slices.DeleteFunc(items, func(i reviewRequestItem) bool { return i.position().compare(after) <= 0 })
-	}
-	return server.WritePage(w, page, items, func(i reviewRequestItem) any { return i.position() })
+	return writeRecordedPage(w, page, items)
 }
 
 // waitingFor are the entries of the changes that wait for the agent, the
@@ -288,15 +323,12 @@ func (c *Component) waitingItem(ctx context.Context, q *sql.Tx, slug string, num
 	if i < 0 {
 		return reviewRequestItem{}, false, nil
 	}
-	v, found, err := c.deps.Changes.ReadVersion(ctx, q, slug, number, ch.Version)
+	recorded, err := c.recordedAt(ctx, q, ch)
 	if err != nil {
 		return reviewRequestItem{}, false, err
 	}
-	if !found {
-		return reviewRequestItem{}, false, fmt.Errorf("%s has no record of its current version %d", ch.Ref, ch.Version)
-	}
 	return reviewRequestItem{
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Version: ch.Version, HeadSHA: ch.HeadSHA,
-		Rules: waiting[i].Rules, recorded: v.CreatedAt.UnixNano(),
+		Rules: waiting[i].Rules, recorded: recorded,
 	}, true, nil
 }

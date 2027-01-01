@@ -316,17 +316,19 @@ func (k *counter) counts(ctx context.Context, v storedVerdict, approvers []strin
 	if v.Version != k.current || len(approvers) == 0 {
 		return false, nil
 	}
-	cv := v.counting()
+	cv, pool, err := k.known(ctx, v.counting())
+	return err == nil && counts(cv, approvers, pool, k.creators), err
+}
+
+// known is v with the kind of its user, and the pool of approvers as far as
+// it tells whether that user is among them.
+func (k *counter) known(ctx context.Context, v verdict) (verdict, approverPool, error) {
 	var err error
-	if cv.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
-		return false, err
+	if v.Agent, err = k.isAgent(ctx, v.UserID); err != nil {
+		return verdict{}, approverPool{}, err
 	}
 	member, err := k.isMember(ctx, v.UserID)
-	if err != nil {
-		return false, err
-	}
-	pool := approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}
-	return counts(cv, approvers, pool, k.creators), nil
+	return v, approverPool{Owner: k.owner, Members: map[string]bool{v.UserID: member}}, err
 }
 
 // decides reports whether an entry of r's agents takes its status from v:
