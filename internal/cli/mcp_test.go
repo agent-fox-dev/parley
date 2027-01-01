@@ -211,14 +211,14 @@ func TestMCPList_PrintsTheDefaultSelectionAsTools(t *testing.T) {
 	if got := toolNames(tools); !slices.Equal(got, want) {
 		t.Errorf("the default selection is\n%v\nwant the commands of %v and the reading ones of workspace, by name:\n%v", got, defaults, want)
 	}
-	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
+	for _, name := range []string{"change_land", "change_escalate", "change_review_requests", "change_verdicts", "change_review_stats", "obligation_list", "obligation_report", "obligation_answer", "obligation_confirm", "obligation_dismiss", "land_check", "land_checks", "land_health", "scm_commit", "fork_create", "activity", "inbox", "sandbox_exec", "workspace_get"} {
 		toolNamed(t, tools, name)
 	}
 	if slices.Contains(toolNames(tools), "workspace_delete") {
 		t.Error("the default selection holds workspace_delete")
 	}
-	if len(tools) > 85 {
-		t.Errorf("the default selection has %d tools, want at most 85", len(tools))
+	if len(tools) > 87 {
+		t.Errorf("the default selection has %d tools, want at most 87", len(tools))
 	}
 	if n := hub.requestCount(); n != 0 {
 		t.Errorf("mcp --list sent %d requests, want none", n)
@@ -436,7 +436,7 @@ func TestMCP_RefusesAGroupItDoesNotKnow(t *testing.T) {
 
 func TestMCPList_NarrowsTheSelectionToReadingCommandsWithReadOnly(t *testing.T) {
 	names := toolNames(mcpList(t, defaultOptions(), "--no-code-mode", "--read-only"))
-	for _, name := range []string{"change_show", "change_review_requests", "land_checks", "land_health", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
+	for _, name := range []string{"change_show", "change_review_requests", "change_verdicts", "change_review_stats", "land_checks", "land_health", "scm_log", "activity", "inbox", "workspace_get", "workspace_agent_list"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("--read-only does not serve %s", name)
 		}
@@ -1229,8 +1229,8 @@ func TestMCPList_ListsCodeModeAfterTheOtherTools(t *testing.T) {
 	if slices.Contains(toolNames(without), "code_mode") {
 		t.Error("--no-code-mode lists code_mode")
 	}
-	if len(tools) > 86 {
-		t.Errorf("the default selection has %d tools, want at most 85 and code_mode", len(tools))
+	if len(tools) > 88 {
+		t.Errorf("the default selection has %d tools, want at most 87 and code_mode", len(tools))
 	}
 }
 

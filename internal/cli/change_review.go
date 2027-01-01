@@ -14,6 +14,46 @@ import (
 // approvalsPath is the route of the verdicts of a change.
 const approvalsPath = changePath + "/approvals"
 
+// reviewerFlags are the flags with which a review agent says what it is,
+// each with the member of reviewer it is sent as.
+var reviewerFlags = []struct{ flag, member, usage string }{
+	{"reviewer-config", "config", "as an agent, the configuration you review with, such as the commit of your instructions"},
+	{"reviewer-model", "model", "as an agent, the model you review with"},
+	{"reviewer-url", "url", "as an agent, an http or https URL of this review's run"},
+}
+
+// addReviewerFlags adds reviewerFlags to the flags of a verdict.
+func addReviewerFlags(fs *pflag.FlagSet) {
+	for _, f := range reviewerFlags {
+		fs.String(f.flag, "", f.usage)
+	}
+}
+
+// addReviewer adds the body's reviewer, with a member for each of
+// reviewerFlags given, and none when none is.
+func addReviewer(fs *pflag.FlagSet, body map[string]any) {
+	said := map[string]string{}
+	for _, f := range reviewerFlags {
+		if fs.Changed(f.flag) {
+			said[f.member], _ = fs.GetString(f.flag)
+		}
+	}
+	if len(said) > 0 {
+		body["reviewer"] = said
+	}
+}
+
+// checkVerdict refuses what no verdict takes: a --version that is not a
+// positive integer, and one of reviewerFlags given empty.
+func checkVerdict(cmd *cobra.Command) error {
+	for _, f := range reviewerFlags {
+		if value, _ := cmd.Flags().GetString(f.flag); value == "" && cmd.Flags().Changed(f.flag) {
+			return usageError("%s takes --%s <text>, not an empty one", cmd.CommandPath(), f.flag)
+		}
+	}
+	return checkVersion(cmd)
+}
+
 // checkStatuses are the statuses parley change check --status takes, as
 // the hub reads them.
 var checkStatuses = []string{"pending", "passed", "failed"}
@@ -39,6 +79,7 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 			fs.String("version", "", versionUsage)
 			fs.String("comment", "", "a comment on the verdict")
 			fs.StringArray("answer", nil, "the id of a question an agent asked on the version, which the verdict answers: approve says yes; repeatable")
+			addReviewerFlags(fs)
 			if reject {
 				// It fails only for a flag the set does not hold, and the
 				// line above adds it.
@@ -55,11 +96,12 @@ func newChangeVerdictCommand(verdict, description string) *cobra.Command {
 			if fs.Changed("answer") {
 				body["answers"], _ = fs.GetStringArray("answer")
 			}
+			addReviewer(fs, body)
 			return sendWith(c, nil, body)
 		},
 	})
 	return checkFlags(withNumbers(cmd, true), func(cmd *cobra.Command) error {
-		if err := checkVersion(cmd); err != nil {
+		if err := checkVerdict(cmd); err != nil {
 			return err
 		}
 		// GetStringArray reads the values back from their text, which loses a
@@ -91,12 +133,14 @@ func newChangeEscalateCommand() *cobra.Command {
 			_ = cobra.MarkFlagRequired(fs, "question")
 			fs.String("comment", "", "what the person should know to answer")
 			fs.String("version", "", versionUsage)
+			addReviewerFlags(fs)
 		},
 		Run: func(c *call) error {
 			fs := c.cmd.Flags()
 			body := map[string]any{"verdict": "needs_person"}
 			body["question"], _ = fs.GetString("question")
 			addVersion(fs, body)
+			addReviewer(fs, body)
 			if fs.Changed("comment") {
 				body["comment"], _ = fs.GetString("comment")
 			}
@@ -104,7 +148,7 @@ func newChangeEscalateCommand() *cobra.Command {
 		},
 	})
 	return checkFlags(withNumbers(cmd, true), func(cmd *cobra.Command) error {
-		if err := checkVersion(cmd); err != nil {
+		if err := checkVerdict(cmd); err != nil {
 			return err
 		}
 		if q, _ := cmd.Flags().GetString("question"); strings.ContainsAny(q, "\n\v\f\r\u0085\u2028\u2029") || !strings.HasSuffix(q, "?") {
@@ -175,6 +219,54 @@ func newChangeReviewRequestsCommand() *cobra.Command {
 			Path:        "/user/review-requests",
 		},
 		query: []queryFlag{limitFlag, cursorFlag},
+	}.build()
+}
+
+// The values --verdict and --outcome of parley change verdicts take, as the
+// hub reads them.
+var (
+	verdicts        = []string{"approve", "reject", "needs_person"}
+	verdictOutcomes = []string{"upheld", "overruled", "reverted", "answered", "superseded", "open"}
+)
+
+// The filters parley change verdicts and review-stats share.
+var (
+	verdictAgentFlag = queryFlag{name: "agent", param: "agent", usage: "only the verdicts of the agent with this username"}
+	verdictSinceFlag = queryFlag{name: "since", param: "since", usage: "only the verdicts given at or after this RFC 3339 time"}
+)
+
+// newChangeVerdictsCommand builds parley change verdicts: what the agents
+// said in a workspace and what became of it.
+func newChangeVerdictsCommand() *cobra.Command {
+	return scmRead{
+		command: command{
+			Name:        "verdicts",
+			Description: "List the verdicts the review agents gave in a workspace, newest first, each with what became of it and who overruled it",
+			Path:        "/workspaces/:slug/verdicts",
+			Args:        []argSpec{slugArg},
+		},
+		query: []queryFlag{
+			verdictAgentFlag,
+			{name: "verdict", param: "verdict", kind: listFlag, oneOf: verdicts, usage: "only this verdict: " + strings.Join(verdicts, ", ") + "; repeatable"},
+			{name: "outcome", param: "outcome", kind: listFlag, oneOf: verdictOutcomes, usage: "only the verdicts with this outcome: " + strings.Join(verdictOutcomes, ", ") + "; repeatable"},
+			{name: "config", param: "config", usage: "only the verdicts given with this configuration"},
+			{name: "model", param: "model", usage: "only the verdicts given with this model"},
+			verdictSinceFlag, limitFlag, cursorFlag,
+		},
+	}.build()
+}
+
+// newChangeReviewStatsCommand builds parley change review-stats: the counts
+// of those verdicts per agent, configuration and model.
+func newChangeReviewStatsCommand() *cobra.Command {
+	return scmRead{
+		command: command{
+			Name:        "review-stats",
+			Description: "Count the verdicts of the review agents of a workspace and what became of them, per agent, configuration and model",
+			Path:        "/workspaces/:slug/review-stats",
+			Args:        []argSpec{slugArg},
+		},
+		query: []queryFlag{verdictAgentFlag, verdictSinceFlag, limitFlag, cursorFlag},
 	}.build()
 }
 
