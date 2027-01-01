@@ -22,6 +22,21 @@ out `restack` would hide that the change is not built on what it sits on,
 and leaving out `land` that it can land. `who` is then `author`, by the
 order of the parties.
 
+## A change on an abandoned one
+
+REQ-1.5 speaks of draft and open changes below. A change restored without
+the abandoned one it sits on has none, and REQ-1.6 would answer `land`,
+which the hub refuses. The code answers `cannot_land` with the cause
+`below_abandoned`, addressed to the author, who can restore the change
+below or move this one.
+
+## Who is told to land a stack
+
+REQ-3.2 and REQ-3.5 address `land` by `land.by_author` alone. A land of a
+change on others lands those too, and the lands then ask that every one be
+the caller's. The inbox follows that rule: `land` goes to the author when
+they may land all of it, and else to the owner.
+
 ## Requirements stored before `approvals.rejected`
 
 A landing stored by an older hub does not say that a rejection is

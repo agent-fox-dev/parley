@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -228,11 +229,15 @@ func (i inboxReader) item(ctx context.Context, slug string, number int64) (inbox
 		Workspace: ch.WorkspaceSlug, Number: ch.Number, Ref: ch.Ref, Title: ch.Title, Version: ch.Version, HeadSHA: ch.HeadSHA,
 		Author: ch.Author, SessionID: ch.SessionID, As: []string{}, Who: ch.Next.Who,
 	}
+	authorLands, err := i.authorLands(ctx, ch)
+	if err != nil {
+		return inboxItem{}, false, err
+	}
 	as := map[string]bool{}
 	for _, reason := range ch.Next.Reasons {
 		kept := false
 		for _, role := range i.query.roles {
-			addressed, err := i.addressed(ctx, ch, reason, role)
+			addressed, err := i.addressed(ctx, ch, authorLands, reason, role)
 			if err != nil {
 				return inboxItem{}, false, err
 			}
@@ -257,13 +262,39 @@ func (i inboxReader) item(ctx context.Context, slug string, number int64) (inbox
 	return item, err == nil, err
 }
 
-// addressed reports whether the reason of the change ch is addressed to the
-// user in role.
-func (i inboxReader) addressed(ctx context.Context, ch change.Change, reason change.Reason, role string) (bool, error) {
+// authorLands reports whether the author of ch may land it with what has to
+// land below it, by the rule of the lands: while land.by_author is on, when
+// every one of those changes is theirs. Otherwise the land is the owner's.
+func (i inboxReader) authorLands(ctx context.Context, ch change.Change) (bool, error) {
+	if !i.byAuthor || ch.Author.ActorID == nil {
+		return false, nil
+	}
+	seen := map[int64]bool{ch.Number: true}
+	for link := ch.DependsOn; link != nil && !seen[*link]; {
+		seen[*link] = true
+		below, err := i.c.deps.Changes.ReadChange(ctx, i.q, ch.WorkspaceSlug, *link)
+		switch {
+		case errors.Is(err, change.ErrChangeNotFound):
+			return true, nil
+		case err != nil:
+			return false, err
+		case below.State == change.StateLanded:
+			return true, nil
+		case below.Author.ActorID == nil || *below.Author.ActorID != *ch.Author.ActorID:
+			return false, nil
+		}
+		link = below.DependsOn
+	}
+	return true, nil
+}
+
+// addressed reports whether the reason of the change ch, which its author
+// may land or not, is addressed to the user in role.
+func (i inboxReader) addressed(ctx context.Context, ch change.Change, authorLands bool, reason change.Reason, role string) (bool, error) {
 	switch role {
 	case roleAuthor:
 		return ch.Author.ActorID != nil && *ch.Author.ActorID == i.user.ID &&
-			(reason.Who == change.WhoAuthor || reason.Kind == reasonLand && (i.owns || i.byAuthor)), nil
+			(reason.Who == change.WhoAuthor || reason.Kind == reasonLand && (i.owns || authorLands)), nil
 	case roleReviewer:
 		return i.assigned && reason.Kind == reasonVerdict && reason.Agent == i.user.Username, nil
 	case roleApprover:
@@ -272,7 +303,7 @@ func (i inboxReader) addressed(ctx context.Context, ch change.Change, reason cha
 		}
 		return i.owesApproval(ctx, ch, reason.Approvers)
 	case roleOwner:
-		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonLand && !i.byAuthor), nil
+		return i.owns && (reason.Kind == reasonBlocked || reason.Kind == reasonLand && !authorLands), nil
 	}
 	return false, nil
 }

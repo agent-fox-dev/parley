@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/change"
+	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
 	"github.com/agent-fox-dev/parley/internal/identity"
 )
 
@@ -95,6 +96,16 @@ func (w *world) byMel(in *change.OpenInput) {
 	in.Caller = change.Caller{UserID: w.mel, Username: "mel", Credential: change.Credential{Type: change.CredentialAPIKey, ID: "k2"}}
 }
 
+// openOn opens mel's change from a branch of their task fork of api, made on
+// the commit head of the change below, and returns its number.
+func (w *world) openOn(t *testing.T, branch, head string, below int64) int64 {
+	t.Helper()
+	fork := w.workspaces.RepoPath("api--m1")
+	gitrepotest.Git(t, fork, "fetch", "-q", w.api, "+refs/heads/*:refs/parent/*")
+	commit(t, fork, branch, head, map[string]string{branch + "/a.txt": branch + "\n"})
+	return w.open(t, "api", branch, w.byMel, func(in *change.OpenInput) { in.DependsOn = &below }).Number
+}
+
 // openChecked opens a change of api that adds the file path, from a branch
 // of its name, and waits until its mergeability is known.
 func (w *world) openChecked(t *testing.T, path string, adjust ...func(*change.OpenInput)) int64 {
@@ -158,6 +169,24 @@ func TestInbox_AddressesEachReasonToWhoCanActOnIt(t *testing.T) {
 		t.Fatalf("archive api = %d %s, want 200", status, body)
 	}
 	w.wantInbox(t, "once the workspace is archived", w.danaKey, "", map[int64]string{})
+}
+
+func TestInbox_AddressesTheLandOfAStackToWhoMayLandAllOfIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	head := commit(t, w.api, "danas", w.base, map[string]string{"danas": "1\n"})
+	danas := w.open(t, "api", "danas").Number
+	mixed := w.openOn(t, "mixed", head, danas)
+	head = commit(t, w.workspaces.RepoPath("api--m1"), "mels", w.base, map[string]string{"mels": "1\n"})
+	mels := w.open(t, "api", "mels", w.byMel).Number
+	onMels := w.openOn(t, "on-mels", head, mels)
+	for _, n := range []int64{danas, mixed, mels, onMels} {
+		w.checked(t, "api", n)
+	}
+	w.wantInbox(t, "for the author of a change on another's", w.melKey, "", map[int64]string{
+		mels: "api author now land", onMels: "api author now land"})
+	w.wantInbox(t, "for the owner", w.danaKey, "", map[int64]string{
+		danas: "api author now land", mixed: "api owner now land"})
 }
 
 func TestInbox_ShowsTheChangeWithItsReasons(t *testing.T) {

@@ -8,13 +8,12 @@ import (
 )
 
 // standing is what the next move of a draft or open change is derived from:
-// the change as it is stored, the requirements of its landing, and the
-// number of the lowest change below it in its stack that cannot land, nil
-// for none.
+// the change as it is stored, the requirements of its landing, and what is
+// below it in its stack.
 type standing struct {
 	change change.Change
 	reqs   []Requirement
-	below  *int64
+	below  change.Below
 }
 
 // reasonKind is a kind of reason a change waits for: its name, the party it
@@ -24,6 +23,10 @@ type reasonKind struct {
 	kind, who string
 	of        func(standing) []change.Reason
 }
+
+// causeBelowAbandoned is the cause of a cannot_land that the change's stack
+// gives and not its landing.
+const causeBelowAbandoned = "below_abandoned"
 
 // The kinds of a reason the inbox addresses by more than their party.
 const (
@@ -42,6 +45,11 @@ var reasonKinds = []reasonKind{
 		// A draft is blocked for being one, which is a reason of its own.
 		if cause := s.change.Landing.Reason; cause != nil && *cause != reasonDraft {
 			return []change.Reason{{Cause: *cause}}
+		}
+		// Nothing lands on an abandoned change until its author restores it
+		// or moves this one off it, which no other reason would tell.
+		if s.below.Abandoned != nil {
+			return []change.Reason{{Cause: causeBelowAbandoned, Number: *s.below.Abandoned}}
 		}
 		return nil
 	}},
@@ -89,10 +97,10 @@ var reasonKinds = []reasonKind{
 	{"mergeability", change.WhoHub, when(func(s standing) bool { return s.change.Mergeable == change.MergeableUnknown })},
 	{"restacking", change.WhoHub, when(func(s standing) bool { return s.change.NeedsRestack && s.change.RestackReason == nil })},
 	{"below", change.WhoHub, func(s standing) []change.Reason {
-		if s.below == nil {
+		if s.below.Held == nil {
 			return nil
 		}
-		return []change.Reason{{Number: *s.below}}
+		return []change.Reason{{Number: *s.below.Held}}
 	}},
 	{"auto_land", change.WhoHub, when(func(s standing) bool { return s.lands() && s.change.AutoLand })},
 	{reasonLand, change.WhoReady, when(func(s standing) bool { return s.lands() && !s.change.AutoLand })},
@@ -100,19 +108,18 @@ var reasonKinds = []reasonKind{
 
 // lands reports whether nothing keeps the change from landing, the changes
 // below it included.
-func (s standing) lands() bool { return s.change.Landable() && s.below == nil }
+func (s standing) lands() bool { return s.change.Landable() && s.below == (change.Below{}) }
 
 // NextMove is the next move of the change ch, for the change component
 // (change.NextMover). It is derived from what ch holds and reads nothing.
-func (c *Component) NextMove(_ context.Context, _ change.Querier, ch change.Change, below *int64) (*change.NextMove, error) {
+func (c *Component) NextMove(_ context.Context, _ change.Querier, ch change.Change, below change.Below) (*change.NextMove, error) {
 	return nextMove(ch, below)
 }
 
 // nextMove derives who has to act next on the draft or open change ch and
-// why, from its stored members and below, the number of the lowest change
-// below it that cannot land. A draft lists only what is its author's:
+// why, from its stored members and what is below it. A draft lists only what is its author's:
 // nobody else is asked about a draft.
-func nextMove(ch change.Change, below *int64) (*change.NextMove, error) {
+func nextMove(ch change.Change, below change.Below) (*change.NextMove, error) {
 	reqs, err := requirementsOf(ch.Landing)
 	if err != nil {
 		return nil, err

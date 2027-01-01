@@ -69,6 +69,57 @@ func TestNext_NamesTheLowestChangeBelowThatCannotLand(t *testing.T) {
 	w.wantNextOf(t, stack[2], "ready", "land")
 }
 
+func TestNext_AsksTheAuthorOfAChangeOnAnAbandonedOneToMoveIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first := commit(t, w.api, "one", w.base, map[string]string{"one/a.txt": "one\n"})
+	one := w.open(t, "api", "one").Number
+	commit(t, w.api, "two", first, map[string]string{"two/a.txt": "two\n"})
+	two := w.open(t, "api", "two").Number
+	for _, n := range []int64{one, two} {
+		w.checked(t, "api", n)
+	}
+	send := func(path string, body any) {
+		t.Helper()
+		if r := w.send(t, http.MethodPost, path, w.danaKey, body, nil); r.status != http.StatusOK {
+			t.Fatalf("POST %s = %d %s, want 200", path, r.status, r.body)
+		}
+	}
+	send(changePath("api", one)+"/abandon", map[string]any{"dependants": "abandon"})
+	send(changePath("api", two)+"/restore", nil)
+	w.checked(t, "api", two)
+
+	if status, body := w.land(t, "api", two, w.danaKey, nil); status != http.StatusConflict {
+		t.Fatalf("land on an abandoned change = %d %v, want 409", status, body)
+	}
+	want := map[string]any{"who": "author", "reasons": []any{
+		map[string]any{"kind": "cannot_land", "who": "author", "cause": "below_abandoned", "number": float64(one)}}}
+	if next := w.answered(t, "api", two)["next"]; !reflect.DeepEqual(next, want) {
+		t.Errorf("next of the change on it = %v, want %v", next, want)
+	}
+}
+
+func TestNext_TellsATokenBoundToAForkNoNumberOfAnotherSource(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.putPolicy(t, `{"rules": [{"name": "one", "paths": ["one/**"], "require": {"approvals": 1}}]}`)
+	first := commit(t, w.api, "one", w.base, map[string]string{"one/a.txt": "one\n"})
+	one := w.open(t, "api", "one").Number
+	two := w.openOn(t, "two", first, one)
+	w.checked(t, "api", two)
+	for credential, number := range map[string]any{w.melKey: float64(one), w.melM1: nil} {
+		r := w.get(t, changePath("api", two), credential)
+		next, _ := r.json["next"].(map[string]any)
+		reasons, _ := next["reasons"].([]any)
+		if r.status != http.StatusOK || len(reasons) != 1 {
+			t.Fatalf("GET = %d %s, want the change with one reason", r.status, r.body)
+		}
+		if reason := reasons[0].(map[string]any); reason["kind"] != "below" || reason["number"] != number {
+			t.Errorf("the reason is %v, want below with the number %v", reason, number)
+		}
+	}
+}
+
 func TestNext_IsNullOfAClosedChange(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -198,6 +249,27 @@ func TestChangeList_KeepsTheChangesThatWaitForAParty(t *testing.T) {
 				t.Errorf("pages = %v, want %v", pages, tc.pages)
 			}
 		})
+	}
+
+	// Without sort the change updated last comes first, and a page goes on
+	// where the one before it ended.
+	var updated []float64
+	for cursor := ""; len(updated) <= len(person); {
+		r := w.get(t, "/api/v1/workspaces/api/changes?next=person&limit=1"+cursor, w.danaKey)
+		items, _ := r.json["items"].([]any)
+		if r.status != http.StatusOK || len(items) != 1 {
+			t.Fatalf("list = %d %s, want a page of one change", r.status, r.body)
+		}
+		updated = append(updated, items[0].(map[string]any)["number"].(float64))
+		next, _ := r.json["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = "&cursor=" + url.QueryEscape(next)
+	}
+	got := slices.Sorted(slices.Values(updated))
+	if want := append(slices.Clone(person), float64(s2)); !slices.Equal(got, want) {
+		t.Errorf("the pages by update hold %v, want %v each once", updated, want)
 	}
 
 	r := w.get(t, "/api/v1/workspaces/api/changes?next=author&next=nobody", w.danaKey)

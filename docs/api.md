@@ -1450,10 +1450,10 @@ A reason is addressed to you in these roles:
 
 | Role | Reasons |
 |---|---|
-| `author` | of a change you opened: every reason with `who` `author`, and `land` when you own the workspace or its setting `land.by_author` is on |
+| `author` | of a change you opened: every reason with `who` `author`, and `land` when you own the workspace, or its setting `land.by_author` is on and every change that has to land below it is yours too |
 | `reviewer` | `verdict` naming you, an agent assigned to the workspace |
 | `approver` | `approval` when you are a person among the rule's `approvers` and have not approved the current version |
-| `owner` | in a workspace you own: `blocked`, and `land` while `land.by_author` is off |
+| `owner` | in a workspace you own: `blocked`, and `land` when the change's author may not land it |
 
 | Parameter | Effect |
 |---|---|
@@ -4593,7 +4593,7 @@ open change always has at least one reason.
 | `kind` | `who` | When | Further members |
 |---|---|---|---|
 | `draft` | `author` | the change is a draft | |
-| `cannot_land` | `author` | the landing is blocked for a structural `reason` | `cause`: that reason, `nothing_to_land`, `target_not_found`, `merge_commits` or `unrelated_history` |
+| `cannot_land` | `author` | the landing is blocked for a structural `reason`, or a change below it in its [stack](#stacks) was abandoned | `cause`: that reason, `nothing_to_land`, `target_not_found`, `merge_commits` or `unrelated_history`, or `below_abandoned` with the change's `number`: restore that change, or set this one's `depends_on` |
 | `conflict` | `author` | `mergeable` is `conflict` | |
 | `restack` | `author` | the change needs a restack the hub does not do by itself | `cause`: the `restack_reason` |
 | `check_failed` | `author` | a required check failed | `name`, `rules` |
@@ -4604,8 +4604,8 @@ open change always has at least one reason.
 | `approval` | `person` | a requirement counts fewer approvals than it needs | `rule`, `missing`, `approvers` |
 | `blocked` | `person` | a rule with `block` governs the change | `rule` |
 | `mergeability` | `hub` | `mergeable` is `unknown` | |
-| `restacking` | `hub` | the change waits for the hub's restack | |
-| `below` | `hub` | a change below it in its [stack](#stacks) is not landable | `number`: the lowest such change |
+| `restacking` | `hub` | `needs_restack` is true and names no `restack_reason`. The hub names one whenever it sets the flag today | |
+| `below` | `hub` | a change below it in its [stack](#stacks) is not landable | `number`: the lowest such change, left out for a token bound to a task fork that the change does not come from |
 | `auto_land` | `hub` | the change is landable and `auto_land` is on | |
 | `land` | `ready` | the change is landable and `auto_land` is off | |
 

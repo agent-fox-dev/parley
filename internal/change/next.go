@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/agent-fox-dev/parley/internal/access"
 	"github.com/agent-fox-dev/parley/internal/store"
 )
 
@@ -48,12 +50,17 @@ type Reason struct {
 	Number    int64    `json:"number,omitempty"`
 }
 
+// Below is what the changes under a change in its stack do to its land, each
+// nil for none: Held is the number of the lowest draft or open one that
+// cannot land, and Abandoned that of the lowest abandoned one, on which
+// nothing lands. A number is 0 for a change the caller may not see.
+type Below struct{ Held, Abandoned *int64 }
+
 // NextMover derives the next move of the draft or open change ch, as it was
-// read through q; below is the number of the lowest draft or open change
-// under it in its stack that cannot land, nil for none. The policy is one.
+// read through q, with what is below it in its stack. The policy is one.
 // Without one next is null.
 type NextMover interface {
-	NextMove(ctx context.Context, q Querier, ch Change, below *int64) (*NextMove, error)
+	NextMove(ctx context.Context, q Querier, ch Change, below Below) (*NextMove, error)
 }
 
 // RegisterNextMover makes m derive the next move of the changes; nil removes
@@ -74,7 +81,7 @@ func (c *Component) WithNext(ctx context.Context, q Querier, ch Change) (Change,
 		return ch, nil
 	}
 	q = c.querier(q)
-	below, err := lowestHeldBelow(ctx, q, ch)
+	below, err := readBelow(ctx, q, ch)
 	if err != nil {
 		return Change{}, err
 	}
@@ -98,11 +105,14 @@ func (c *Component) answered(ctx context.Context, read func(q Querier) (Change, 
 	return ch, err
 }
 
-// lowestHeldBelow is the number of the lowest draft or open change below ch
-// in its stack that is not landable, nil when there is none. It follows the
-// links through closed changes too, which hold nothing back themselves.
-func lowestHeldBelow(ctx context.Context, q Querier, ch Change) (*int64, error) {
-	var lowest *int64
+// readBelow reads what is below ch in its stack, down to the first change
+// that landed, as a land of the stack collects it. A token bound to a fork
+// is told no number of a change from another source, which the stack route
+// leaves out for it too.
+func readBelow(ctx context.Context, q Querier, ch Change) (Below, error) {
+	var out Below
+	// The token's binding is attached to the request's context.
+	fork, confined := access.ConfinedFork((&http.Request{}).WithContext(ctx))
 	// A cycle, which the stack linker never stores, ends the walk where it
 	// would repeat a change.
 	seen := map[int64]bool{ch.Number: true}
@@ -110,19 +120,27 @@ func lowestHeldBelow(ctx context.Context, q Querier, ch Change) (*int64, error) 
 		number := *link
 		seen[number] = true
 		var below Change
-		err := q.QueryRowContext(ctx, `SELECT depends_on, state, mergeable, json_extract(landing, '$.status')
+		err := q.QueryRowContext(ctx, `SELECT depends_on, state, mergeable, json_extract(landing, '$.status'), source_workspace
 FROM changes WHERE workspace_slug = ? AND number = ?`, ch.WorkspaceSlug, number).
-			Scan(&below.DependsOn, &below.State, &below.Mergeable, &below.Landing.Status)
+			Scan(&below.DependsOn, &below.State, &below.Mergeable, &below.Landing.Status, &below.Source.WorkspaceSlug)
 		if errors.Is(err, sql.ErrNoRows) {
-			return lowest, nil
+			return out, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read the stack below %s: %w", ch.Ref, err)
+			return Below{}, fmt.Errorf("read the stack below %s: %w", ch.Ref, err)
 		}
-		if active(below) && !below.Landable() {
-			lowest = &number
+		if confined && below.Source.WorkspaceSlug != fork {
+			number = 0
+		}
+		switch {
+		case below.State == StateLanded:
+			return out, nil
+		case below.State == StateAbandoned:
+			out.Abandoned = &number
+		case !below.Landable():
+			out.Held = &number
 		}
 		link = below.DependsOn
 	}
-	return lowest, nil
+	return out, nil
 }

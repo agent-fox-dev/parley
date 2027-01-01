@@ -38,11 +38,11 @@ func unsatisfied(rule string, edit func(*Requirement)) Requirement {
 // below (0 for none), is want as JSON.
 func wantNext(t *testing.T, ch change.Change, below int64, want string) {
 	t.Helper()
-	var lowest *int64
+	var under change.Below
 	if below != 0 {
-		lowest = &below
+		under.Held = &below
 	}
-	next, err := nextMove(ch, lowest)
+	next, err := nextMove(ch, under)
 	if err != nil {
 		t.Fatal(err)
 	}
