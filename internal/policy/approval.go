@@ -20,12 +20,16 @@ import (
 const (
 	verdictApprove = "approve"
 	verdictReject  = "reject"
+	// verdictNeedsPerson is an agent's: it asks a person a question and
+	// neither approves nor rejects.
+	verdictNeedsPerson = "needs_person"
 )
 
 // storedVerdict is a verdict as the store keeps it: on version Version of
 // the change Number of Workspace, by the user with the username stored on
 // it and the credential it was given with. CarriedFrom is the version a
 // copy was carried from, nil for a verdict given on its own version.
+// Question is what a needs_person verdict asks, nil for the others.
 type storedVerdict struct {
 	ID          string
 	Workspace   string
@@ -38,6 +42,7 @@ type storedVerdict struct {
 	Comment     string
 	CarriedFrom *int64
 	CreatedAt   time.Time
+	Question    *string
 }
 
 // counting is what the counting rule knows of the verdict, but for the
@@ -48,7 +53,7 @@ func (v storedVerdict) counting() verdict {
 
 // approval is a verdict as the routes answer it: by is the credential's
 // type with its user, and counts_for the rules of the requirements it
-// counts toward, never null.
+// counts toward, never null. Question is null but for needs_person.
 type approval struct {
 	ID          string       `json:"id"`
 	Change      int64        `json:"change"`
@@ -59,6 +64,8 @@ type approval struct {
 	CountsFor   []string     `json:"counts_for"`
 	CarriedFrom *int64       `json:"carried_from"`
 	CreatedAt   timefmt.Time `json:"created_at"`
+	Question    *string      `json:"question"`
+	Answers     []string     `json:"answers"`
 }
 
 // approvalOf is v as the routes answer it, counting toward the rules
@@ -71,6 +78,7 @@ func approvalOf(v storedVerdict, countsFor []string) approval {
 		ID: v.ID, Change: v.Number, Version: v.Version, Verdict: v.Verdict, Comment: v.Comment,
 		By:        Writer{ActorType: v.Credential.Type, ActorID: new(v.UserID), Username: new(v.Username)},
 		CountsFor: countsFor, CarriedFrom: v.CarriedFrom, CreatedAt: timefmt.Time(v.CreatedAt),
+		Question: v.Question, Answers: []string{},
 	}
 }
 
@@ -95,16 +103,16 @@ WHERE workspace_slug = ? AND number = ? AND version = ? AND user_id = ?`, v.Work
 // insertVerdict stores v in tx.
 func insertVerdict(ctx context.Context, tx *sql.Tx, v storedVerdict) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO change_approvals
-(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(id, workspace_slug, number, version, user_id, username, credential_type, credential_id, verdict, comment, carried_from, created_at, question)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID, v.Workspace, v.Number, v.Version, v.UserID, v.Username, v.Credential.Type, v.Credential.ID,
-		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano())
+		v.Verdict, v.Comment, v.CarriedFrom, v.CreatedAt.UnixNano(), v.Question)
 	return err
 }
 
 // verdictColumns are the columns scanVerdict reads, in its order.
 const verdictColumns = `id, workspace_slug, number, version, user_id, username, credential_type, credential_id,
-verdict, comment, carried_from, created_at`
+verdict, comment, carried_from, created_at, question`
 
 // verdictSeconds is created_at, stored in nanoseconds, at the resolution
 // the approval object shows it, so that the list's order is the order of
@@ -183,7 +191,7 @@ func scanVerdict(row interface{ Scan(...any) error }) (storedVerdict, error) {
 		created int64
 	)
 	if err := row.Scan(&v.ID, &v.Workspace, &v.Number, &v.Version, &v.UserID, &v.Username, &v.Credential.Type,
-		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created); err != nil {
+		&v.Credential.ID, &v.Verdict, &v.Comment, &v.CarriedFrom, &created, &v.Question); err != nil {
 		return storedVerdict{}, err
 	}
 	v.CreatedAt = time.Unix(0, created).UTC()

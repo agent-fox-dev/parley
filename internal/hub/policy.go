@@ -47,6 +47,7 @@ func composePolicy(c *Composition) {
 	c.AddSchemaStep(policy.SchemaStep)
 	c.AddSchemaStep(policy.ReviewStep)
 	c.AddSchemaStep(policy.ReviewRequestsStep)
+	c.AddSchemaStep(policy.EscalationStep)
 	comp.RegisterEvidence(comp.Facts())
 	for _, r := range comp.Routes() {
 		c.AddRoute(r)

@@ -545,6 +545,7 @@ func TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack(t *testing.T) {
 	writer := &downWriter{}
 	w := newWorld(t, func(d *policy.Deps) { writer.EventWriter, d.Events = d.Events, writer })
 	w.putPolicy(t, `{"default": {"approvals": 1, "approvers": ["owner"], "checks": ["test"]}}`)
+	_, sec := w.agent(t, w.dana, "sec")
 	n := w.openPushed(t, "work").number
 	approved := w.give(t, n, w.danaKey, approves)["id"].(string)
 	w.report(t, n, "test", map[string]any{"status": "passed"})
@@ -594,6 +595,7 @@ func TestEvidenceWrites_AFailingPartRollsTheWholeWriteBack(t *testing.T) {
 		send  func(t *testing.T) answer
 	}{
 		{"record a verdict", true, func(t *testing.T) answer { return w.postVerdict(t, n, w.danaKey, rejects) }},
+		{"record a question", true, func(t *testing.T) answer { return w.postVerdict(t, n, sec, asks("May it?")) }},
 		{"withdraw a verdict", false, func(t *testing.T) answer { return w.withdraw(t, n, approved, w.danaKey) }},
 		{"report a check", true, func(t *testing.T) answer {
 			return w.putCheck(t, n, "test", w.danaKey, map[string]any{"status": "failed"})

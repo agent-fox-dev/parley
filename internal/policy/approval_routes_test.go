@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -32,10 +33,10 @@ const (
 // wholeSecondsUTC is a time as the routes write it.
 var wholeSecondsUTC = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
 
-// verdictEvents are the approve and reject events after seq.
+// verdictEvents are the events of the verdicts after seq, by type.
 func (w *world) verdictEvents(t *testing.T, seq int64) []event.Record {
 	t.Helper()
-	return append(w.eventsAfter(t, seq, eventApprove), w.eventsAfter(t, seq, eventReject)...)
+	return slices.Concat(w.eventsAfter(t, seq, eventApprove), w.eventsAfter(t, seq, eventReject), w.eventsAfter(t, seq, eventNeedsPerson))
 }
 
 func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
@@ -87,7 +88,7 @@ func TestPostApproval_StoresTheVerdictOnTheNamedOrCurrentVersion(t *testing.T) {
 					want := map[string]any{
 						"change": float64(ch.number), "version": 1.0, "verdict": b.body["verdict"], "comment": comment,
 						"by":           map[string]any{"actor_type": c.actorType, "actor_id": c.id, "username": c.username},
-						"carried_from": nil,
+						"carried_from": nil, "question": nil, "answers": []any{},
 					}
 					for k, v := range want {
 						if !reflect.DeepEqual(a[k], v) {
@@ -148,6 +149,7 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 	forked := w.openTouching(t, "forked", "f.txt", func(in *change.OpenInput) { in.SourceWorkspace = "api--f1" })
 	melNoScope := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:read", "changes:write"}})
 	boundToFork := w.IssuePAT(t, identity.PATSpec{UserID: w.dana, Permissions: []string{"changes:approve"}, Workspace: "api--f1"})
+	_, sec := w.agent(t, w.dana, "sec")
 	approve := map[string]any{"verdict": "approve"}
 	path := func(slug, number string) string {
 		return "/api/v1/workspaces/" + slug + "/changes/" + number + "/approvals"
@@ -185,6 +187,13 @@ func TestPostApproval_RefusesAndStoresNothing(t *testing.T) {
 		{"number 0", path("api", "0"), w.danaKey, approve, http.StatusNotFound, "change_not_found"},
 		{"unknown change with an invalid body", path("api", "99"), w.danaKey, map[string]any{"verdict": "maybe"}, http.StatusNotFound, "change_not_found"},
 		{"version the change does not have", at1, w.danaKey, map[string]any{"verdict": "approve", "version": 7}, http.StatusNotFound, "not_found"},
+
+		{"question with the admin token", at1, w.Token, asks("May it?"), http.StatusForbidden, "forbidden"},
+		{"question with a PAT without changes:approve", at1, melNoScope, asks("May it?"), http.StatusForbidden, "insufficient_scope"},
+		{"question of an outsider", at1, w.ozKey, asks("May it?"), http.StatusNotFound, "not_found"},
+		{"question on an unknown change", path("api", "99"), sec, asks("May it?"), http.StatusNotFound, "change_not_found"},
+		{"question on a version the change does not have", at1, sec,
+			map[string]any{"verdict": "needs_person", "question": "May it?", "version": 7}, http.StatusNotFound, "not_found"},
 	}
 	if n != 1 {
 		t.Fatalf("the change is number %d, want 1", n)
@@ -249,7 +258,7 @@ WHERE workspace_slug = ? AND number = ? AND version = ? AND name = ?`, *in.Works
 		p.results = append(p.results, [2]any{status, updated / 1e9})
 		p.mu.Unlock()
 	}
-	if in.Type == eventApprove || in.Type == eventReject {
+	if in.Type == eventApprove || in.Type == eventReject || in.Type == eventNeedsPerson {
 		raw, err := json.Marshal(in.Metadata)
 		if err != nil {
 			return event.Record{}, err
@@ -280,17 +289,26 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 	})
 	n := w.openPushed(t, "work").number
 	melPAT := w.IssuePAT(t, identity.PATSpec{UserID: w.mel, Permissions: []string{"changes:approve"}})
+	secID, sec := w.agent(t, w.dana, "sec")
+	answers := map[string]any{"answers": []any{}}
 	cases := []struct {
-		name, credential, verdict, eventType, actorType, actorID string
+		name, credential string
+		body             map[string]any
+		eventType        string
+		actorType        string
+		actorID          string
+		// more is the metadata besides that of every verdict.
+		more map[string]any
 	}{
-		{"approve by dana's API key", w.danaKey, "approve", eventApprove, "api_key", w.dana},
-		{"reject by mel's PAT", melPAT, "reject", eventReject, "pat", w.mel},
-		{"replacement by dana", w.danaKey, "reject", eventReject, "api_key", w.dana},
+		{"approve by dana's API key", w.danaKey, approves, eventApprove, "api_key", w.dana, answers},
+		{"reject by mel's PAT", melPAT, rejects, eventReject, "pat", w.mel, answers},
+		{"replacement by dana", w.danaKey, rejects, eventReject, "api_key", w.dana, answers},
+		{"question of an agent", sec, asks("May it?"), eventNeedsPerson, "pat", secID, map[string]any{"agent": "sec", "question": "May it?"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			seq := w.seq(t)
-			r := w.postVerdict(t, n, tc.credential, map[string]any{"verdict": tc.verdict})
+			r := w.postVerdict(t, n, tc.credential, tc.body)
 			if r.status != http.StatusCreated && r.status != http.StatusOK {
 				t.Fatalf("= %d %s, want the approval", r.status, r.body)
 			}
@@ -300,7 +318,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 			}
 			e := evs[0]
 			if e.Type != tc.eventType || e.Workspace == nil || *e.Workspace != "api" || e.ResourceType != "change" ||
-				e.ResourceID != "1" || e.Action != tc.verdict || e.ActorType != tc.actorType ||
+				e.ResourceID != "1" || e.Action != tc.body["verdict"] || e.ActorType != tc.actorType ||
 				e.ActorID == nil || *e.ActorID != tc.actorID || e.SessionID != nil {
 				t.Errorf("event = %+v, want %s of api change 1 by %s %s with no session", e, tc.eventType, tc.actorType, tc.actorID)
 			}
@@ -310,6 +328,7 @@ func TestPostApproval_WritesOneEventInTheVerdictsTransaction(t *testing.T) {
 			}
 			want := map[string]any{"version": 1.0, "approval_id": r.json["id"], "counts_for": r.json["counts_for"],
 				"number": 1.0, "ref": change.Ref("api", 1)}
+			maps.Copy(want, tc.more)
 			if !reflect.DeepEqual(meta, want) {
 				t.Errorf("metadata = %v, want %v", meta, want)
 			}
@@ -358,8 +377,8 @@ func TestListApprovals_ListsTheVerdictsNewestFirst(t *testing.T) {
 		t.Fatalf("list = %d %s, want mel's verdict on 2, dana's on 2, mel's on 1 as recorded, no next cursor", r.status, r.body)
 	}
 	for _, item := range items {
-		if len(item.(map[string]any)) != 9 {
-			t.Errorf("item %v has %d members, want the 9 of an approval", item, len(item.(map[string]any)))
+		if len(item.(map[string]any)) != 11 {
+			t.Errorf("item %v has %d members, want the 11 of an approval", item, len(item.(map[string]any)))
 		}
 	}
 	for _, tc := range []struct {
@@ -535,6 +554,7 @@ func TestDeleteApproval_RefusesAndRemovesNothing(t *testing.T) {
 func TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	_, sec := w.agent(t, w.dana, "sec")
 	landed, abandoned, open := w.openPushed(t, "landed").number, w.openPushed(t, "abandoned").number, w.openPushed(t, "open").number
 	verdicts := map[int64]string{}
 	for _, n := range []int64{landed, abandoned, open} {
@@ -573,6 +593,12 @@ func TestEvidenceWrites_RefuseAClosedChangeOrAnArchivedWorkspace(t *testing.T) {
 				body["verdict"] = "maybe"
 			}
 			return w.postVerdict(t, number, w.danaKey, body)
+		}, true},
+		{"POST approvals with a question", func(number int64, invalid bool) answer {
+			if invalid {
+				return w.postVerdict(t, number, sec, asks("It may."))
+			}
+			return w.postVerdict(t, number, sec, asks("May it?"))
 		}, true},
 		{"PUT checks", func(number int64, invalid bool) answer {
 			body := map[string]any{"status": "passed"}
