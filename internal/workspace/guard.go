@@ -31,6 +31,16 @@ func RequireReady(w Workspace) error {
 	}
 }
 
+// RequireReadable is nil for a workspace whose repository may be read:
+// ready, or archived with no maintenance operation running, since archiving
+// leaves the repository as it was; otherwise it is RequireReady's refusal.
+func RequireReadable(w Workspace) error {
+	if w.Status == StatusArchived && w.Marker == MarkerNone {
+		return nil
+	}
+	return RequireReady(w)
+}
+
 // busy is the answer for a workspace that will be able to serve the request
 // once the work running on it ends.
 func busy(message string) *server.Error {

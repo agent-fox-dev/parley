@@ -180,9 +180,13 @@ func TestPutPolicy_LeavesEveryLandingAsItWasWithRulesForAfterLanding(t *testing.
 		landings[n] = w.landing(t, n)
 	}
 	w.putPolicy(t, `{`+rules+`, "after_landing": [{"name": "free", "checks": ["test"]}]}`)
+	report := w.send(t, http.MethodPut, "/api/v1/workspaces/api/commits/"+w.base+"/checks/test", w.danaKey, map[string]any{"status": "failed"}, nil)
+	if report.status != http.StatusOK {
+		t.Fatalf("report the failed test on main = %d %s, want 200", report.status, report.body)
+	}
 	for n, before := range landings {
 		if got := w.landing(t, n); !reflect.DeepEqual(got, before) {
-			t.Errorf("with a rule for after landing the landing of %d is %v, want %v as without", n, got, before)
+			t.Errorf("with main red under a rule for after landing the landing of %d is %v, want %v as without", n, got, before)
 		}
 	}
 }

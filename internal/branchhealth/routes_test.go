@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/agent-fox-dev/parley/internal/gitrepo/gitrepotest"
@@ -212,10 +213,15 @@ func TestReport_KeepsTheResultsARedStateNames(t *testing.T) {
 func TestWorkspaceDelete_RemovesTheResults(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
 	w.report(t, w.c[4], "build", "failed", "")
 	w.recreate(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
 	if got := w.items(t, "api/commits/"+w.c[4]+"/checks"); len(got) != 0 {
 		t.Errorf("the workspace created again has the results %v, want none", got)
+	}
+	if got := w.main(t); got["state"] != "unknown" || w.count(t, "branch_states") != 0 {
+		t.Errorf("the main of the workspace created again is %v, want it unknown and no state stored", got)
 	}
 }
 
@@ -345,6 +351,31 @@ func TestReport_AnnouncesOnceForReportsAtTheSameTime(t *testing.T) {
 	}
 	wg.Wait()
 	w.wantAnnounced(t, "after eight failed reports at once", "r red")
+}
+
+func TestReport_JudgesWithAResultStoredWhileGitWasAsked(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.rules(t, `{"name": "r", "checks": ["build"]}`)
+	// While git is asked for the order of the commits, after the head of
+	// main and the results were read, main gains a commit that failed.
+	var done atomic.Bool
+	between := func(args []string) {
+		// The report in between asks git too.
+		if !slices.Contains(args, "merge-base") || !done.CompareAndSwap(false, true) {
+			return
+		}
+		next := gitrepotest.CommitOn(t, w.api, "main", w.c[4], "5", map[string]string{"5": "5"})
+		if status, answer := w.send(t, http.MethodPut, "api/commits/"+next+"/checks/build", w.ci, map[string]any{"status": "failed"}); status != http.StatusOK {
+			t.Errorf("the report in between = %d %v, want 200", status, answer)
+		}
+	}
+	w.onGit.Store(&between)
+	w.reported(t, "c3 passed")
+	w.wantAnnounced(t, "after a good result of an older commit than the failed one", "r red")
+	if got := w.main(t); got["state"] != "red" {
+		t.Errorf("main is %v, want it red", got)
+	}
 }
 
 func TestReport_StoresNothingWhenAStateCannotBeAnnounced(t *testing.T) {

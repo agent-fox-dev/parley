@@ -342,6 +342,9 @@ func (c *Component) survey(ctx context.Context, q policy.Querier, slug, branch s
 	if err != nil || ws.Fork || len(rev.Document.AfterLanding) == 0 {
 		return survey{}, err
 	}
+	if ws.Readable != nil {
+		return survey{}, ws.Readable
+	}
 	s := survey{rules: rev.Document.AfterLanding}
 	if s.repo, err = c.deps.Repos(ctx, slug); err != nil {
 		return survey{}, err
@@ -506,11 +509,15 @@ var errOvertaken = errors.New("another commit was reported in between")
 // judges with the result of the first.
 func (c *Component) report(ctx context.Context, s stored, defaultBranch string) error {
 	for {
-		repo, head, err := c.onBranch(ctx, s.Workspace, s.Branch, s.SHA)
+		// The results are read before the head: one that is stored in
+		// between, on a commit the head does not have yet, is then one git
+		// was not asked about, and not one that seems to have left the
+		// branch.
+		_, results, err := c.ruling(ctx, c.deps.Store.Main(), s, defaultBranch)
 		if err != nil {
 			return err
 		}
-		_, results, err := c.ruling(ctx, c.deps.Store.Main(), s, defaultBranch)
+		repo, head, err := c.onBranch(ctx, s.Workspace, s.Branch, s.SHA)
 		if err != nil {
 			return err
 		}

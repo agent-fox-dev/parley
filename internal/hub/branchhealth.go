@@ -56,16 +56,12 @@ func (branchHealthWorkspaces) Workspace(ctx context.Context, q policy.Querier, s
 	if err != nil || !found {
 		return branchhealth.Workspace{}, found, err
 	}
-	out := branchhealth.Workspace{Fork: w.Kind == access.KindFork, Ready: workspace.RequireReady(w)}
+	out := branchhealth.Workspace{Fork: w.Kind == access.KindFork, Ready: workspace.RequireReady(w), Readable: workspace.RequireReadable(w)}
 	if w.DefaultBranch != nil {
 		out.DefaultBranch = *w.DefaultBranch
 	}
 	return out, true, nil
 }
-
-// BranchHealth returns the hub's component of the checks after landing,
-// which serves once its start hook has run.
-func (c *Composition) BranchHealth() *branchhealth.Component { return c.branchHealth }
 
 // AdjustBranchHealth adds fn to the functions that change the component's
 // dependencies after the start hook has built them and before it binds

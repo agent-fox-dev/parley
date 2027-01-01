@@ -1296,10 +1296,10 @@ parley policy set demo --file policy.toml
 
 # a runner builds each commit that lands and reports the result
 parley events tail --workspace demo --types parley.change.land |
-  jq --unbuffered -r .metadata.landed_sha |
-  while read -r sha; do
+  jq --unbuffered -r '.metadata | "\(.landed_sha) \(.target_branch)"' |
+  while read -r sha branch; do
     if ./build "$sha"; then status=passed; else status=failed; fi
-    parley land check demo "$sha" build --status "$status"
+    parley land check demo "$sha" build --status "$status" --branch "$branch"
   done
 
 # is every branch good? exit 3 and name the red ones if not
@@ -1325,7 +1325,7 @@ parley land health demo --fail-on-red
 | `land check` | `--branch <branch>` | the branch the commit is on; default the workspace's default branch |
 | `land check` | `--summary <text>`, `--url <url>` | a short result and a link to the details |
 | `land checks`, `land health` | `--branch <branch>` | only this branch |
-| `land health` | `--fail-on-red` | exit `3` when a state in the answer is red; stderr names the branches. With `--limit` it sees only the page printed |
+| `land health` | `--fail-on-red` | exit `3` when a state in the answer is red; stderr names the branches. It sees only the page printed, 50 states unless `--limit` says otherwise; `next_cursor` tells whether there are more |
 | `policy get` | `--revision <n>` | one of the revisions the hub keeps |
 | `policy set` | `--file <path>\|-` | required: the policy document, from a file or stdin |
 | `policy set` | `--if-revision <n>` | replace only if the stored policy is still revision `<n>` |

@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +43,10 @@ type world struct {
 	workspaces *workspace.Service
 	changes    *change.Component
 	// gate is the component's event writer.
-	gate        *gate
+	gate *gate
+	// onGit, when set, is called with the arguments of every git process
+	// the component starts, before it runs.
+	onGit       atomic.Pointer[func(args []string)]
 	org         string
 	dana        string
 	key, melKey string
@@ -60,6 +65,14 @@ func newWorld(t *testing.T) *world {
 		c.AdjustBranchHealth(func(d *branchhealth.Deps) {
 			w.gate = &gate{EventWriter: d.Events}
 			d.Events = w.gate
+			traced := gitrepo.Git{Trace: func(args []string) {
+				if fn := w.onGit.Load(); fn != nil {
+					(*fn)(args)
+				}
+			}}
+			d.Repos = func(ctx context.Context, slug string) (*gitrepo.Repo, error) {
+				return traced.Open(ctx, w.workspaces.RepoPath(slug))
+			}
 		})
 	}})
 	w.org = w.CreateOrg(t, "o1")
@@ -205,4 +218,109 @@ func (g *gate) Emit(ctx context.Context, tx *sql.Tx, in event.Input) (event.Reco
 		return event.Record{}, errors.New("the event log is full")
 	}
 	return g.EventWriter.Emit(ctx, tx, in)
+}
+
+// extend adds n commits without a change to main, written by one git process
+// rather than one each, and returns the commit they start from and then
+// them, oldest first.
+func (w *world) extend(t *testing.T, n int) []string {
+	t.Helper()
+	var stream strings.Builder
+	for i := range n {
+		stream.WriteString("commit refs/heads/main\n" + gitrepotest.Committer + gitrepotest.Data(fmt.Sprint("n", i)))
+		if i == 0 {
+			stream.WriteString("from " + w.c[4] + "\n")
+		}
+		stream.WriteString("\n")
+	}
+	if out, err := gitrepotest.Run(w.api, stream.String(), "fast-import", "--quiet"); err != nil {
+		t.Fatalf("add %d commits: %v: %s", n, err, out)
+	}
+	list := strings.Fields(gitrepotest.Git(t, w.api, "rev-list", "--reverse", w.c[4]+"..main"))
+	return append([]string{w.c[4]}, list...)
+}
+
+// rules replaces the policy of api with one whose rules for after landing
+// are list, JSON objects with commas between them.
+func (w *world) rules(t *testing.T, list string) {
+	t.Helper()
+	status, body := w.Call(t, http.MethodPut, "/api/v1/workspaces/api/policy", w.key, `{"after_landing": [`+list+`]}`)
+	if status != http.StatusOK {
+		t.Fatalf("put the rules %s = %d %s, want 200", list, status, body)
+	}
+}
+
+// reported reports "c<commit> <status> [<check>]" on main, of build unless
+// it names another check.
+func (w *world) reported(t *testing.T, report string) {
+	t.Helper()
+	f := append(strings.Fields(report), "build")
+	w.report(t, w.c[f[0][1]-'0'], f[2], f[1], "")
+}
+
+// health are the states GET branch-health answers with query.
+func (w *world) health(t *testing.T, query string) []map[string]any {
+	t.Helper()
+	return w.items(t, "api/branch-health"+query)
+}
+
+// main is the one state of main.
+func (w *world) main(t *testing.T) map[string]any {
+	t.Helper()
+	states := w.health(t, "?branch=main")
+	if len(states) != 1 {
+		t.Fatalf("the states of main are %v, want one", states)
+	}
+	return states[0]
+}
+
+// check is the check name of state.
+func check(t *testing.T, state map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, c := range state["checks"].([]any) {
+		if c := c.(map[string]any); c["name"] == name {
+			return c
+		}
+	}
+	t.Fatalf("the state %v has no check %s", state, name)
+	return nil
+}
+
+// suspectsOf is what c suspects: the numbers of the changes, the commits,
+// and whether they are complete and truncated.
+func suspectsOf(c map[string]any) string {
+	s, ok := c["suspects"].(map[string]any)
+	if !ok {
+		return "none"
+	}
+	numbers := []any{}
+	for _, ch := range s["changes"].([]any) {
+		numbers = append(numbers, ch.(map[string]any)["number"])
+	}
+	return fmt.Sprint(numbers, " ", s["commits"], " ", s["complete"], " ", s["truncated"])
+}
+
+// landed stores that the change number, which must be the next one, landed
+// as shas, the last of them the head its land made.
+func (w *world) landed(t *testing.T, number int64, shas ...string) {
+	t.Helper()
+	branch := fmt.Sprint("work-", number)
+	head := gitrepotest.CommitOn(t, w.api, branch, w.c[4], branch, map[string]string{branch: "w"})
+	l := change.Landed{SHA: shas[len(shas)-1], At: time.Now(), LandID: "l", By: change.Actor{ActorType: change.ActorSystem}}
+	for _, sha := range shas {
+		l.Commits = append(l.Commits, change.LandedCommit{VersionSHA: head, LandedSHA: sha})
+	}
+	w.inTx(t, func(ctx context.Context, tx *sql.Tx) error {
+		ch, err := w.changes.Open(ctx, tx, change.OpenInput{
+			Workspace: "api", SourceWorkspace: "api", SourceBranch: branch, Title: new(fmt.Sprint("change ", number)), Intent: new("why"), Kind: change.KindRef,
+			Caller: change.Caller{UserID: w.dana, Username: "dana", Credential: change.Credential{Type: change.CredentialAPIKey}},
+		})
+		if err != nil {
+			return err
+		}
+		if ch.Number != number {
+			return fmt.Errorf("%s opened change %d, want %d", branch, ch.Number, number)
+		}
+		return w.changes.SetLanded(ctx, tx, "api", number, l)
+	})
 }

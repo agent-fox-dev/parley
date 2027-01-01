@@ -19,12 +19,14 @@ import (
 )
 
 // Workspace is what the component knows of a workspace: whether it is a
-// task fork, its default branch, "" for none, and Ready, the refusal of a
-// route that needs its repository, nil when it can serve.
+// task fork, its default branch, "" for none, and the refusals of a route
+// that writes, Ready, and of one that only reads its repository, Readable,
+// nil when it can serve.
 type Workspace struct {
 	Fork          bool
 	DefaultBranch string
 	Ready         error
+	Readable      error
 }
 
 // WorkspaceReader reads the record of the workspace slug through q; found

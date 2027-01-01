@@ -6267,19 +6267,22 @@ branch. The delete of the workspace removes them.
 | `400` `invalid_request` | `{sha}` is no full commit id, `{name}` is no check name, or a member breaks its limit or is unknown |
 | `400` `not_supported_on_fork` | `{slug}` is a task fork: report on its parent |
 | `404` `ref_not_found` | the branch does not exist, the repository has no such commit, or the commit is not on the branch; the message says which |
-| `409` `workspace_archived` | the workspace is archived |
+| `409` `workspace_archived`, `workspace_busy`, `workspace_not_ready` | the workspace is archived, is being cloned or maintained, or its clone failed |
 
 ### `GET /api/v1/workspaces/{slug}/commits/{sha}/checks`
 
 Lists the results reported on a commit by branch, then name, in the list
 envelope; `branch` answers those of one branch. A commit without results has
-an empty list.
+an empty list; an id that is not written in full is `400`
+`invalid_request`.
 
 ### `GET /api/v1/workspaces/{slug}/branch-health`
 
 Answers the states by branch, then the rule's place in the policy, in the
 list envelope; `branch` answers those of one branch. A policy without
-`after_landing` has an empty list.
+`after_landing` has an empty list. Under one that has rules, a workspace
+that is being cloned or maintained is `409` `workspace_busy`, and one whose
+clone failed `409` `workspace_not_ready`; an archived one is answered.
 
 ```json
 {"items":[{"branch":"main","head_sha":"9a41…","rule":"main-build",

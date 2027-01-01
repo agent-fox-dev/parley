@@ -432,7 +432,7 @@ func (c *Component) open(r *http.Request) (*read, error) {
 		// slug no workspace has.
 		return nil, server.NotFound(workspace.ErrNotFound.Error())
 	}
-	if err := readable(ws); err != nil {
+	if err := workspace.RequireReadable(ws); err != nil {
 		return nil, err
 	}
 	if c.deps.ParentState != nil {
@@ -450,17 +450,6 @@ func (c *Component) open(r *http.Request) (*read, error) {
 		defaultBranch = *ws.DefaultBranch
 	}
 	return &read{ws: ws, repo: repo, view: view, resolver: NewResolver(repo, view, defaultBranch)}, nil
-}
-
-// readable is nil for a workspace whose repository may be read: ready, or
-// archived with no maintenance operation running, since archiving leaves
-// the repository as it was; otherwise the workspace precondition's
-// refusal, 409 workspace_busy or workspace_not_ready.
-func readable(w workspace.Workspace) error {
-	if w.Status == workspace.StatusArchived && w.Marker == workspace.MarkerNone {
-		return nil
-	}
-	return workspace.RequireReady(w)
 }
 
 type noRecorder struct{}
